@@ -753,7 +753,6 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [paneWidth, setPaneWidth] = useState(0);
-  const [readProgress, setReadProgress] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [peekingId, setPeekingId] = useState<string>();
   const stageRef = useRef<HTMLDivElement>(null);
@@ -982,19 +981,8 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   const showRail = canShowRail && !railHidden;
 
   useEffect(() => {
-    setReadProgress(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [current?.id, editing]);
-
-  function onEditorialScroll(event: React.UIEvent<HTMLDivElement>) {
-    const el = event.currentTarget;
-    const max = el.scrollHeight - el.clientHeight;
-    if (max <= 4) {
-      setReadProgress(0);
-      return;
-    }
-    setReadProgress(Math.max(0, Math.min(100, Math.round((el.scrollTop / max) * 100))));
-  }
 
   function flashNode(target: Element | null | undefined) {
     if (!(target instanceof HTMLElement)) return;
@@ -1576,17 +1564,10 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
           ) : current ? (
             editorial ? (
               <div className={"editorial-read-shell" + (showRail ? " with-rail" : "")}>
-                <div className="editorial-progress-track" aria-hidden="true">
-                  <div
-                    className="editorial-progress-fill"
-                    style={{ width: `${readProgress}%` }}
-                  />
-                </div>
                 <div className="editorial-read-grid">
                   <div
                     ref={scrollRef}
                     className="editorial-scroll"
-                    onScroll={onEditorialScroll}
                   >
                     <div className="editorial-sheet">
                       <header className="editorial-hero">
@@ -1606,24 +1587,24 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                       </article>
                       {(prevDoc || nextDoc) && (
                         <footer className="editorial-pager">
-                          {prevDoc ? (
-                            <button
-                              type="button"
-                              className="editorial-pager-btn"
-                              onClick={() => open(prevDoc)}
-                            >
-                              <small>较新一篇</small>
-                              <span>{str(prevDoc, "title")}</span>
-                            </button>
-                          ) : <span />}
                           {nextDoc ? (
                             <button
                               type="button"
-                              className="editorial-pager-btn next"
+                              className="editorial-pager-btn"
                               onClick={() => open(nextDoc)}
                             >
                               <small>较早一篇</small>
                               <span>{str(nextDoc, "title")}</span>
+                            </button>
+                          ) : <span />}
+                          {prevDoc ? (
+                            <button
+                              type="button"
+                              className="editorial-pager-btn next"
+                              onClick={() => open(prevDoc)}
+                            >
+                              <small>较晚一篇</small>
+                              <span>{str(prevDoc, "title")}</span>
                             </button>
                           ) : <span />}
                         </footer>
@@ -1634,18 +1615,14 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                     <aside className="editorial-rail" aria-label="文章大纲与要点">
                       <section className="editorial-rail-block">
                         <div className="editorial-rail-head">
-                          <span>阅读进度</span>
-                          <small className="mono">{readProgress}%</small>
-                        </div>
-                        <div className="editorial-rail-meter">
-                          <span style={{ width: `${readProgress}%` }} />
+                          <span>本文概览</span>
                         </div>
                         <div className="editorial-rail-stats">
                           <span>{analysis.chars.toLocaleString("zh-CN")} 字</span>
                           <span>·</span>
                           <span>{analysis.paragraphs} 段</span>
                           <span>·</span>
-                          <span>{analysis.readMinutes} 分钟</span>
+                          <span>约 {analysis.readMinutes} 分钟</span>
                         </div>
                       </section>
 

@@ -696,24 +696,13 @@
   background: var(--surface-2);
 }
 
-/* Reading shell: whisper progress line + scroll paper + optional right companion rail */
+/* Reading shell: scroll paper + optional right companion rail */
 .editorial-read-shell {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
   min-height: 0;
-}
-.editorial-progress-track {
-  height: 2px;
-  width: 100%;
-  background: transparent;
-  flex: none;
-}
-.editorial-progress-fill {
-  height: 100%;
-  background: color-mix(in srgb, var(--text) 42%, transparent);
-  transition: width 0.12s linear;
 }
 .editorial-read-grid {
   display: flex;
