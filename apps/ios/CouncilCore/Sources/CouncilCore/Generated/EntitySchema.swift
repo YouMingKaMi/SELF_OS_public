@@ -39,6 +39,7 @@ public enum EntityType: String, Codable, Sendable, CaseIterable {
   case checklist
   case checklistRun
   case achievement
+  case focus
   case habit
   case habitRule
   case habitLog
@@ -57,6 +58,7 @@ public enum EntityType: String, Codable, Sendable, CaseIterable {
   case readingItem
   case metric
   case metricLog
+  case calendarEvent
   case importantDay
   case storageBox
   case storageItem
@@ -127,6 +129,7 @@ public enum EntitySchema {
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "manual", column: "manual", kind: .boolean, required: false, storage: "INTEGER"),
       FieldSpec(name: "segments", column: "segments", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "focusId", column: "focus_id", kind: .ref, required: false, storage: "TEXT", target: "focus"),
     ]),
     EntitySpec(type: "progress", module: "practice", table: "practice_progress", fields: [
       FieldSpec(name: "domainId", column: "domain_id", kind: .ref, required: true, storage: "TEXT", target: "domain"),
@@ -136,6 +139,7 @@ public enum EntitySchema {
       FieldSpec(name: "solutionId", column: "solution_id", kind: .ref, required: false, storage: "TEXT", target: "solution"),
       FieldSpec(name: "day", column: "day", kind: .day, required: true, storage: "TEXT"),
       FieldSpec(name: "body", column: "body", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "focusId", column: "focus_id", kind: .ref, required: false, storage: "TEXT", target: "focus"),
     ]),
     EntitySpec(type: "taskList", module: "tasks", table: "task_lists", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),
@@ -147,6 +151,7 @@ public enum EntitySchema {
       FieldSpec(name: "scheduleKind", column: "schedule_kind", kind: .choice, required: true, storage: "TEXT", values: ["unscheduled", "recent", "day", "deadline", "range"]),
       FieldSpec(name: "scheduleDate", column: "schedule_date", kind: .day, required: false, storage: "TEXT"),
       FieldSpec(name: "scheduleTime", column: "schedule_time", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "scheduleDuration", column: "schedule_duration", kind: .integer, required: false, storage: "INTEGER", minimum: 5, maximum: 1440),
       FieldSpec(name: "scheduleStart", column: "schedule_start", kind: .day, required: false, storage: "TEXT"),
       FieldSpec(name: "scheduleEnd", column: "schedule_end", kind: .day, required: false, storage: "TEXT"),
       FieldSpec(name: "createdAt", column: "created_at", kind: .timestamp, required: false, storage: "TEXT"),
@@ -154,6 +159,7 @@ public enum EntitySchema {
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "listId", column: "list_id", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "prerequisiteIds", column: "prerequisite_ids", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "focusId", column: "focus_id", kind: .ref, required: false, storage: "TEXT", target: "focus"),
     ]),
     EntitySpec(type: "checklist", module: "tasks", table: "preparation_checklists", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),
@@ -183,6 +189,30 @@ public enum EntitySchema {
       FieldSpec(name: "completed", column: "completed", kind: .boolean, required: false, storage: "INTEGER"),
       FieldSpec(name: "completedAt", column: "completed_at", kind: .day, required: false, storage: "TEXT"),
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "autoSource", column: "auto_source", kind: .choice, required: false, storage: "TEXT", values: ["manual", "habit_streak", "habit_days", "habit_sum", "focus_hours", "focus_done"]),
+      FieldSpec(name: "sourceHabitId", column: "source_habit_id", kind: .ref, required: false, storage: "TEXT", target: "habit"),
+      FieldSpec(name: "sourceFocusId", column: "source_focus_id", kind: .ref, required: false, storage: "TEXT", target: "focus"),
+    ]),
+    EntitySpec(type: "focus", module: "focus", table: "focus_items", fields: [
+      FieldSpec(name: "title", column: "title", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "kind", column: "kind", kind: .choice, required: true, storage: "TEXT", values: ["short", "long"]),
+      FieldSpec(name: "status", column: "status", kind: .choice, required: true, storage: "TEXT", values: ["active", "paused", "completed", "archived"]),
+      FieldSpec(name: "order", column: "order", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "summary", column: "summary", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "nextAction", column: "next_action", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "targetDate", column: "target_date", kind: .day, required: false, storage: "TEXT"),
+      FieldSpec(name: "acceptanceCriteria", column: "acceptance_criteria", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "acceptanceItems", column: "acceptance_items", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "acceptanceIds", column: "acceptance_ids", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "checkedAcceptanceIds", column: "checked_acceptance_ids", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "completedAt", column: "completed_at", kind: .day, required: false, storage: "TEXT"),
+      FieldSpec(name: "cadencePeriod", column: "cadence_period", kind: .choice, required: false, storage: "TEXT", values: ["week", "month"]),
+      FieldSpec(name: "cadenceTarget", column: "cadence_target", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "cadenceUnit", column: "cadence_unit", kind: .choice, required: false, storage: "TEXT", values: ["times", "minutes", "value"]),
+      FieldSpec(name: "domainId", column: "domain_id", kind: .ref, required: false, storage: "TEXT", target: "domain"),
+      FieldSpec(name: "activityId", column: "activity_id", kind: .ref, required: false, storage: "TEXT", target: "activity"),
+      FieldSpec(name: "habitIds", column: "habit_ids", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "achievementIds", column: "achievement_ids", kind: .strings, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "habit", module: "habits", table: "habit_definitions", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),
@@ -322,6 +352,25 @@ public enum EntitySchema {
       FieldSpec(name: "day", column: "day", kind: .day, required: true, storage: "TEXT"),
       FieldSpec(name: "value", column: "value", kind: .number, required: false, storage: "REAL", minimum: -100000, maximum: 1000000000000),
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
+    ]),
+    EntitySpec(type: "calendarEvent", module: "calendar", table: "calendar_events", fields: [
+      FieldSpec(name: "title", column: "title", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "allDay", column: "all_day", kind: .boolean, required: false, storage: "INTEGER"),
+      FieldSpec(name: "startDay", column: "start_day", kind: .day, required: true, storage: "TEXT"),
+      FieldSpec(name: "endDay", column: "end_day", kind: .day, required: false, storage: "TEXT"),
+      FieldSpec(name: "startTime", column: "start_time", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "endTime", column: "end_time", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "location", column: "location", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "tone", column: "tone", kind: .choice, required: false, storage: "TEXT", values: ["default", "slate", "sage", "amber", "rose"]),
+      FieldSpec(name: "focusId", column: "focus_id", kind: .ref, required: false, storage: "TEXT", target: "focus"),
+      FieldSpec(name: "repeat", column: "repeat", kind: .choice, required: false, storage: "TEXT", values: ["none", "daily", "weekly", "monthly", "yearly"]),
+      FieldSpec(name: "repeatInterval", column: "repeat_interval", kind: .integer, required: false, storage: "INTEGER", minimum: 1, maximum: 365),
+      FieldSpec(name: "repeatWeekdays", column: "repeat_weekdays", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "repeatUntil", column: "repeat_until", kind: .day, required: false, storage: "TEXT"),
+      FieldSpec(name: "excludedDays", column: "excluded_days", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "seriesId", column: "series_id", kind: .ref, required: false, storage: "TEXT", target: "calendarEvent"),
+      FieldSpec(name: "occurrenceDay", column: "occurrence_day", kind: .day, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "importantDay", module: "calendar", table: "important_days", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),

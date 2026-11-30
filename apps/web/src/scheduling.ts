@@ -1,5 +1,9 @@
 import type { Task, Schedule } from "./data/tasks.ts";
-import { overlaps, validDay } from "../../../modules/tasks/index.ts";
+import {
+  overdueDays,
+  overlaps,
+  validDay,
+} from "../../../modules/tasks/index.ts";
 export function localDay(date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Shanghai",
@@ -57,13 +61,12 @@ export function groupTasks(tasks: Task[], today = localDay()) {
   for (const task of tasks) {
     const completed = task.status === "completed" ? completionDay(task) : null;
     const s = task.schedule;
-    const overdue =
-      task.status === "pending" && s.kind === "deadline" && s.date < today;
+    const overdue = task.status === "pending" && overdueDays(s, today) > 0;
     const todayGroup = task.status === "pending" && inPeriod(task, "", today);
     const label = completed
       ? "完成于 " + completed
       : overdue
-        ? "已过截止"
+        ? "已逾期"
         : todayGroup
           ? "今天"
           : scheduleLabel(s);

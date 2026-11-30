@@ -6,6 +6,9 @@
 .mt-section-warn .mk-section-label span {
   color: var(--warn);
 }
+.mt-section-danger .mk-section-label span {
+  color: var(--danger);
+}
 
 .mt-task-row {
   display: flex;

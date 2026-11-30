@@ -1,0 +1,158 @@
+{
+  "expansionCases": [
+    {
+      "name": "monthly 31 clamps and recovers the anchor",
+      "events": [{ "id": "monthly", "data": { "title": "Monthly", "allDay": true, "startDay": "2028-01-31", "repeat": "monthly", "repeatUntil": "2028-04-30" } }],
+      "rangeStart": "2028-02-01",
+      "rangeEnd": "2028-05-31",
+      "expected": [
+        ["monthly", "monthly", "2028-02-29", "2028-02-29", null, null],
+        ["monthly", "monthly", "2028-03-31", "2028-03-31", null, null],
+        ["monthly", "monthly", "2028-04-30", "2028-04-30", null, null]
+      ]
+    },
+    {
+      "name": "yearly leap day recovers after three common years",
+      "events": [{ "id": "leap", "data": { "title": "Leap", "startDay": "2024-02-29", "startTime": "10:00", "repeat": "yearly" } }],
+      "rangeStart": "2025-01-01",
+      "rangeEnd": "2028-02-29",
+      "expected": [
+        ["leap", "leap", "2025-02-28", "2025-02-28", "10:00", null],
+        ["leap", "leap", "2026-02-28", "2026-02-28", "10:00", null],
+        ["leap", "leap", "2027-02-28", "2027-02-28", "10:00", null],
+        ["leap", "leap", "2028-02-29", "2028-02-29", "10:00", null]
+      ]
+    },
+    {
+      "name": "Monday-based alternating weeks honor weekday masks before 1970",
+      "events": [{ "id": "weekly", "data": { "title": "Weekly", "allDay": true, "startDay": "1969-12-17", "repeat": "weekly", "repeatInterval": 2, "repeatWeekdays": ["7", "1"], "repeatUntil": "1970-01-12" } }],
+      "rangeStart": "1969-12-15",
+      "rangeEnd": "1970-01-13",
+      "expected": [
+        ["weekly", "weekly", "1969-12-21", "1969-12-21", null, null],
+        ["weekly", "weekly", "1969-12-29", "1969-12-29", null, null],
+        ["weekly", "weekly", "1970-01-04", "1970-01-04", null, null],
+        ["weekly", "weekly", "1970-01-12", "1970-01-12", null, null]
+      ]
+    },
+    {
+      "name": "overnight, midnight-exclusive end, all-day split, repeat lookback and ordering",
+      "events": [
+        { "id": "night", "data": { "title": "Night", "startDay": "2026-11-29", "endDay": "2026-12-02", "startTime": "23:00", "endTime": "06:30", "repeat": "daily", "repeatInterval": 5 } },
+        { "id": "midnight", "data": { "title": "Midnight", "startDay": "2026-11-30", "endDay": "2026-12-01", "startTime": "18:00", "endTime": "00:00" } },
+        { "id": "all", "data": { "title": "All", "startDay": "2026-11-29", "endDay": "2026-12-01", "allDay": true } }
+      ],
+      "rangeStart": "2026-11-30",
+      "rangeEnd": "2026-12-02",
+      "expected": [
+        ["all", null, "2026-11-29", "2026-11-30", null, null],
+        ["night", "night", "2026-11-29", "2026-11-30", "00:00", "24:00"],
+        ["midnight", null, "2026-11-30", "2026-11-30", "18:00", "24:00"],
+        ["all", null, "2026-11-29", "2026-12-01", null, null],
+        ["night", "night", "2026-11-29", "2026-12-01", "00:00", "24:00"],
+        ["night", "night", "2026-11-29", "2026-12-02", "00:00", "06:30"]
+      ]
+    },
+    {
+      "name": "moves enter and leave the interval and excluded original days stay removed",
+      "events": [
+        { "id": "moved-in", "data": { "title": "Moved in", "tone": "sage", "location": "Desk", "note": "Moved once", "focusId": "00000000-0000-4000-8000-000000000001", "startDay": "2026-12-02", "startTime": "09:00", "seriesId": "series", "occurrenceDay": "2026-11-30" } },
+        { "id": "moved-out", "data": { "title": "Moved out", "startDay": "2026-12-30", "startTime": "11:00", "seriesId": "series", "occurrenceDay": "2026-12-01" } },
+        { "id": "series", "data": { "title": "Series", "startDay": "2026-11-30", "startTime": "08:00", "repeat": "daily", "repeatUntil": "2026-12-04", "excludedDays": ["2026-12-02"] } },
+        { "id": "excluded", "data": { "title": "Excluded", "startDay": "2026-12-02", "startTime": "10:00", "seriesId": "series", "occurrenceDay": "2026-12-02" } },
+        { "id": "tombstone", "deleted": true, "data": { "title": "Deleted", "startDay": "2026-12-01", "startTime": "08:00", "seriesId": "series", "occurrenceDay": "2026-12-03" } },
+        { "id": "orphan", "data": { "title": "Orphan", "startDay": "2026-12-03", "startTime": "12:00", "seriesId": "missing", "occurrenceDay": "2026-12-01" } }
+      ],
+      "rangeStart": "2026-12-01",
+      "rangeEnd": "2026-12-03",
+      "expected": [
+        ["moved-in", "series", "2026-11-30", "2026-12-02", "09:00", null],
+        ["series", "series", "2026-12-03", "2026-12-03", "08:00", null]
+      ]
+    },
+    {
+      "name": "weekly default weekday and a bi-monthly interval",
+      "events": [
+        { "id": "weekly", "data": { "title": "Weekly", "startDay": "2026-02-27", "allDay": true, "repeat": "weekly", "repeatUntil": "2026-03-06" } },
+        { "id": "monthly", "data": { "title": "Monthly", "startDay": "2025-12-31", "allDay": true, "repeat": "monthly", "repeatInterval": 2, "repeatUntil": "2026-04-30" } }
+      ],
+      "rangeStart": "2026-02-27",
+      "rangeEnd": "2026-04-30",
+      "expected": [
+        ["weekly", "weekly", "2026-02-27", "2026-02-27", null, null],
+        ["monthly", "monthly", "2026-02-28", "2026-02-28", null, null],
+        ["weekly", "weekly", "2026-03-06", "2026-03-06", null, null],
+        ["monthly", "monthly", "2026-04-30", "2026-04-30", null, null]
+      ]
+    }
+  ]
+,
+  "planning": {
+    "events": [
+      { "id": "series", "version": 3, "data": { "title": "Series", "allDay": true, "startDay": "2026-12-01", "repeat": "daily" } },
+      { "id": "override", "version": 2, "data": { "title": "Moved", "allDay": true, "startDay": "2026-12-05", "seriesId": "series", "occurrenceDay": "2026-12-03" } }
+    ],
+    "cases": [
+      {
+        "name": "edit only the second occurrence",
+        "target": { "sourceId": "series", "seriesId": "series", "occurrenceDay": "2026-12-02" },
+        "scope": "single",
+        "edit": { "title": "Changed" },
+        "newId": "second",
+        "expected": [{
+          "type": "calendarEvent", "id": "second", "baseVersion": 0, "action": "put",
+          "data": { "title": "Changed", "allDay": true, "startDay": "2026-12-02", "seriesId": "series", "occurrenceDay": "2026-12-02" }
+        }]
+      },
+      {
+        "name": "delete a moved occurrence by nominal date",
+        "target": { "sourceId": "override", "seriesId": "series", "occurrenceDay": "2026-12-03" },
+        "scope": "single",
+        "expected": [
+          { "type": "calendarEvent", "id": "override", "baseVersion": 2, "action": "delete" },
+          { "type": "calendarEvent", "id": "series", "baseVersion": 3, "action": "patch", "data": { "excludedDays": ["2026-12-03"] } }
+        ]
+      },
+      {
+        "name": "split and move an exception before truncating the source",
+        "target": { "sourceId": "series", "seriesId": "series", "occurrenceDay": "2026-12-02" },
+        "scope": "following",
+        "edit": { "title": "Future" },
+        "newId": "future",
+        "expected": [
+          {
+            "type": "calendarEvent", "id": "future", "baseVersion": 0, "action": "put",
+            "data": { "title": "Future", "allDay": true, "startDay": "2026-12-02", "repeat": "daily" }
+          },
+          { "type": "calendarEvent", "id": "override", "baseVersion": 2, "action": "patch", "data": { "seriesId": "future" } },
+          { "type": "calendarEvent", "id": "series", "baseVersion": 3, "action": "patch", "data": { "repeatUntil": "2026-12-01" } }
+        ]
+      },
+      {
+        "name": "delete the future using the original date",
+        "target": { "sourceId": "override", "seriesId": "series", "occurrenceDay": "2026-12-03" },
+        "scope": "following",
+        "expected": [
+          { "type": "calendarEvent", "id": "override", "baseVersion": 2, "action": "delete" },
+          { "type": "calendarEvent", "id": "series", "baseVersion": 3, "action": "patch", "data": { "repeatUntil": "2026-12-02" } }
+        ]
+      },
+      {
+        "name": "apply an all-series change to the default fields",
+        "target": { "sourceId": "override", "seriesId": "series", "occurrenceDay": "2026-12-03" },
+        "scope": "all",
+        "edit": { "title": "Renamed" },
+        "expected": [{ "type": "calendarEvent", "id": "series", "baseVersion": 3, "action": "patch", "data": { "title": "Renamed" } }]
+      },
+      {
+        "name": "delete every override before deleting the series",
+        "target": { "sourceId": "series", "seriesId": "series", "occurrenceDay": "2026-12-02" },
+        "scope": "all",
+        "expected": [
+          { "type": "calendarEvent", "id": "override", "baseVersion": 2, "action": "delete" },
+          { "type": "calendarEvent", "id": "series", "baseVersion": 3, "action": "delete" }
+        ]
+      }
+    ]
+  }
+}

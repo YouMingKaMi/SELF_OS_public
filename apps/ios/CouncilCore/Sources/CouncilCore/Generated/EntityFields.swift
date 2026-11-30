@@ -272,7 +272,8 @@ public struct SessionFields: EntityFields {
   public var note: String?
   public var manual: Bool?
   public var segments: [String]?
-  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, title: String, day: String, startedAt: String? = nil, endedAt: String? = nil, elapsedSeconds: Double? = nil, runningSince: String? = nil, status: String, note: String? = nil, manual: Bool? = nil, segments: [String]? = nil) {
+  public var focusId: String?
+  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, title: String, day: String, startedAt: String? = nil, endedAt: String? = nil, elapsedSeconds: Double? = nil, runningSince: String? = nil, status: String, note: String? = nil, manual: Bool? = nil, segments: [String]? = nil, focusId: String? = nil) {
     self.domainId = domainId
     self.activityId = activityId
     self.eventId = eventId
@@ -288,6 +289,7 @@ public struct SessionFields: EntityFields {
     self.note = note
     self.manual = manual
     self.segments = segments
+    self.focusId = focusId
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -311,6 +313,7 @@ public struct SessionFields: EntityFields {
     self.note = record.data["note"]?.stringValue
     self.manual = record.data["manual"]?.boolValue
     self.segments = record.data["segments"]?.stringsValue
+    self.focusId = record.data["focusId"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -329,6 +332,7 @@ public struct SessionFields: EntityFields {
     if let note { data["note"] = .string(note) }
     if let manual { data["manual"] = .bool(manual) }
     if let segments { data["segments"] = .array(segments.map(JSONValue.string)) }
+    if let focusId { data["focusId"] = .string(focusId) }
     return data
   }
 }
@@ -342,7 +346,8 @@ public struct ProgressFields: EntityFields {
   public var solutionId: String?
   public var day: String
   public var body: String
-  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, day: String, body: String) {
+  public var focusId: String?
+  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, day: String, body: String, focusId: String? = nil) {
     self.domainId = domainId
     self.activityId = activityId
     self.eventId = eventId
@@ -350,6 +355,7 @@ public struct ProgressFields: EntityFields {
     self.solutionId = solutionId
     self.day = day
     self.body = body
+    self.focusId = focusId
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -364,6 +370,7 @@ public struct ProgressFields: EntityFields {
     self.solutionId = record.data["solutionId"]?.stringValue
     self.day = day
     self.body = body
+    self.focusId = record.data["focusId"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -374,6 +381,7 @@ public struct ProgressFields: EntityFields {
     if let solutionId { data["solutionId"] = .string(solutionId) }
     data["day"] = .string(day)
     data["body"] = .string(body)
+    if let focusId { data["focusId"] = .string(focusId) }
     return data
   }
 }
@@ -408,6 +416,7 @@ public struct TaskFields: EntityFields {
   public var scheduleKind: String
   public var scheduleDate: String?
   public var scheduleTime: String?
+  public var scheduleDuration: Int?
   public var scheduleStart: String?
   public var scheduleEnd: String?
   public var createdAt: String?
@@ -415,12 +424,14 @@ public struct TaskFields: EntityFields {
   public var note: String?
   public var listId: String?
   public var prerequisiteIds: [String]?
-  public init(title: String, status: String, scheduleKind: String, scheduleDate: String? = nil, scheduleTime: String? = nil, scheduleStart: String? = nil, scheduleEnd: String? = nil, createdAt: String? = nil, completedAt: String? = nil, note: String? = nil, listId: String? = nil, prerequisiteIds: [String]? = nil) {
+  public var focusId: String?
+  public init(title: String, status: String, scheduleKind: String, scheduleDate: String? = nil, scheduleTime: String? = nil, scheduleDuration: Int? = nil, scheduleStart: String? = nil, scheduleEnd: String? = nil, createdAt: String? = nil, completedAt: String? = nil, note: String? = nil, listId: String? = nil, prerequisiteIds: [String]? = nil, focusId: String? = nil) {
     self.title = title
     self.status = status
     self.scheduleKind = scheduleKind
     self.scheduleDate = scheduleDate
     self.scheduleTime = scheduleTime
+    self.scheduleDuration = scheduleDuration
     self.scheduleStart = scheduleStart
     self.scheduleEnd = scheduleEnd
     self.createdAt = createdAt
@@ -428,6 +439,7 @@ public struct TaskFields: EntityFields {
     self.note = note
     self.listId = listId
     self.prerequisiteIds = prerequisiteIds
+    self.focusId = focusId
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -440,6 +452,7 @@ public struct TaskFields: EntityFields {
     self.scheduleKind = scheduleKind
     self.scheduleDate = record.data["scheduleDate"]?.stringValue
     self.scheduleTime = record.data["scheduleTime"]?.stringValue
+    self.scheduleDuration = record.data["scheduleDuration"]?.numberValue.map { Int($0) }
     self.scheduleStart = record.data["scheduleStart"]?.stringValue
     self.scheduleEnd = record.data["scheduleEnd"]?.stringValue
     self.createdAt = record.data["createdAt"]?.stringValue
@@ -447,6 +460,7 @@ public struct TaskFields: EntityFields {
     self.note = record.data["note"]?.stringValue
     self.listId = record.data["listId"]?.stringValue
     self.prerequisiteIds = record.data["prerequisiteIds"]?.stringsValue
+    self.focusId = record.data["focusId"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -455,6 +469,7 @@ public struct TaskFields: EntityFields {
     data["scheduleKind"] = .string(scheduleKind)
     if let scheduleDate { data["scheduleDate"] = .string(scheduleDate) }
     if let scheduleTime { data["scheduleTime"] = .string(scheduleTime) }
+    if let scheduleDuration { data["scheduleDuration"] = .number(Double(scheduleDuration)) }
     if let scheduleStart { data["scheduleStart"] = .string(scheduleStart) }
     if let scheduleEnd { data["scheduleEnd"] = .string(scheduleEnd) }
     if let createdAt { data["createdAt"] = .string(createdAt) }
@@ -462,6 +477,7 @@ public struct TaskFields: EntityFields {
     if let note { data["note"] = .string(note) }
     if let listId { data["listId"] = .string(listId) }
     if let prerequisiteIds { data["prerequisiteIds"] = .array(prerequisiteIds.map(JSONValue.string)) }
+    if let focusId { data["focusId"] = .string(focusId) }
     return data
   }
 }
@@ -552,7 +568,10 @@ public struct AchievementFields: EntityFields {
   public var completed: Bool?
   public var completedAt: String?
   public var note: String?
-  public init(title: String, description: String? = nil, scope: String, year: String? = nil, category: String? = nil, icon: String? = nil, prevIds: [String]? = nil, current: Double? = nil, target: Double? = nil, unit: String? = nil, completed: Bool? = nil, completedAt: String? = nil, note: String? = nil) {
+  public var autoSource: String?
+  public var sourceHabitId: String?
+  public var sourceFocusId: String?
+  public init(title: String, description: String? = nil, scope: String, year: String? = nil, category: String? = nil, icon: String? = nil, prevIds: [String]? = nil, current: Double? = nil, target: Double? = nil, unit: String? = nil, completed: Bool? = nil, completedAt: String? = nil, note: String? = nil, autoSource: String? = nil, sourceHabitId: String? = nil, sourceFocusId: String? = nil) {
     self.title = title
     self.description = description
     self.scope = scope
@@ -566,6 +585,9 @@ public struct AchievementFields: EntityFields {
     self.completed = completed
     self.completedAt = completedAt
     self.note = note
+    self.autoSource = autoSource
+    self.sourceHabitId = sourceHabitId
+    self.sourceFocusId = sourceFocusId
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -585,6 +607,9 @@ public struct AchievementFields: EntityFields {
     self.completed = record.data["completed"]?.boolValue
     self.completedAt = record.data["completedAt"]?.stringValue
     self.note = record.data["note"]?.stringValue
+    self.autoSource = record.data["autoSource"]?.stringValue
+    self.sourceHabitId = record.data["sourceHabitId"]?.stringValue
+    self.sourceFocusId = record.data["sourceFocusId"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -601,6 +626,102 @@ public struct AchievementFields: EntityFields {
     if let completed { data["completed"] = .bool(completed) }
     if let completedAt { data["completedAt"] = .string(completedAt) }
     if let note { data["note"] = .string(note) }
+    if let autoSource { data["autoSource"] = .string(autoSource) }
+    if let sourceHabitId { data["sourceHabitId"] = .string(sourceHabitId) }
+    if let sourceFocusId { data["sourceFocusId"] = .string(sourceFocusId) }
+    return data
+  }
+}
+
+public struct FocusFields: EntityFields {
+  public static let entityType = "focus"
+  public var title: String
+  public var kind: String
+  public var status: String
+  public var order: Double?
+  public var summary: String?
+  public var nextAction: String?
+  public var targetDate: String?
+  public var acceptanceCriteria: String?
+  public var acceptanceItems: [String]?
+  public var acceptanceIds: [String]?
+  public var checkedAcceptanceIds: [String]?
+  public var completedAt: String?
+  public var cadencePeriod: String?
+  public var cadenceTarget: Double?
+  public var cadenceUnit: String?
+  public var domainId: String?
+  public var activityId: String?
+  public var habitIds: [String]?
+  public var achievementIds: [String]?
+  public init(title: String, kind: String, status: String, order: Double? = nil, summary: String? = nil, nextAction: String? = nil, targetDate: String? = nil, acceptanceCriteria: String? = nil, acceptanceItems: [String]? = nil, acceptanceIds: [String]? = nil, checkedAcceptanceIds: [String]? = nil, completedAt: String? = nil, cadencePeriod: String? = nil, cadenceTarget: Double? = nil, cadenceUnit: String? = nil, domainId: String? = nil, activityId: String? = nil, habitIds: [String]? = nil, achievementIds: [String]? = nil) {
+    self.title = title
+    self.kind = kind
+    self.status = status
+    self.order = order
+    self.summary = summary
+    self.nextAction = nextAction
+    self.targetDate = targetDate
+    self.acceptanceCriteria = acceptanceCriteria
+    self.acceptanceItems = acceptanceItems
+    self.acceptanceIds = acceptanceIds
+    self.checkedAcceptanceIds = checkedAcceptanceIds
+    self.completedAt = completedAt
+    self.cadencePeriod = cadencePeriod
+    self.cadenceTarget = cadenceTarget
+    self.cadenceUnit = cadenceUnit
+    self.domainId = domainId
+    self.activityId = activityId
+    self.habitIds = habitIds
+    self.achievementIds = achievementIds
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let title = record.data["title"]?.stringValue,
+      let kind = record.data["kind"]?.stringValue,
+      let status = record.data["status"]?.stringValue
+    else { return nil }
+    self.title = title
+    self.kind = kind
+    self.status = status
+    self.order = record.data["order"]?.numberValue
+    self.summary = record.data["summary"]?.stringValue
+    self.nextAction = record.data["nextAction"]?.stringValue
+    self.targetDate = record.data["targetDate"]?.stringValue
+    self.acceptanceCriteria = record.data["acceptanceCriteria"]?.stringValue
+    self.acceptanceItems = record.data["acceptanceItems"]?.stringsValue
+    self.acceptanceIds = record.data["acceptanceIds"]?.stringsValue
+    self.checkedAcceptanceIds = record.data["checkedAcceptanceIds"]?.stringsValue
+    self.completedAt = record.data["completedAt"]?.stringValue
+    self.cadencePeriod = record.data["cadencePeriod"]?.stringValue
+    self.cadenceTarget = record.data["cadenceTarget"]?.numberValue
+    self.cadenceUnit = record.data["cadenceUnit"]?.stringValue
+    self.domainId = record.data["domainId"]?.stringValue
+    self.activityId = record.data["activityId"]?.stringValue
+    self.habitIds = record.data["habitIds"]?.stringsValue
+    self.achievementIds = record.data["achievementIds"]?.stringsValue
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["title"] = .string(title)
+    data["kind"] = .string(kind)
+    data["status"] = .string(status)
+    if let order { data["order"] = .number(order) }
+    if let summary { data["summary"] = .string(summary) }
+    if let nextAction { data["nextAction"] = .string(nextAction) }
+    if let targetDate { data["targetDate"] = .string(targetDate) }
+    if let acceptanceCriteria { data["acceptanceCriteria"] = .string(acceptanceCriteria) }
+    if let acceptanceItems { data["acceptanceItems"] = .array(acceptanceItems.map(JSONValue.string)) }
+    if let acceptanceIds { data["acceptanceIds"] = .array(acceptanceIds.map(JSONValue.string)) }
+    if let checkedAcceptanceIds { data["checkedAcceptanceIds"] = .array(checkedAcceptanceIds.map(JSONValue.string)) }
+    if let completedAt { data["completedAt"] = .string(completedAt) }
+    if let cadencePeriod { data["cadencePeriod"] = .string(cadencePeriod) }
+    if let cadenceTarget { data["cadenceTarget"] = .number(cadenceTarget) }
+    if let cadenceUnit { data["cadenceUnit"] = .string(cadenceUnit) }
+    if let domainId { data["domainId"] = .string(domainId) }
+    if let activityId { data["activityId"] = .string(activityId) }
+    if let habitIds { data["habitIds"] = .array(habitIds.map(JSONValue.string)) }
+    if let achievementIds { data["achievementIds"] = .array(achievementIds.map(JSONValue.string)) }
     return data
   }
 }
@@ -1308,6 +1429,90 @@ public struct MetricLogFields: EntityFields {
     data["day"] = .string(day)
     if let value { data["value"] = .number(value) }
     if let note { data["note"] = .string(note) }
+    return data
+  }
+}
+
+public struct CalendarEventFields: EntityFields {
+  public static let entityType = "calendarEvent"
+  public var title: String
+  public var allDay: Bool?
+  public var startDay: String
+  public var endDay: String?
+  public var startTime: String?
+  public var endTime: String?
+  public var location: String?
+  public var note: String?
+  public var tone: String?
+  public var focusId: String?
+  public var `repeat`: String?
+  public var repeatInterval: Int?
+  public var repeatWeekdays: [String]?
+  public var repeatUntil: String?
+  public var excludedDays: [String]?
+  public var seriesId: String?
+  public var occurrenceDay: String?
+  public init(title: String, allDay: Bool? = nil, startDay: String, endDay: String? = nil, startTime: String? = nil, endTime: String? = nil, location: String? = nil, note: String? = nil, tone: String? = nil, focusId: String? = nil, `repeat`: String? = nil, repeatInterval: Int? = nil, repeatWeekdays: [String]? = nil, repeatUntil: String? = nil, excludedDays: [String]? = nil, seriesId: String? = nil, occurrenceDay: String? = nil) {
+    self.title = title
+    self.allDay = allDay
+    self.startDay = startDay
+    self.endDay = endDay
+    self.startTime = startTime
+    self.endTime = endTime
+    self.location = location
+    self.note = note
+    self.tone = tone
+    self.focusId = focusId
+    self.repeat = `repeat`
+    self.repeatInterval = repeatInterval
+    self.repeatWeekdays = repeatWeekdays
+    self.repeatUntil = repeatUntil
+    self.excludedDays = excludedDays
+    self.seriesId = seriesId
+    self.occurrenceDay = occurrenceDay
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let title = record.data["title"]?.stringValue,
+      let startDay = record.data["startDay"]?.stringValue
+    else { return nil }
+    self.title = title
+    self.allDay = record.data["allDay"]?.boolValue
+    self.startDay = startDay
+    self.endDay = record.data["endDay"]?.stringValue
+    self.startTime = record.data["startTime"]?.stringValue
+    self.endTime = record.data["endTime"]?.stringValue
+    self.location = record.data["location"]?.stringValue
+    self.note = record.data["note"]?.stringValue
+    self.tone = record.data["tone"]?.stringValue
+    self.focusId = record.data["focusId"]?.stringValue
+    self.repeat = record.data["repeat"]?.stringValue
+    self.repeatInterval = record.data["repeatInterval"]?.numberValue.map { Int($0) }
+    self.repeatWeekdays = record.data["repeatWeekdays"]?.stringsValue
+    self.repeatUntil = record.data["repeatUntil"]?.stringValue
+    self.excludedDays = record.data["excludedDays"]?.stringsValue
+    self.seriesId = record.data["seriesId"]?.stringValue
+    self.occurrenceDay = record.data["occurrenceDay"]?.stringValue
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["title"] = .string(title)
+    if let allDay { data["allDay"] = .bool(allDay) }
+    data["startDay"] = .string(startDay)
+    if let endDay { data["endDay"] = .string(endDay) }
+    if let startTime { data["startTime"] = .string(startTime) }
+    if let endTime { data["endTime"] = .string(endTime) }
+    if let location { data["location"] = .string(location) }
+    if let note { data["note"] = .string(note) }
+    if let tone { data["tone"] = .string(tone) }
+    if let focusId { data["focusId"] = .string(focusId) }
+    if let `repeat` { data["repeat"] = .string(`repeat`) }
+    if let repeatInterval { data["repeatInterval"] = .number(Double(repeatInterval)) }
+    if let repeatWeekdays { data["repeatWeekdays"] = .array(repeatWeekdays.map(JSONValue.string)) }
+    if let repeatUntil { data["repeatUntil"] = .string(repeatUntil) }
+    if let excludedDays { data["excludedDays"] = .array(excludedDays.map(JSONValue.string)) }
+    if let seriesId { data["seriesId"] = .string(seriesId) }
+    if let occurrenceDay { data["occurrenceDay"] = .string(occurrenceDay) }
     return data
   }
 }

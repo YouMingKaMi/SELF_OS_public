@@ -57,6 +57,12 @@ test("workspace always enables core entries and enables future modules by defaul
   assert.ok(isFeatureEnabled("future-module"));
   assert.ok(isFeatureEnabled("future-module", TOGGLEABLE_FEATURES));
   assert.equal(isFeatureEnabled("treasury", TOGGLEABLE_FEATURES), false);
+  assert.equal(isFeatureEnabled("focus", WORKSPACE_PRESETS.council.disabledFeatures), true);
+  assert.equal(isFeatureEnabled("focus", WORKSPACE_PRESETS.standard.disabledFeatures), true);
+  assert.equal(isFeatureEnabled("focus", WORKSPACE_PRESETS.minimal.disabledFeatures), false);
+  assert.equal(isFeatureEnabled("schedule", WORKSPACE_PRESETS.council.disabledFeatures), true);
+  assert.equal(isFeatureEnabled("schedule", WORKSPACE_PRESETS.standard.disabledFeatures), true);
+  assert.equal(isFeatureEnabled("schedule", WORKSPACE_PRESETS.minimal.disabledFeatures), false);
 });
 
 test("workspace alias helpers read and serialize the cross-platform vectors", () => {
@@ -91,7 +97,7 @@ test("workspace config normalizes allowlisted values and keeps layout order", as
   const shortcut = "😀".repeat(30);
   const receipt = await put({
     preset: "custom",
-    disabledFeatures: ["notes", "practice", "notes"],
+    disabledFeatures: ["notes", "focus", "practice", "notes"],
     hiddenDepartments: ["财政部", "执行部", "财政部"],
     featureAliases: JSON.stringify({ treasury: " 资产 ", home: " ", tasks: " " + alias }),
     departmentAliases: '{"财政部":" 预算 ","档案库":"\u3000"}',
@@ -102,7 +108,7 @@ test("workspace config normalizes allowlisted values and keeps layout order", as
   assert.equal(receipt.outcome, "accepted");
   assert.deepEqual(receipt.entity.data, {
     preset: "custom",
-    disabledFeatures: ["notes", "practice"],
+    disabledFeatures: ["notes", "focus", "practice"],
     hiddenDepartments: ["财政部", "执行部"],
     featureAliases: '{"tasks":"' + alias + '","treasury":"资产"}',
     departmentAliases: '{"财政部":"预算"}',
@@ -118,7 +124,7 @@ test("workspace config normalizes allowlisted values and keeps layout order", as
   assert.equal(emptyAliases.outcome, "accepted");
   assert.equal(emptyAliases.entity.data.featureAliases, undefined);
   assert.equal(emptyAliases.entity.data.departmentAliases, undefined);
-  assert.deepEqual(emptyAliases.entity.data.disabledFeatures, ["notes", "practice"]);
+  assert.deepEqual(emptyAliases.entity.data.disabledFeatures, ["notes", "focus", "practice"]);
 });
 
 test("workspace config rejects protected or unknown keys and invalid alias JSON", async () => {

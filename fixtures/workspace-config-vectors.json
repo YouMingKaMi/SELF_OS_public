@@ -1,11 +1,11 @@
 {
   "presetEnabledFeatures": {
     "council": [
-      "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
+      "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
       "thoughts", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage",
       "raw", "monthly", "metrics", "days", "notes"
     ],
-    "standard": ["tasks", "achievements", "habits", "ideas", "expenses", "chronicle", "storage", "days", "notes"],
+    "standard": ["focus", "schedule", "tasks", "achievements", "habits", "ideas", "expenses", "chronicle", "storage", "days", "notes"],
     "minimal": ["tasks", "habits", "expenses", "chronicle", "notes"]
   },
   "aliasCases": [

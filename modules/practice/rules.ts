@@ -73,6 +73,8 @@ export const rules: Rules = {
       }
     },
   },
+  // The contract's focusId ref is resolved by the sync kernel to a live, same-owner focus.
+  // A focus may change placement without rewriting historical practice records.
   session: placed,
   progress: placed,
   solution: {

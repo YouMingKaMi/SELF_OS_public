@@ -1,7 +1,23 @@
 import React, { useEffect, useMemo, useState } from "react";
 import "./mobile-studio.css";
 import { timeSummary } from "../../../../modules/practice/index.ts";
-import { belongsToday } from "../../../../modules/tasks/index.ts";
+import {
+  longFocusProgress,
+  shortFocusProgress,
+  type FocusProgressContext,
+} from "../../../../modules/focus/index.ts";
+import { expandCalendarEvents } from "../../../../modules/calendar/index.ts";
+import {
+  buildTimedTimeline,
+  importantDaysOn,
+  nowShanghaiClock,
+  timedTasksOn,
+  toneOf,
+} from "./schedule-model.ts";
+import {
+  belongsToday,
+  taskOverdueDays,
+} from "../../../../modules/tasks/index.ts";
 import { metricDays } from "../../../../modules/metrics/index.ts";
 import { Icon } from "../ui/Icon.tsx";
 import {
@@ -11,8 +27,10 @@ import {
   usePending,
   useSyncStatus,
   put,
+  putKey,
   synchronize,
   type AnyEntity as Entity,
+  type Entity as TypedEntity,
 } from "../data/entities.ts";
 import { useTasks, enqueue, taskBlockers, type Task } from "../data/tasks.ts";
 import { features, type FeatureKey, type Navigate } from "../navigation.ts";
@@ -22,6 +40,7 @@ import { MobileNavProvider, useMobileNavState } from "./mobile/MobileKit.tsx";
 import {
   habitRule,
   habitScheduled,
+  habitTarget,
   latestHabitLogs,
   habitDone,
 } from "./habit-model.ts";
@@ -43,6 +62,14 @@ import {
   usePreference,
 } from "../ui/shared.tsx";
 
+const MobileFocus = React.lazy(() =>
+  import("./mobile/MobileFocus.tsx").then((m) => ({ default: m.MobileFocus })),
+);
+const MobileSchedule = React.lazy(() =>
+  import("./mobile/MobileSchedule.tsx").then((m) => ({
+    default: m.MobileSchedule,
+  })),
+);
 const MobileFinance = React.lazy(() =>
   import("./mobile/MobileFinance.tsx").then((m) => ({ default: m.MobileFinance })),
 );
@@ -105,6 +132,8 @@ type MobileRoute =
   | { kind: "feature"; key: FeatureKey }
   | { kind: "settings" };
 type TodayCardKey =
+  | "focus"
+  | "schedule"
   | "now"
   | "chronicle"
   | "pair"
@@ -116,6 +145,8 @@ type TodayCardKey =
 type QuickCaptureKind = "chronicle" | "expense" | "task" | "idea" | "raw";
 
 const ALL_TODAY_CARDS: { key: TodayCardKey; name: string }[] = [
+  { key: "focus", name: "当下焦点" },
+  { key: "schedule", name: "今日时间线" },
   { key: "now", name: "此刻推进" },
   { key: "chronicle", name: "记录与回顾" },
   { key: "pair", name: "花销与积累" },
@@ -152,8 +183,10 @@ const KIND_LABELS: Record<string, string> = {
   metric: "指标",
   wallet: "账户",
   importantDay: "日子",
+  calendarEvent: "日程",
   checklist: "清单",
   achievement: "成就",
+  focus: "焦点",
 };
 
 function entityFeature(e: Entity): FeatureKey {
@@ -191,10 +224,14 @@ function entityFeature(e: Entity): FeatureKey {
       return "metrics";
     case "importantDay":
       return "days";
+    case "calendarEvent":
+      return "schedule";
     case "checklist":
       return "checklists";
     case "achievement":
       return "achievements";
+    case "focus":
+      return "focus";
     default:
       return "practice";
   }
@@ -300,6 +337,7 @@ function MobileStudioInner({
     return [{ kind: "feature", key: initialFeature }];
   });
 
+  const [focusRequest, setFocusRequest] = useState<string>();
   const [practiceRequest, setPracticeRequest] = useState<{ id: string }>();
   const [captureMenu, setCaptureMenu] = useState(false);
   const [capture, setCapture] = useState<QuickCaptureKind | null>(null);
@@ -417,6 +455,17 @@ function MobileStudioInner({
 
   function renderMobileFeature(key: FeatureKey) {
     switch (key) {
+      case "focus":
+        return <MobileFocus initialFocusId={focusRequest} />;
+      case "schedule":
+        return (
+          <MobileSchedule
+            onOpenFeature={(k) => {
+              if (k === "focus") setFocusRequest(undefined);
+              setStack((prev) => [...prev, { kind: "feature", key: k }]);
+            }}
+          />
+        );
       case "habits":
         return <MobileHabits />;
       case "expenses":
@@ -567,7 +616,14 @@ function MobileStudioInner({
                 ? setStack([{ kind: "settings" }])
                 : void synchronize()
             }
-            onOpenFeature={(key) => setStack([{ kind: "feature", key }])}
+            onOpenFeature={(key) => {
+              if (key === "focus") setFocusRequest(undefined);
+              setStack([{ kind: "feature", key }]);
+            }}
+            onOpenFocus={(id) => {
+              setFocusRequest(id);
+              setStack([{ kind: "feature", key: "focus" }]);
+            }}
             onCapture={(kind) => setCapture(kind)}
             arranging={arranging}
             setArranging={setArranging}
@@ -689,6 +745,7 @@ function MobileTodayScreen({
   showAttention,
   onSync,
   onOpenFeature,
+  onOpenFocus,
   onCapture,
   arranging,
   setArranging,
@@ -697,6 +754,7 @@ function MobileTodayScreen({
   showAttention: boolean;
   onSync: () => void;
   onOpenFeature: (key: FeatureKey) => void;
+  onOpenFocus: (focusId: string) => void;
   onCapture: (kind: QuickCaptureKind) => void;
   arranging: boolean;
   setArranging: (v: boolean) => void;
@@ -708,11 +766,41 @@ function MobileTodayScreen({
     "mobile-today-cards",
     ALL_TODAY_CARDS.map((c) => c.key),
   );
+  useEffect(() => {
+    try {
+      let next = cardOrder;
+      let changed = false;
+      if (!localStorage.getItem("pc-next-mobile-today-focus-seen")) {
+        localStorage.setItem("pc-next-mobile-today-focus-seen", "1");
+        if (!next.includes("focus")) {
+          next = ["focus", ...next];
+          changed = true;
+        }
+      }
+      if (!localStorage.getItem("pc-next-mobile-today-schedule-seen")) {
+        localStorage.setItem("pc-next-mobile-today-schedule-seen", "1");
+        if (!next.includes("schedule")) {
+          const idx = next.indexOf("focus");
+          next =
+            idx >= 0
+              ? [...next.slice(0, idx + 1), "schedule", ...next.slice(idx + 1)]
+              : ["schedule", ...next];
+          changed = true;
+        }
+      }
+      if (changed) setCardOrder(next);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, []);
+  const [showPastSchedule, setShowPastSchedule] = useState(false);
   const [domainId, setDomainId] = usePreference("practice-domain", "");
   const [activityId, setActivityId] = useState("");
   const [timerMenu, setTimerMenu] = useState(false);
 
   const { entities: ref } = useEntities(
+    "focus",
+    "calendarEvent",
     "domain",
     "activity",
     "session",
@@ -721,12 +809,53 @@ function MobileTodayScreen({
     "metric",
     "importantDay",
   );
+  const focusLogFrom = useMemo(() => {
+    const weekStart = shiftDay(day, -6);
+    const monthStart = month + "-01";
+    return weekStart < monthStart ? weekStart : monthStart;
+  }, [day, month]);
+  const focusHabitLogs = useDatedEntities(focusLogFrom, day, "habitLog");
   const daily = useDatedEntities(day, day, "habitLog", "journal", "metricLog");
   const monthExpenses = useDatedEntities(month + "-01", month + "-31", "expense");
   const { tasks } = useTasks();
 
   const entities = useMemo(() => [...ref, ...daily], [ref, daily]);
   const blockers = useMemo(() => taskBlockers(tasks), [tasks]);
+  const focuses = useMemo(
+    () =>
+      ref
+        .filter(
+          (e): e is TypedEntity<"focus"> =>
+            e.type === "focus" && !e.deleted && e.data.status === "active",
+        )
+        .sort(
+          (a, b) =>
+            (a.data.order ?? 0) - (b.data.order ?? 0) ||
+            b.updatedAt.localeCompare(a.updatedAt),
+        ),
+    [ref],
+  );
+  const focusContext: FocusProgressContext = useMemo(
+    () => ({
+      now: Date.now(),
+      habits: ref.filter(
+        (e): e is TypedEntity<"habit"> => e.type === "habit" && !e.deleted,
+      ),
+      habitRules: ref.filter(
+        (e): e is TypedEntity<"habitRule"> =>
+          e.type === "habitRule" && !e.deleted,
+      ),
+      habitLogs: focusHabitLogs.filter(
+        (e): e is TypedEntity<"habitLog"> =>
+          e.type === "habitLog" && !e.deleted,
+      ),
+      sessions: ref.filter(
+        (e): e is TypedEntity<"session"> => e.type === "session" && !e.deleted,
+      ),
+      focuses,
+    }),
+    [ref, focusHabitLogs, focuses],
+  );
   const domains = useMemo(
     () =>
       ref
@@ -795,10 +924,33 @@ function MobileTodayScreen({
     [daily],
   );
 
-  const todayTasks = useMemo(
-    () => tasks.filter((t) => belongsToday(t, day)),
-    [tasks, day],
-  );
+  const todayTasks = useMemo(() => {
+    const rank = (t: Task): [number, string, string] => {
+      const s = t.schedule;
+      if (taskOverdueDays(t, day) > 0) {
+        const due = s.kind === "range" ? s.end : "date" in s ? s.date : day;
+        return [0, due, t.scheduleTime || "24:00"];
+      }
+      if (s.kind === "deadline") {
+        return [s.date === day ? 1 : 2, s.date, t.scheduleTime || "24:00"];
+      }
+      if (s.kind === "day") return [1, s.date, t.scheduleTime || "24:00"];
+      if (s.kind === "range") return [2, s.end, "24:00"];
+      if (s.kind === "recent") return [3, "9999-12-31", "24:00"];
+      return [4, "9999-12-31", "24:00"];
+    };
+    return tasks
+      .filter((t) => belongsToday(t, day))
+      .sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        return (
+          ra[0] - rb[0] ||
+          ra[1].localeCompare(rb[1]) ||
+          ra[2].localeCompare(rb[2])
+        );
+      });
+  }, [tasks, day]);
   const nextTasks = useMemo(
     () =>
       tasks
@@ -881,8 +1033,89 @@ function MobileTodayScreen({
     });
   }
 
+  async function startFocusSession(focusItem: TypedEntity<"focus">) {
+    if (running) return;
+    const targetDomainId = focusItem.data.domainId || domain?.id;
+    if (!targetDomainId) {
+      onOpenFocus(focusItem.id);
+      return;
+    }
+    const ts = new Date().toISOString();
+    await put("session", {
+      domainId: targetDomainId,
+      ...(focusItem.data.activityId ? { activityId: focusItem.data.activityId } : {}),
+      focusId: focusItem.id,
+      title: focusItem.data.title,
+      day,
+      startedAt: ts,
+      runningSince: ts,
+      elapsedSeconds: 0,
+      segments: [],
+      status: "running",
+      manual: false,
+    });
+  }
+
+  async function quickCheckFocusHabit(habit: Entity) {
+    const rule = habitRule(habit, day, entities);
+    const targetVal = habitTarget(rule);
+    const kind = str(rule, "kind", str(habit, "kind", "binary"));
+    const items = arr(rule, "items");
+    await putKey("habitLog", `${habit.id}:${day}`, {
+      habitId: habit.id,
+      ...(rule ? { ruleId: rule.id } : {}),
+      day,
+      value: kind === "binary" ? 1 : targetVal || 1,
+      items: kind === "checklist" ? (items.length ? items : arr(habit, "items")) : [],
+      hidden: false,
+    });
+  }
+
+  const calendarEvents = useMemo(
+    () =>
+      ref.filter(
+        (e): e is TypedEntity<"calendarEvent"> =>
+          e.type === "calendarEvent" && !e.deleted,
+      ),
+    [ref],
+  );
+  const clock = nowShanghaiClock();
+  const todayScheduleOccs = useMemo(
+    () => expandCalendarEvents(calendarEvents, day, day),
+    [calendarEvents, day],
+  );
+  const todayScheduleAllDay = useMemo(
+    () => todayScheduleOccs.filter((o) => o.allDay),
+    [todayScheduleOccs],
+  );
+  const todayScheduleImportant = useMemo(
+    () =>
+      importantDaysOn(
+        ref.filter((e) => e.type === "importantDay"),
+        day,
+      ),
+    [ref, day],
+  );
+  const todayScheduleTimeline = useMemo(
+    () =>
+      buildTimedTimeline(
+        day,
+        todayScheduleOccs.filter((o) => !o.allDay),
+        timedTasksOn(tasks, day),
+        [],
+        false,
+        day,
+        clock.minutes,
+      ),
+    [day, todayScheduleOccs, tasks, clock.minutes],
+  );
+
   function isCardEnabled(key: TodayCardKey): boolean {
     switch (key) {
+      case "focus":
+        return ws.isEnabled("focus");
+      case "schedule":
+        return ws.isEnabled("schedule");
       case "now":
         return ws.isEnabled("practice");
       case "chronicle":
@@ -949,6 +1182,306 @@ function MobileTodayScreen({
       )}
 
       {visibleCards.map((card) => {
+        if (card === "focus") {
+          return (
+            <section className="ms-card" key="focus">
+              <button
+                type="button"
+                className="ms-card-head-btn"
+                onClick={() => onOpenFeature("focus")}
+              >
+                <span className="ms-card-icon">
+                  <Icon name="focus" size={15} />
+                </span>
+                <span className="ms-card-title">{ws.labelOf("focus")}</span>
+                <span className="ms-card-meta">
+                  {focuses.length > 0 ? `${focuses.length} 进行中` : "设定阶段焦点"}
+                </span>
+              </button>
+              {focuses.length === 0 ? (
+                <div className="ms-stack-rows">
+                  <div className="ms-empty-note">
+                    收拢 3–5 件这个阶段真正要推进的短期战役与长期主线，打开即知下一步。
+                  </div>
+                  <button
+                    type="button"
+                    className="ms-inline-add-row"
+                    onClick={() => onOpenFeature("focus")}
+                  >
+                    <Icon name="plus" size={16} />
+                    <span>新建当下焦点</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="ms-stack-rows">
+                  {focuses.slice(0, 5).map((item, idx) => {
+                    const isShort = item.data.kind === "short";
+                    const shortProg = isShort
+                      ? shortFocusProgress(item, tasks)
+                      : null;
+                    const longProg = !isShort
+                      ? longFocusProgress(item, focusContext)
+                      : null;
+                    const ratio = isShort
+                      ? (shortProg?.ratio ?? 0)
+                      : (longProg?.ratio ?? 0);
+                    const isRunningHere =
+                      running && running.data.focusId === item.id;
+                    const boundHabits = (item.data.habitIds ?? [])
+                      .map((hid) =>
+                        ref.find((e) => e.type === "habit" && e.id === hid),
+                      )
+                      .filter((h): h is Entity => Boolean(h));
+                    const pendingHabit = boundHabits.find((h) => {
+                      const r = habitRule(h, day, entities);
+                      const log = latestHabitLogs(h.id, entities).get(day);
+                      return !habitDone(h, log, r);
+                    });
+                    const progText = isShort
+                      ? shortProg && shortProg.target > 0
+                        ? `${shortProg.current}/${shortProg.target}`
+                        : item.data.targetDate
+                          ? `目标 ${shortDate(item.data.targetDate)}`
+                          : "短期"
+                      : longProg
+                        ? `${longProg.period === "month" ? "本月" : "本周"} ${
+                            longProg.unit === "minutes"
+                              ? `${Math.round(longProg.current)}m`
+                              : Math.round(longProg.current * 10) / 10
+                          }${
+                            longProg.target > 0
+                              ? `/${
+                                  longProg.unit === "minutes"
+                                    ? `${Math.round(longProg.target)}m`
+                                    : longProg.target
+                                }`
+                              : ""
+                          }`
+                        : "长期";
+                    const canStart = Boolean(item.data.domainId || domain) && !running;
+                    return (
+                      <React.Fragment key={item.id}>
+                        {idx > 0 && <div className="ms-hairline" />}
+                        <div className="ms-focus-row">
+                          <button
+                            type="button"
+                            className="ms-focus-main"
+                            onClick={() => onOpenFocus(item.id)}
+                          >
+                            <div className="ms-focus-top">
+                              <span className="ms-focus-kind">
+                                {isShort ? "短期" : "长期"}
+                              </span>
+                              <strong className="ms-focus-title">
+                                {item.data.title}
+                              </strong>
+                              <span className="ms-focus-stat">{progText}</span>
+                            </div>
+                            {item.data.nextAction && (
+                              <div className="ms-focus-next">
+                                下一步：{item.data.nextAction}
+                              </div>
+                            )}
+                            <div className="ms-focus-bar">
+                              <i style={{ width: `${Math.round(ratio * 100)}%` }} />
+                            </div>
+                          </button>
+                          {isRunningHere ? (
+                            <button
+                              type="button"
+                              className="ms-focus-act live"
+                              onClick={() => onOpenFocus(item.id)}
+                            >
+                              ● 推进中
+                            </button>
+                          ) : pendingHabit ? (
+                            <button
+                              type="button"
+                              className="ms-focus-act"
+                              onClick={() =>
+                                perform(quickCheckFocusHabit(pendingHabit))
+                              }
+                            >
+                              打卡
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="ms-focus-act"
+                              disabled={!canStart && Boolean(running)}
+                              onClick={() => perform(startFocusSession(item))}
+                            >
+                              ▶ 推进
+                            </button>
+                          )}
+                        </div>
+                      </React.Fragment>
+                    );
+                  })}
+                  {focuses.length > 5 && (
+                    <>
+                      <div className="ms-hairline" />
+                      <button
+                        type="button"
+                        className="ms-inline-add-row"
+                        onClick={() => onOpenFeature("focus")}
+                      >
+                        <span>查看全部 {focuses.length} 项当下焦点</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (card === "schedule") {
+          const pastList = todayScheduleTimeline.filter((i) => i.isPast);
+          const upcomingList = todayScheduleTimeline.filter((i) => !i.isPast);
+          const shownList = showPastSchedule
+            ? todayScheduleTimeline
+            : upcomingList.slice(0, 4);
+          const totalCount =
+            todayScheduleAllDay.length +
+            todayScheduleImportant.length +
+            todayScheduleTimeline.length;
+          return (
+            <section className="ms-card" key="schedule">
+              <button
+                type="button"
+                className="ms-card-head-btn"
+                onClick={() => onOpenFeature("schedule")}
+              >
+                <span className="ms-card-icon">
+                  <Icon name="schedule" size={15} />
+                </span>
+                <span className="ms-card-title">今日时间线</span>
+                <span className="ms-card-meta">
+                  {totalCount > 0 ? `${totalCount} 项` : "查看日程"}
+                </span>
+              </button>
+              {(todayScheduleImportant.length > 0 ||
+                todayScheduleAllDay.length > 0) && (
+                <div className="ms-sch-allday-row">
+                  {todayScheduleImportant.map((imp) => (
+                    <button
+                      key={imp.id}
+                      type="button"
+                      className="ms-sch-pill important"
+                      onClick={() => onOpenFeature("days")}
+                    >
+                      ★ {str(imp, "name", str(imp, "title"))}
+                    </button>
+                  ))}
+                  {todayScheduleAllDay.map((occ) => (
+                    <button
+                      key={`${occ.sourceId}:${occ.occurrenceDay}`}
+                      type="button"
+                      className={`ms-sch-pill tone-${toneOf(occ.data.tone)}`}
+                      onClick={() => onOpenFeature("schedule")}
+                    >
+                      {occ.data.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="ms-stack-rows">
+                {pastList.length > 0 && (
+                  <button
+                    type="button"
+                    className="ms-sch-past-btn"
+                    onClick={() => setShowPastSchedule(!showPastSchedule)}
+                  >
+                    {showPastSchedule
+                      ? `收起已过去的 ${pastList.length} 项`
+                      : `已过去 ${pastList.length} 项 · 展开`}
+                  </button>
+                )}
+                {shownList.map((item, idx) => {
+                  if (item.kind === "event") {
+                    const occ = item.occurrence;
+                    return (
+                      <React.Fragment key={item.key}>
+                        {idx > 0 && <div className="ms-hairline" />}
+                        <button
+                          type="button"
+                          className={`ms-sch-row tone-${toneOf(occ.data.tone)}${item.isPast ? " past" : ""}`}
+                          onClick={() => onOpenFeature("schedule")}
+                        >
+                          <span className="ms-sch-time">{item.startTime}</span>
+                          <span className="ms-sch-bar" />
+                          <span className="ms-sch-body">
+                            <strong>{occ.data.title}</strong>
+                            {(item.endTime || occ.data.location) && (
+                              <small>
+                                {item.endTime ? `至 ${item.endTime}` : ""}
+                                {occ.data.location
+                                  ? ` · ${occ.data.location}`
+                                  : ""}
+                              </small>
+                            )}
+                          </span>
+                        </button>
+                      </React.Fragment>
+                    );
+                  }
+                  if (item.kind === "task") {
+                    const t = item.task;
+                    const done = t.status === "completed";
+                    const blocked = (blockers.get(t.id)?.length ?? 0) > 0;
+                    return (
+                      <React.Fragment key={item.key}>
+                        {idx > 0 && <div className="ms-hairline" />}
+                        <div
+                          className={`ms-sch-row task${item.isPast ? " past" : ""}`}
+                        >
+                          <span className="ms-sch-time">{item.startTime}</span>
+                          <button
+                            type="button"
+                            className="ms-ring-btn"
+                            disabled={blocked}
+                            style={{ width: 22, height: 22, opacity: blocked ? 0.35 : 1 }}
+                            aria-label={(done ? "恢复 " : "完成 ") + t.title}
+                            onClick={() =>
+                              perform(enqueue(done ? "reopen" : "complete", t.id))
+                            }
+                          >
+                            <span className={"ms-ring" + (done ? " done" : "")}>
+                              {done && <Icon name="check" size={11} />}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ms-sch-body"
+                            onClick={() => onOpenFeature("schedule")}
+                          >
+                            <strong className={done ? "done" : undefined}>
+                              {t.title}
+                            </strong>
+                            <small>
+                              定时任务
+                              {t.scheduleDuration
+                                ? ` · ${t.scheduleDuration}m`
+                                : ""}
+                            </small>
+                          </button>
+                        </div>
+                      </React.Fragment>
+                    );
+                  }
+                  return null;
+                })}
+                {totalCount === 0 && (
+                  <div className="ms-empty-note">
+                    今天暂无日程，点击进入时间线添加或排程任务。
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        }
+
         if (card === "now") {
           return (
             <section className="ms-card" key="now">
@@ -1507,8 +2040,7 @@ function MobileTaskRow({
   onOpen: () => void;
 }) {
   const done = task.status === "completed";
-  const overdue =
-    task.schedule.kind === "deadline" && task.schedule.date < todayIso;
+  const late = taskOverdueDays(task, todayIso);
   return (
     <div className="ms-task-line">
       <button
@@ -1528,9 +2060,16 @@ function MobileTaskRow({
           {task.title}
         </span>
         {blocked ? (
-          <span className="ms-task-sub amber">等前置</span>
+          <span className={"ms-task-sub" + (late > 0 ? " danger" : " amber")}>
+            {late > 0 ? `等前置 · 晚了 ${late} 天` : "等前置"}
+          </span>
+        ) : late > 0 ? (
+          <span className="ms-task-sub danger">
+            {`晚了 ${late} 天 · ${scheduleLabel(task.schedule)}`}
+            {task.scheduleTime ? " " + task.scheduleTime : ""}
+          </span>
         ) : task.schedule.kind !== "unscheduled" ? (
-          <span className={"ms-task-sub" + (overdue ? " amber" : "")}>
+          <span className="ms-task-sub">
             {scheduleLabel(task.schedule)}
             {task.scheduleTime ? " " + task.scheduleTime : ""}
           </span>
@@ -1557,14 +2096,14 @@ function MobileShortcutsScreen({
     ["running", "paused"].includes(str(s, "status")),
   );
   const [stored, setStored] = usePreference<FeatureKey[]>("studio-shortcuts", [
+    "focus",
+    "schedule",
     "practice",
     "expenses",
     "chronicle",
     "habits",
     "tasks",
     "achievements",
-    "storage",
-    "checklists",
   ]);
 
   const activeKeys = stored.filter(

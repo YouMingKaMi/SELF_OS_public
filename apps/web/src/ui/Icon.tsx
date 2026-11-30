@@ -35,6 +35,20 @@ const paths: Record<string, React.ReactNode> = {
       <path d="M9 20v-7h6v7" />
     </>
   ),
+  focus: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="4.5" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </>
+  ),
+  schedule: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="16" rx="2" />
+      <path d="M8 2.8v3.4M16 2.8v3.4M3.5 9.5h17" />
+      <path d="M8 13.5h4.5M8 16.8h8" />
+    </>
+  ),
   practice: (
     <>
       <circle cx="12" cy="12" r="9" />

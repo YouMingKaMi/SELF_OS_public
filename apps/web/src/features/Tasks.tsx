@@ -40,13 +40,14 @@ import {
   isNextTask,
   outstandingPrerequisites,
   reachesTask,
+  taskOverdueDays,
   validateSchedule,
 } from "../../../../modules/tasks/index.ts";
 function nextGroups(tasks: Task[], day: string) {
   const end = new Date(day + "T00:00:00Z");
   end.setUTCDate(end.getUTCDate() + 7);
   const week = end.toISOString().slice(0, 10);
-  const groups = ["已过截止", "今天", "7 天内", "稍后", "无截止时间"].map(
+  const groups = ["已逾期", "今天", "7 天内", "稍后", "无截止时间"].map(
     (label) => ({ label, tasks: [] as Task[] }),
   );
   const date = (task: Task) =>
@@ -62,7 +63,7 @@ function nextGroups(tasks: Task[], day: string) {
   )) {
     const target = date(task);
     const index =
-      task.schedule.kind === "deadline" && target < day
+      taskOverdueDays(task, day) > 0
         ? 0
         : target && target <= day
           ? 1
@@ -79,6 +80,24 @@ function nextGroups(tasks: Task[], day: string) {
 export function TaskScreen() {
   const data = useTasks();
   const { entities: lists } = useEntities("taskList");
+  const { entities: focuses } = useEntities("focus");
+  const focusById = useMemo(
+    () => new Map(focuses.map((f) => [f.id, f])),
+    [focuses],
+  );
+  const selectableFocuses = useMemo(
+    () =>
+      [...focuses].sort((a, b) => {
+        const rank = (s: unknown) =>
+          s === "active" ? 0 : s === "paused" ? 1 : s === "completed" ? 2 : 3;
+        return (
+          rank(a.data.status) - rank(b.data.status) ||
+          Number(a.data.order ?? 0) - Number(b.data.order ?? 0) ||
+          a.data.title.localeCompare(b.data.title, "zh-CN")
+        );
+      }),
+    [focuses],
+  );
   const [listId, setListId] = useState("");
   const [listDraft, setListDraft] = useState("");
   const [folderEditor, setFolderEditor] = useState<"new" | "rename" | null>(
@@ -102,7 +121,9 @@ export function TaskScreen() {
   const [details, setDetails] = useState<TaskDetails>({
     note: "",
     scheduleTime: "",
+    scheduleDuration: null,
     listId: "",
+    focusId: "",
     prerequisiteIds: [],
   });
   const [dependency, setDependency] = useState("");
@@ -173,7 +194,9 @@ export function TaskScreen() {
     setDetails({
       note: task?.note ?? "",
       scheduleTime: task?.scheduleTime ?? "",
+      scheduleDuration: task?.scheduleDuration ?? null,
       listId: task?.listId ?? "",
+      focusId: task?.focusId ?? "",
       prerequisiteIds: task?.prerequisiteIds ?? [],
     });
     setDependency("");
@@ -182,7 +205,14 @@ export function TaskScreen() {
   async function saveTask() {
     if (!task) return;
     const plan = validateSchedule(editSchedule);
-    await enqueue("edit", task.id, edit, plan, details);
+    await enqueue("edit", task.id, edit, plan, {
+      ...details,
+      focusId: details.focusId ? details.focusId : null,
+      scheduleDuration:
+        details.scheduleDuration && details.scheduleDuration >= 5
+          ? Math.min(1440, Math.round(details.scheduleDuration))
+          : null,
+    });
   }
 
   async function action(fn: () => Promise<void>) {
@@ -422,6 +452,7 @@ export function TaskScreen() {
   ) {
     const label = scheduleLabel(item.schedule);
     const dateInHeading = label === groupLabel;
+    const late = taskOverdueDays(item, todayKey);
     const waits =
       item.status === "pending" ? (blockers.get(item.id)?.length ?? 0) : 0;
     const unlocks =
@@ -431,6 +462,12 @@ export function TaskScreen() {
     return (
       <>
         {context && item.listId && <span>{folders.trail(item.listId)}</span>}
+        {item.focusId && focusById.has(item.focusId) && (
+          <span className="task-focus-tag">
+            ◎ {focusById.get(item.focusId)!.data.title}
+          </span>
+        )}
+        {late > 0 && <span className="task-overdue">晚了 {late} 天</span>}
         {item.schedule.kind !== "unscheduled" &&
           (!dateInHeading || item.scheduleTime) && (
             <span>
@@ -443,6 +480,13 @@ export function TaskScreen() {
                 (dateInHeading ? item.scheduleTime : " " + item.scheduleTime)}
             </span>
           )}
+        {item.scheduleDuration && item.scheduleDuration >= 5 && (
+          <span>
+            {item.scheduleDuration >= 60 && item.scheduleDuration % 60 === 0
+              ? `${item.scheduleDuration / 60} 小时`
+              : `${item.scheduleDuration} 分钟`}
+          </span>
+        )}
         {waits > 0 && <span className="task-waits">↳ 等 {waits} 项</span>}
         {unlocks > 0 && (
           <span className="task-unlocks">↪ 解锁 {unlocks} 项</span>
@@ -984,7 +1028,13 @@ export function TaskScreen() {
                 </section>
               ) : (
                 groups.map((group) => (
-                  <section className="task-group" key={group.label}>
+                  <section
+                    className={
+                      "task-group" +
+                      (group.label === "已逾期" ? " task-group-overdue" : "")
+                    }
+                    key={group.label}
+                  >
                     <h3>{group.label}</h3>
                     <div className="task-track">
                       {group.tasks.map((item) => renderRow(item, group.label))}
@@ -1048,6 +1098,47 @@ export function TaskScreen() {
                       setDetails({ ...details, scheduleTime: value })
                     }
                   />
+                  <label htmlFor="task-duration-edit">预计耗时（分钟，选填）</label>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      id="task-duration-edit"
+                      type="number"
+                      min={5}
+                      max={1440}
+                      step={5}
+                      placeholder="不设"
+                      style={{ width: 92 }}
+                      value={details.scheduleDuration ?? ""}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        const parsed = Number(raw);
+                        setDetails({
+                          ...details,
+                          scheduleDuration:
+                            raw && Number.isFinite(parsed)
+                              ? Math.round(parsed)
+                              : null,
+                        });
+                      }}
+                    />
+                    {[15, 30, 45, 60, 90].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={details.scheduleDuration === m ? "primary" : "ghost"}
+                        style={{ height: 26, padding: "0 8px", fontSize: "var(--fs-xs)" }}
+                        onClick={() =>
+                          setDetails({
+                            ...details,
+                            scheduleDuration:
+                              details.scheduleDuration === m ? null : m,
+                          })
+                        }
+                      >
+                        {m}m
+                      </button>
+                    ))}
+                  </div>
                   <label htmlFor="task-note">备注</label>
                   <textarea
                     id="task-note"
@@ -1072,6 +1163,36 @@ export function TaskScreen() {
                         {folders.trail(list.id)}
                       </option>
                     ))}
+                  </select>
+                  <label htmlFor="task-focus-edit">所属当下焦点（选填）</label>
+                  <select
+                    id="task-focus-edit"
+                    value={details.focusId ?? ""}
+                    onChange={(e) =>
+                      setDetails({ ...details, focusId: e.target.value })
+                    }
+                  >
+                    <option value="">不归属焦点</option>
+                    {selectableFocuses
+                      .filter(
+                        (f) =>
+                          f.data.status === "active" ||
+                          f.data.status === "paused" ||
+                          f.id === (details.focusId ?? ""),
+                      )
+                      .map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.data.kind === "short" ? "短期" : "长期"} ·{" "}
+                          {f.data.title}
+                          {f.data.status === "paused"
+                            ? "（暂缓）"
+                            : f.data.status === "completed"
+                              ? "（已验收）"
+                              : f.data.status === "archived"
+                                ? "（已归档）"
+                                : ""}
+                        </option>
+                      ))}
                   </select>
                   <details
                     className="task-dependencies"
@@ -1159,7 +1280,10 @@ export function TaskScreen() {
                         sameSchedule(editSchedule, task.schedule) &&
                         details.note === task.note &&
                         details.scheduleTime === task.scheduleTime &&
+                        (details.scheduleDuration ?? null) ===
+                          (task.scheduleDuration ?? null) &&
                         details.listId === task.listId &&
+                        (details.focusId ?? "") === (task.focusId ?? "") &&
                         JSON.stringify(details.prerequisiteIds) ===
                           JSON.stringify(task.prerequisiteIds)) ||
                       !!conflict

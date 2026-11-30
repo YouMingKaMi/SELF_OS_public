@@ -609,6 +609,10 @@
 .ms-task-sub.amber {
   color: var(--warn);
 }
+.ms-task-sub.danger {
+  color: var(--danger);
+  font-weight: 500;
+}
 
 .ms-day-row {
   display: flex;
@@ -1256,4 +1260,227 @@
 }
 .ms-pushed-body .feature-heading:not(:has(.heading-actions > *)) {
   display: none;
+}
+
+/* ───────────── Today Focus Deck (.ms-focus-*) ───────────── */
+.ms-focus-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  min-width: 0;
+}
+.ms-focus-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+}
+.ms-focus-main:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.ms-focus-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ms-focus-kind {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  line-height: 1.2;
+}
+.ms-focus-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-focus-stat {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.ms-focus-next {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-focus-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.ms-focus-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text);
+  transition: width 0.2s ease;
+}
+.ms-focus-act {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ms-focus-act.live {
+  background: color-mix(in srgb, var(--live) 20%, var(--surface-2));
+  color: var(--live);
+}
+.ms-focus-act:disabled {
+  opacity: 0.35;
+}
+
+/* ───────────── Today Schedule Timeline Card (.ms-sch-*) ───────────── */
+.ms-sch-allday-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ms-sch-pill {
+  height: auto;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 0;
+  border-left: 3px solid var(--text-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-sch-pill.important {
+  border-left-color: var(--text-3);
+  color: var(--text-2);
+}
+.ms-sch-pill.tone-slate, .ms-sch-row.tone-slate .ms-sch-bar { border-left-color: #7c93ad; background: #7c93ad; }
+.ms-sch-pill.tone-sage,  .ms-sch-row.tone-sage .ms-sch-bar  { border-left-color: #769c84; background: #769c84; }
+.ms-sch-pill.tone-amber, .ms-sch-row.tone-amber .ms-sch-bar { border-left-color: #c29457; background: #c29457; }
+.ms-sch-pill.tone-rose,  .ms-sch-row.tone-rose .ms-sch-bar  { border-left-color: #b87985; background: #b87985; }
+.ms-sch-pill.tone-slate,
+.ms-sch-pill.tone-sage,
+.ms-sch-pill.tone-amber,
+.ms-sch-pill.tone-rose {
+  background: var(--surface-2);
+}
+.ms-sch-past-btn {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ms-sch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  padding: 9px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  min-width: 0;
+}
+.ms-sch-row:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.ms-sch-row.past {
+  opacity: 0.54;
+}
+.ms-sch-time {
+  width: 42px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.ms-sch-bar {
+  width: 3px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--text-2);
+  flex: none;
+}
+.ms-sch-body {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+.ms-sch-body:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.ms-sch-body strong {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-sch-body strong.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.ms-sch-body small {
+  font-size: 12px;
+  color: var(--text-3);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

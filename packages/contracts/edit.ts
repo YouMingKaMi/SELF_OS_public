@@ -4,8 +4,10 @@ const legacyOptionalFields: Readonly<Record<string, readonly string[]>> = {
   domain: ["goal"],
   problem: ["note"],
   document: ["tags"],
-  session: ["eventId"],
-  progress: ["eventId"],
+  session: ["eventId", "focusId"],
+  progress: ["eventId", "focusId"],
+  task: ["focusId", "scheduleDuration"],
+  achievement: ["autoSource", "sourceHabitId", "sourceFocusId"],
   readingItem: ["tags"],
 };
 

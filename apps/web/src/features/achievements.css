@@ -225,6 +225,179 @@
   box-shadow: inset 0 0 0 1px var(--text);
 }
 
+.ach-card.ready {
+  border-color: color-mix(in srgb, #22c55e 52%, var(--line-3));
+  background: color-mix(in srgb, #22c55e 7%, var(--surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, #22c55e 22%, transparent);
+}
+
+.ach-card.ready:hover {
+  border-color: color-mix(in srgb, #22c55e 72%, var(--line-3));
+  background: color-mix(in srgb, #22c55e 10%, var(--surface-2));
+}
+
+.ach-card.ready .ach-icon-box {
+  border-color: color-mix(in srgb, #22c55e 55%, var(--line-3));
+  color: #4ade80;
+  background: color-mix(in srgb, #22c55e 14%, var(--surface-2));
+}
+
+:root[data-theme="light"] .ach-card.ready .ach-icon-box {
+  color: #15803d;
+}
+
+.ach-card-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: none;
+}
+
+.ach-card-source {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+
+.ach-ready-claim {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #22c55e 58%, transparent);
+  background: color-mix(in srgb, #22c55e 18%, var(--surface-2));
+  color: #86efac;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ach-ready-claim:hover {
+  background: color-mix(in srgb, #22c55e 28%, var(--surface-2));
+  border-color: #22c55e;
+}
+
+.ach-ready-claim.lg {
+  height: 32px;
+  padding: 0 13px;
+  font-size: var(--fs-xs);
+}
+
+:root[data-theme="light"] .ach-ready-claim {
+  color: #15803d;
+  background: color-mix(in srgb, #22c55e 14%, var(--surface));
+}
+
+.ach-card-meta-line .status-ready {
+  color: #4ade80;
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .ach-card-meta-line .status-ready {
+  color: #15803d;
+}
+
+.ach-ready-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid color-mix(in srgb, #22c55e 45%, var(--line-3));
+  background: color-mix(in srgb, #22c55e 7%, var(--surface));
+}
+
+.ach-ready-banner-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ach-ready-banner-head strong {
+  font-size: var(--fs-sm);
+  color: #86efac;
+}
+
+:root[data-theme="light"] .ach-ready-banner-head strong {
+  color: #15803d;
+}
+
+.ach-ready-banner-head span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.ach-ready-banner-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ach-ready-banner-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+}
+
+.ach-ready-banner-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: auto;
+  text-align: left;
+  color: var(--text);
+}
+
+.ach-ready-banner-name strong {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.ach-ready-banner-name small {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.ach-modal-status-box.ready {
+  border-color: color-mix(in srgb, #22c55e 52%, var(--line-3));
+  background: color-mix(in srgb, #22c55e 8%, var(--surface));
+}
+
+.ach-pill-ready {
+  border-color: color-mix(in srgb, #22c55e 52%, transparent) !important;
+  color: #86efac !important;
+}
+
+:root[data-theme="light"] .ach-pill-ready {
+  color: #15803d !important;
+}
+
+.ach-auto-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
 /* 46x46 Rounded Square Icon Box */
 .ach-icon-box {
   width: 46px;

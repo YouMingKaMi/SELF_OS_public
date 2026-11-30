@@ -131,12 +131,15 @@ struct TodayTasksWidgetView: View {
   }
 
   private func content(_ row: WidgetTaskRow, pending: Bool) -> some View {
-    HStack(spacing: 5) {
+    let isOverdue = !pending && row.detail.hasPrefix("晚了")
+    return HStack(spacing: 5) {
       Text(row.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
       Spacer(minLength: 0)
       if !compact, pending || !row.detail.isEmpty {
-        Text(pending ? "待 App 确认" : row.detail).font(.system(size: 10).monospacedDigit()).lineLimit(1)
-          .foregroundStyle(.secondary)
+        Text(pending ? "待 App 确认" : row.detail)
+          .font(.system(size: 10, weight: isOverdue ? .medium : .regular).monospacedDigit())
+          .lineLimit(1)
+          .foregroundStyle(isOverdue ? Color(red: 1, green: 0.43, blue: 0.43) : .secondary)
       }
     }
     .foregroundStyle(row.blocked ? .secondary : .primary)

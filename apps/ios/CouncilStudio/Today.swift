@@ -408,11 +408,14 @@ struct TodayTasksCard: View {
     let today = Day.today
     let rank: (Record) -> (Int, String, String) = { record in
       let s = TaskRules.schedule(record)
+      if TaskRules.overdueDays(record, day: today) > 0 {
+        return (0, s.date ?? s.end ?? today, record.id)
+      }
       let tier: Int
       switch s.kind {
       case "deadline":
         let d = s.date ?? today
-        tier = d < today ? 0 : d == today ? 1 : 2
+        tier = d == today ? 1 : 2
       case "day": tier = 1
       case "range": tier = 2
       case "recent": tier = 3
@@ -505,12 +508,18 @@ struct TaskLine: View {
         Text(task.title).font(Ink.row).foregroundStyle(done ? Ink.text3 : Ink.text)
           .strikethrough(done, color: Ink.text3).lineLimit(2)
         let schedule = TaskRules.schedule(task)
+        let late = TaskRules.overdueDays(task, day: Day.today)
         if blocked {
-          Text("等前置").font(Ink.meta).foregroundStyle(Ink.amber)
+          Text(late > 0 ? "等前置 · 晚了 \(late) 天" : "等前置").font(Ink.meta)
+            .foregroundStyle(late > 0 ? Ink.danger : Ink.amber)
+        } else if late > 0 {
+          let clock = task.text("scheduleTime")
+          Text("晚了 \(late) 天 · " + TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock))
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.danger)
         } else if schedule.kind != "unscheduled" {
           let clock = task.text("scheduleTime")
-          Text(TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock)).font(.system(size: 12)).foregroundStyle(
-            schedule.kind == "deadline" && (schedule.date ?? "") < Day.today ? Ink.amber : Ink.text3)
+          Text(TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock)).font(.system(size: 12))
+            .foregroundStyle(Ink.text3)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)

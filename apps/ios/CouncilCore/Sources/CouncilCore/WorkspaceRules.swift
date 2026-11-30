@@ -4,7 +4,7 @@ public enum WorkspaceRules {
   public static let workspaceConfigID = "c0000000-0000-4000-8000-000000000001"
 
   public static let toggleableFeatures = [
-    "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
+    "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
     "thoughts", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage",
     "raw", "monthly", "metrics", "days", "notes",
   ]
@@ -32,7 +32,7 @@ public enum WorkspaceRules {
       ], hiddenDepartments: []),
     .minimal: PresetConfig(
       disabledFeatures: [
-        "practice", "achievements", "ideas", "reading", "checklists", "thoughts",
+        "focus", "schedule", "practice", "achievements", "ideas", "reading", "checklists", "thoughts",
         "treasury", "freedom", "memoir", "storage", "raw", "monthly", "metrics", "days",
       ], hiddenDepartments: []),
   ]

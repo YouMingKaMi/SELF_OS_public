@@ -3,6 +3,8 @@ import { registerHooks } from "node:module";
 import test, { after, type TestContext } from "node:test";
 import type { AnyEntity } from "../../packages/contracts/entities.ts";
 import type { Pending } from "../../apps/web/src/data/db.ts";
+import { MemoryStore, SyncService } from "../../modules/kernel/server.ts";
+import { composeRules } from "../../services/api/compose.ts";
 
 type StoreName = "confirmed" | "pending" | "meta";
 type Row = AnyEntity | Pending | string;
@@ -13,12 +15,16 @@ const stores = {
 };
 let rejectedPut: string | undefined;
 const dbFixture = {
+  async get(name: StoreName, key: string) {
+    return structuredClone(stores[name].get(key));
+  },
   async getAll(name: StoreName) {
     return structuredClone([...stores[name].values()]);
   },
-  async getAllFromIndex(name: "confirmed", index: "type", value: string) {
-    assert.equal(index, "type");
-    return (await this.getAll(name)).filter((row) => (row as AnyEntity).type === value);
+  async getAllFromIndex(name: "confirmed" | "pending", index: "type" | "entityId", value: string) {
+    assert.equal(index, name === "confirmed" ? "type" : "entityId");
+    return (await this.getAll(name)).filter((row) =>
+      (name === "confirmed" ? (row as AnyEntity).type : (row as Pending).entityId) === value);
   },
   transaction(names: StoreName | StoreName[], mode: "readonly" | "readwrite") {
     const scope = typeof names === "string" ? [names] : names;
@@ -90,6 +96,7 @@ const hooks = registerHooks({
 const { isLocalMode, setLocalModeOverrideForTest } = await import("../../apps/web/src/data/local-mode.ts");
 const { importWorkspaceBackup, parseWorkspaceImport } = await import("../../apps/web/src/data/import.ts");
 const { enqueue, enqueueTogether, pairDevice, startSync, statusSnapshot, synchronize } = await import("../../apps/web/src/data/sync.ts");
+const { enqueue: enqueueTask, toTask } = await import("../../apps/web/src/data/tasks.ts");
 const { fetchQuotes, searchQuotes } = await import("../../apps/web/src/data/quotes.ts");
 const { ensure, pendingSnapshot, ready, snapshot, subscribe } = await import("../../apps/web/src/data/store.ts");
 const { isAndroidLocalMode } = await import("../../apps/web/src/ui/android-bridge.ts");
@@ -326,6 +333,75 @@ test("remote import queues references before their dependents from a child-first
   await synchronize();
 });
 
+test("remote Focus backup replay resolves plain and reciprocal references and tombstones", async (t) => {
+  remote(t);
+  const ids = Array.from({ length: 10 }, (_, index) => "00000000-0000-4000-8000-" + String(index).padStart(12, "0"));
+  const [taskId, progressId, sessionId, focusId, automaticId, manualId, habitId, habitAwardId, domainId, followUpId] = ids;
+  const rows = [
+    { ...task(taskId), data: { ...task(taskId).data, focusId } },
+    record("progress", progressId, { body: "阶段记录", day: "2026-01-01", domainId, focusId }),
+    record("session", sessionId, { title: "推进", status: "finished", day: "2026-01-01", domainId, focusId }),
+    record("focus", focusId, {
+      title: "焦点", kind: "long", status: "active", domainId,
+      habitIds: [habitId], achievementIds: [automaticId, manualId, habitAwardId, followUpId],
+    }),
+    record("achievement", automaticId, { title: "自动成就", scope: "annual", autoSource: "focus_hours", sourceFocusId: focusId }),
+    record("achievement", manualId, { title: "手动成就", scope: "lifetime" }),
+    record("habit", habitId, { name: "习惯", kind: "binary", status: "active" }),
+    record("achievement", habitAwardId, { title: "习惯成就", scope: "annual", autoSource: "habit_days", sourceHabitId: habitId }),
+    record("domain", domainId, { name: "领域" }),
+    record("achievement", followUpId, { title: "后续成就", scope: "lifetime", prevIds: [automaticId] }),
+  ];
+  const input = backupOf(...rows.toReversed());
+  assert.deepEqual(await importWorkspaceBackup(input, "merge"),
+    { imported: rows.length, updated: 0, skipped: 0, mode: "remote" });
+  const first = queuedWrites();
+  const position = new Map(first.filter(({ action }) => action === "put").map(({ entityId, sequence }) => [entityId, sequence]));
+  for (const [parent, dependent] of [
+    [focusId, taskId], [focusId, progressId], [focusId, sessionId], [focusId, automaticId],
+    [habitId, focusId], [habitId, habitAwardId], [habitAwardId, focusId], [manualId, focusId], [domainId, focusId],
+    [automaticId, followUpId],
+  ]) assert.ok(position.get(parent)! < position.get(dependent)!, `${parent} precedes ${dependent}`);
+  assert.deepEqual(first.at(-1)?.data, { achievementIds: [automaticId, manualId, habitAwardId, followUpId] });
+  assert.deepEqual([first.at(-1)?.action, first.at(-1)?.entityId], ["patch", focusId]);
+
+  const sync = new SyncService(new MemoryStore(), composeRules());
+  for (const operation of first) {
+    const receipt = await sync.execute("fixture-owner", "fixture-device", operation);
+    assert.equal(receipt.outcome, "accepted");
+    stores.confirmed.set(receipt.entity.id, receipt.entity);
+  }
+  assert.deepEqual((stores.confirmed.get(focusId) as AnyEntity).data.achievementIds,
+    [automaticId, manualId, habitAwardId, followUpId]);
+  stores.pending.clear();
+  const tombstones = rows.map((row) => ({ ...row, data: {}, deleted: true }));
+  assert.deepEqual(await importWorkspaceBackup(backupOf(...tombstones), "merge"),
+    { imported: 0, updated: rows.length, skipped: 0, mode: "remote" });
+  for (const operation of queuedWrites()) {
+    const receipt = await sync.execute("fixture-owner", "fixture-device", operation);
+    assert.equal(receipt.outcome, "accepted");
+    assert.equal(receipt.entity.deleted, true);
+  }
+});
+
+test("Web task details attach, preserve and clear focus links in local mode", async (t) => {
+  local(t);
+  const focusId = "00000000-0000-4000-8000-000000000001";
+  const row = () => stores.confirmed.get("focus-task") as AnyEntity;
+  await enqueueTask("create", "focus-task", "原名", { kind: "day", date: "2026-02-02" }, { focusId });
+  assert.equal(toTask(row()).focusId, focusId);
+  await enqueueTask("edit", "focus-task", "新名");
+  assert.equal(toTask(row()).focusId, focusId);
+  assert.deepEqual(toTask(row()).schedule, { kind: "day", date: "2026-02-02" });
+  for (const clear of ["", null] as const) {
+    await enqueueTask("edit", "focus-task", undefined, undefined, { focusId });
+    await enqueueTask("edit", "focus-task", undefined, undefined, { focusId: clear });
+    assert.equal(toTask(row()).focusId, undefined);
+    assert.ok(!Object.hasOwn(row().data, "focusId"));
+    assert.equal(toTask(row()).title, "新名");
+  }
+});
+
 test("remote import queues deletes after puts and uses current links to delete children first", async (t) => {
   remote(t);
   const parent = record("storageBox", "box-a", { name: "父箱", zone: "家" });
@@ -410,4 +486,67 @@ test("local sync and quotes do not start any network or polling", async (t) => {
   assert.match(await pairDevice("synthetic-code") ?? "", /无需配对/);
   assert.deepEqual(await fetchQuotes(["asset-a", "asset-b", "asset-a"]), { quotes: {}, missing: ["asset-a", "asset-b"] });
   await assert.rejects(searchQuotes("A", "crypto"), /仅本机模式暂不支持在线搜索行情/);
+});
+
+test("remote Schedule import replays focus, series and overrides in dependency order", async (t) => {
+  remote(t);
+  const fixtureId = (suffix: number) => "00000000-0000-4000-8000-" + String(suffix).padStart(12, "0");
+  const [movedId, removedId, rootId, replacementId, otherId, newRootId, focusId] = Array.from({ length: 7 }, (_, i) => fixtureId(i));
+  const base = { title: "Schedule", startDay: "2026-01-01", allDay: true, focusId };
+  const focus = record("focus", focusId, { title: "Focus", kind: "short", status: "active" });
+  const root = record("calendarEvent", rootId, { ...base, repeat: "daily" });
+  const moved = record("calendarEvent", movedId, { ...base, seriesId: rootId, occurrenceDay: "2026-01-04" });
+  const removed = record("calendarEvent", removedId, { ...base, seriesId: rootId, occurrenceDay: "2026-01-03" });
+  const other = record("calendarEvent", otherId, { ...base, seriesId: rootId, occurrenceDay: "2026-01-02" });
+  const sync = new SyncService(new MemoryStore(), composeRules());
+  async function replay(rows: AnyEntity[]) {
+    await importWorkspaceBackup(backupOf(...rows), "merge");
+    const queue = queuedWrites();
+    for (const operation of queue) {
+      const receipt = await sync.execute("fixture-owner", "fixture-device", operation);
+      assert.equal(receipt.outcome, "accepted");
+      stores.confirmed.set(receipt.entity.id, receipt.entity);
+    }
+    stores.pending.clear();
+    return queue.map(({ entityId, action }) => [entityId, action]);
+  }
+
+  assert.deepEqual(await replay([moved, removed, other, root, focus]), [
+    [focusId, "put"], [rootId, "put"], [movedId, "put"], [removedId, "put"], [otherId, "put"],
+  ]);
+  const tombstone = (row: AnyEntity): AnyEntity => ({ ...row, data: {}, deleted: true });
+  const newRoot = record("calendarEvent", newRootId, { ...base, startDay: "2026-01-04", repeat: "daily" });
+  const replacement = record("calendarEvent", replacementId, { ...other.data, title: "Different override" });
+  const edits = [
+    { ...moved, data: { ...moved.data, seriesId: newRootId } },
+    tombstone(removed), { ...root, data: { ...root.data, repeatUntil: "2026-01-02" } },
+    newRoot, replacement, tombstone(other),
+  ];
+  const order = await replay(edits);
+  assert.ok(order.findIndex(([id]) => id === newRootId) < order.findIndex(([id]) => id === movedId));
+  assert.ok(order.findIndex(([id]) => id === movedId) < order.findIndex(([id]) => id === rootId));
+  assert.ok(order.findIndex(([id]) => id === removedId) < order.findIndex(([id]) => id === rootId));
+  assert.ok(order.findIndex(([id]) => id === otherId) < order.findIndex(([id]) => id === replacementId));
+
+  const deletes = await replay([focus, root, newRoot, replacement, moved].map(tombstone));
+  const position = new Map(deletes.map(([id], index) => [id, index]));
+  assert.ok(position.get(replacementId)! < position.get(rootId)!);
+  assert.ok(position.get(movedId)! < position.get(newRootId)!);
+  assert.ok(position.get(rootId)! < position.get(focusId)!);
+  assert.ok(position.get(newRootId)! < position.get(focusId)!);
+  await synchronize();
+});
+
+test("Web task duration can be set and cleared independently using patches", async (t) => {
+  remote(t);
+  const before = task("duration-task");
+  stores.confirmed.set(before.id, before);
+  await enqueueTask("edit", before.id, undefined, undefined, { scheduleDuration: 90 });
+  await enqueueTask("edit", before.id, undefined, undefined, { scheduleDuration: null });
+  assert.deepEqual(queuedWrites().map(({ action, data }) => ({ action, data })), [
+    { action: "patch", data: { scheduleDuration: 90 } },
+    { action: "patch", data: { scheduleDuration: null } },
+  ]);
+  assert.equal(toTask({ ...before, data: { ...before.data, scheduleDuration: 90 } }).scheduleDuration, 90);
+  await synchronize();
 });

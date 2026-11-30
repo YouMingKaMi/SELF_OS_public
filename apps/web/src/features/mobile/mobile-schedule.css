@@ -1,0 +1,1140 @@
+/*
+ * SELF OS · Mobile Schedule (1:1 iPhone OLED Ink aesthetic)
+ * Scoped strictly to `.msch-*` classes. Pure OLED black (#000) + #121212 InkCards, 360px safe.
+ */
+
+/* ───────────── Top Toolbar Controls (portaled into .ms-nav-right) ───────────── */
+.msch-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 31px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+.msch-nav-pill:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--text);
+}
+.msch-nav-pill.active {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 0.75px var(--line-3);
+}
+.msch-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--live);
+  flex: none;
+}
+.msch-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.msch-nav-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--solid-text);
+  flex: none;
+  cursor: pointer;
+}
+.msch-nav-add:hover:not(:disabled) {
+  opacity: 0.9;
+  border-color: transparent;
+}
+
+/* ───────────── Date Header, Week Strip & Collapsible Month Grid ───────────── */
+.msch-cal-card {
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+.msch-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.msch-month-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.msch-month-trigger:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.msch-month-trigger svg {
+  color: var(--text-3);
+}
+.msch-cal-today {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  flex: none;
+  cursor: pointer;
+}
+.msch-cal-today:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+}
+
+/* 7-day week strip (zero overflow on 360px) */
+.msch-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+.msch-week-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 56px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  position: relative;
+}
+.msch-week-cell:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.msch-week-cell.today:not(.active) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.msch-week-cell.active,
+.msch-week-cell.active:hover:not(:disabled) {
+  background: var(--solid);
+  color: var(--solid-text);
+  border-color: transparent;
+}
+.msch-week-cell small {
+  font-size: 10.5px;
+  color: inherit;
+  opacity: 0.65;
+  line-height: 1;
+}
+.msch-week-cell strong {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.msch-day-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 5px;
+}
+.msch-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+.msch-dot.important {
+  background: var(--warn);
+}
+.msch-week-cell.active .msch-dot,
+.msch-month-cell.active .msch-dot {
+  background: var(--solid-text);
+  opacity: 0.55;
+}
+
+/* Collapsible Month Calendar Grid */
+.msch-month-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+  padding-top: 2px;
+}
+.msch-month-weekdays span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+  line-height: 1.2;
+}
+.msch-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+}
+.msch-month-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.msch-month-cell:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.msch-month-cell.outside {
+  color: var(--text-4);
+}
+.msch-month-cell.today:not(.active) {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.msch-month-cell.active,
+.msch-month-cell.active:hover:not(:disabled) {
+  background: var(--solid);
+  color: var(--solid-text);
+  font-weight: 600;
+  border-color: transparent;
+}
+
+.msch-day-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.msch-day-summary strong {
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  flex: none;
+}
+
+/* ───────────── All-Day & Important Days Strip ───────────── */
+.msch-allday-card {
+  gap: 8px;
+  padding: 12px 14px;
+}
+.msch-allday-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.msch-allday-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 7px 11px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+}
+.msch-allday-pill:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+}
+.msch-allday-pill.event {
+  padding-left: 14px;
+}
+.msch-allday-bar {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+}
+.msch-allday-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+.msch-allday-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.msch-allday-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--surface-3);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.msch-allday-tag.important {
+  color: var(--warn);
+  background: rgba(247, 186, 77, 0.14);
+}
+.msch-allday-sub {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ───────────── Compact Timeline View (Default) ───────────── */
+.msch-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+}
+.msch-tl-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.msch-tl-time {
+  width: 44px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 12px;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.msch-tl-time strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.1;
+}
+.msch-tl-time small {
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.1;
+}
+.msch-tl-row.past .msch-tl-time strong {
+  color: var(--text-3);
+}
+
+.msch-tl-axis {
+  width: 14px;
+  flex: none;
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+.msch-tl-axis::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+  background: var(--line-2);
+}
+.msch-tl-row:first-child .msch-tl-axis::before {
+  top: 16px;
+}
+.msch-tl-row:last-child .msch-tl-axis::before {
+  bottom: calc(100% - 16px);
+}
+.msch-tl-row:only-child .msch-tl-axis::before {
+  display: none;
+}
+.msch-tl-node {
+  position: relative;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  margin-top: 14px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 3px var(--bg);
+}
+.msch-tl-node.task {
+  background: var(--bg);
+  border: 1.8px solid var(--text-2);
+}
+.msch-tl-node.task.done {
+  background: var(--text-3);
+  border-color: var(--text-3);
+}
+.msch-tl-node.trace {
+  width: 7px;
+  height: 7px;
+  background: var(--text-3);
+}
+.msch-tl-node.trace.live {
+  background: var(--live);
+  box-shadow: 0 0 0 3px rgba(77, 219, 135, 0.22);
+}
+
+.msch-tl-card-wrap {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 0;
+}
+
+/* Event Card (no checkbox, 3px tone left stripe, dim softly when past) */
+.msch-ev-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  height: auto;
+  padding: 11px 13px 11px 15px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  min-width: 0;
+  transition: opacity 0.16s ease, background 0.16s ease;
+}
+.msch-ev-card:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.msch-ev-card.past {
+  opacity: 0.56;
+}
+.msch-ev-stripe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+}
+.msch-ev-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.36;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msch-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.msch-meta-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.msch-meta-seg.warn {
+  color: var(--warn);
+}
+.msch-focus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  max-width: 150px;
+}
+.msch-focus-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Timed Task Card (left InkRing + tappable body) */
+.msch-tk-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px 9px 10px;
+  border-radius: 16px;
+  background: var(--surface);
+  min-width: 0;
+  transition: opacity 0.16s ease;
+}
+.msch-tk-card.done {
+  opacity: 0.58;
+}
+.msch-tk-ring {
+  flex: none;
+  padding-top: 1px;
+}
+.msch-tk-ring .mk-ring-btn {
+  margin-left: -4px;
+  width: 30px;
+  height: 30px;
+}
+.msch-tk-body {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.msch-tk-body:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.msch-tk-title {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.36;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msch-tk-title.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.msch-dur-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Actual Trace Strip (subtle dashed secondary strip) */
+.msch-trace-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 12px;
+  background: transparent;
+  border: 1px dashed var(--line-3);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.38;
+  min-width: 0;
+}
+.msch-trace-strip.live {
+  border-color: rgba(77, 219, 135, 0.45);
+  background: rgba(77, 219, 135, 0.06);
+}
+.msch-trace-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.msch-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 0 3px rgba(77, 219, 135, 0.22);
+  flex: none;
+  animation: msch-pulse 1.8s ease-in-out infinite;
+}
+@keyframes msch-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(0.84);
+  }
+}
+
+/* Current-time indicator in compact timeline */
+.msch-now-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  width: 100%;
+}
+.msch-now-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--solid-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.msch-now-rule {
+  flex: 1;
+  height: 1px;
+  background: var(--solid);
+  opacity: 0.42;
+}
+
+/* Empty timeline CTA */
+.msch-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+/* ───────────── 24-Hour Vertical Grid View ───────────── */
+.msch-grid-card {
+  padding: 10px 10px 10px 6px;
+  gap: 6px;
+}
+.msch-grid-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 4px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.msch-grid-scroll {
+  width: 100%;
+  max-height: 62dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 14px;
+}
+.msch-grid-body {
+  display: flex;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.msch-grid-hours {
+  width: 42px;
+  flex: none;
+  position: relative;
+}
+.msch-grid-hour-lbl {
+  height: 48px;
+  padding-right: 6px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transform: translateY(-5px);
+}
+.msch-grid-canvas {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
+.msch-grid-main {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.msch-grid-slot {
+  display: block;
+  width: 100%;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-top: 0.5px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.msch-grid-slot:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--line);
+}
+:root[data-theme="light"] .msch-grid-slot:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.025);
+}
+
+.msch-grid-ev {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 4px 7px 4px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 0.5px var(--line-2);
+}
+.msch-grid-ev:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+}
+.msch-grid-ev.past {
+  opacity: 0.56;
+}
+.msch-grid-ev-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msch-grid-ev-sub {
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msch-grid-tk {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 3px 6px 3px 4px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 0.75px var(--line-3);
+  overflow: hidden;
+}
+.msch-grid-tk.done {
+  opacity: 0.56;
+}
+.msch-grid-tk-check {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.msch-grid-tk-check:disabled {
+  opacity: 0.35;
+}
+.msch-grid-tk-btn {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.msch-grid-tk-btn:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.msch-grid-tk-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msch-grid-tk.done .msch-grid-tk-title {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+/* Optional slim side track for Actual Traces in 24h grid */
+.msch-grid-trace-lane {
+  width: 62px;
+  flex: none;
+  position: relative;
+  border-left: 0.5px dashed var(--line-2);
+  margin-left: 4px;
+}
+.msch-grid-trace-block {
+  position: absolute;
+  left: 3px;
+  right: 2px;
+  padding: 2px 4px;
+  border-radius: 7px;
+  border: 1px dashed var(--line-3);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1.2;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.msch-grid-trace-block.live {
+  border-color: rgba(77, 219, 135, 0.55);
+  background: rgba(77, 219, 135, 0.1);
+  color: var(--live);
+}
+.msch-grid-trace-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+/* Current-time hairline across 24h grid */
+.msch-grid-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  transform: translateY(-50%);
+}
+.msch-grid-now-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--solid);
+  margin-left: -3.5px;
+  flex: none;
+}
+.msch-grid-now-bar {
+  flex: 1;
+  height: 1.5px;
+  background: var(--solid);
+  opacity: 0.78;
+}
+
+/* ───────────── Detail Sheet, Event Form & Time-Blocking Sheet ───────────── */
+.msch-detail-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--surface-2);
+  position: relative;
+  overflow: hidden;
+}
+.msch-detail-title {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msch-detail-sub {
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.msch-detail-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msch-sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.msch-error-banner {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 110, 110, 0.12);
+  border: 0.5px solid rgba(255, 110, 110, 0.35);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+/* Tone color chips */
+.msch-tone-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  width: 100%;
+}
+.msch-tone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.msch-tone-chip.active {
+  background: var(--solid);
+  color: var(--solid-text);
+  font-weight: 600;
+}
+.msch-tone-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* Weekday multi-select chips */
+.msch-weekday-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+.msch-weekday-chip {
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.msch-weekday-chip.active {
+  background: var(--solid);
+  color: var(--solid-text);
+  font-weight: 600;
+}
+
+/* Time-blocking Unscheduled Tasks Sheet */
+.msch-unsched-item {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 0;
+}
+.msch-unsched-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.msch-unsched-title {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  flex: 1;
+  min-width: 0;
+}
+.msch-unsched-slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.msch-slot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.msch-slot-btn:hover:not(:disabled) {
+  background: var(--solid);
+  color: var(--solid-text);
+  border-color: transparent;
+}
+.msch-custom-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.msch-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.msch-custom-time {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.msch-date-clear-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.msch-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text-2);
+  flex: none;
+  cursor: pointer;
+}

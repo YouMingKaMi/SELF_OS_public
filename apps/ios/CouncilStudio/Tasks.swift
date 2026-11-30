@@ -162,7 +162,7 @@ struct TasksScreen: View {
                 pending: pendingIDs.contains(task.id))
             }
           } header: {
-            Text(group.0).foregroundStyle(group.0 == "已过截止" ? Ink.amber : Ink.text2)
+            Text(group.0).foregroundStyle(group.0 == "已逾期" ? Ink.danger : Ink.text2)
               .font(.system(size: 13, weight: .semibold)).textCase(nil)
           }
         }
@@ -412,11 +412,11 @@ struct TasksScreen: View {
       let schedule = TaskRules.schedule(task)
       return schedule.end ?? schedule.date ?? ""
     }
-    let labels = ["已过截止", "今天", "7 天内", "稍后", "无截止时间"]
+    let labels = ["已逾期", "今天", "7 天内", "稍后", "无截止时间"]
     var buckets = Array(repeating: [Record](), count: labels.count)
     for task in tasks.sorted(by: { deadline($0) < deadline($1) }) {
       let date = deadline(task)
-      let index = TaskRules.schedule(task).kind == "deadline" && date < today ? 0
+      let index = TaskRules.overdueDays(task, day: today) > 0 ? 0
         : date.isEmpty ? 4 : date <= today ? 1 : date <= week ? 2 : 3
       buckets[index].append(task)
     }
@@ -467,8 +467,8 @@ struct TasksScreen: View {
         } else { (key, sort) = ("已完成", "0") }
       } else if task.text("status") == "discarded" {
         (key, sort) = ("已废弃", "Z")
-      } else if schedule.kind == "deadline", let date = schedule.date, date < today {
-        (key, sort) = ("已过截止", "1")
+      } else if TaskRules.overdueDays(task, day: today) > 0 {
+        (key, sort) = ("已逾期", "1")
       } else if schedule.kind != "recent", schedule.kind != "unscheduled",
         TaskRules.inPeriod(task, start: today, end: today)
       {
@@ -518,6 +518,10 @@ struct TasksScreen: View {
             Text(task.title).font(Ink.row).lineLimit(1).foregroundStyle(done || dropped ? Ink.text3 : Ink.text)
               .strikethrough(done, color: Ink.text3)
             HStack(spacing: 6) {
+              let late = TaskRules.overdueDays(task, day: Day.today)
+              if late > 0 {
+                Text("晚了 \(late) 天").foregroundStyle(Ink.danger).fontWeight(.medium).fixedSize()
+              }
               if let listName, !listName.isEmpty { Text(listName).lineLimit(1) }
               let schedule = TaskRules.schedule(task)
               if schedule.kind != "unscheduled" { Text(taskScheduleText(task)).lineLimit(1) }

@@ -10,6 +10,7 @@ import type {
   AnyEntity,
   EntityData,
 } from "../../../../packages/contracts/entities.ts";
+import { fieldPatch } from "../../../../packages/contracts/edit.ts";
 import { database, project, type Pending } from "./db.ts";
 import { useEntities, usePending } from "./entities.ts";
 import { enqueue as write, settle, undoPending } from "./sync.ts";
@@ -25,15 +26,17 @@ export type Task = {
   completedAt?: string;
   note: string;
   scheduleTime: string;
+  scheduleDuration?: number | null;
   listId: string;
+  focusId?: string;
   prerequisiteIds: string[];
 };
 export type TaskAction =
   "create" | "rename" | "complete" | "discard" | "reopen" | "schedule" | "edit";
 export type TaskDetails = Pick<
   Task,
-  "note" | "listId" | "prerequisiteIds" | "scheduleTime"
->;
+  "note" | "listId" | "prerequisiteIds" | "scheduleTime" | "scheduleDuration"
+> & { focusId?: string | null };
 export type TaskPending = Omit<Pending, "server"> & { server?: Task | null };
 
 export function toTask(entity: AnyEntity): Task {
@@ -48,7 +51,9 @@ export function toTask(entity: AnyEntity): Task {
     completedAt: data.completedAt,
     note: data.note ?? "",
     scheduleTime: data.scheduleTime ?? "",
+    scheduleDuration: data.scheduleDuration,
     listId: data.listId ?? "",
+    focusId: data.focusId || undefined,
     prerequisiteIds: data.prerequisiteIds ?? [],
   };
 }
@@ -137,17 +142,18 @@ export async function enqueue(
     scheduleEnd: _end,
     ...rest
   } = base;
+  const { focusId, scheduleDuration, ...otherDetails } = details ?? {};
   const next: EntityData<"task"> = {
     ...rest,
-    ...details,
+    ...otherDetails,
     ...fromSchedule(
-      action === "create" || action === "schedule" || action === "edit"
+      action === "create" || action === "schedule"
         ? (schedule ?? { kind: "unscheduled" })
-        : toSchedule(base),
+        : action === "edit" && schedule ? schedule : toSchedule(base),
     ),
     title:
       action === "create" || action === "rename" || action === "edit"
-        ? title!.trim()
+        ? (title ?? base.title).trim()
         : base.title,
     status:
       action === "complete"
@@ -160,6 +166,19 @@ export async function enqueue(
   };
   if (action === "complete" && base.status !== "completed")
     next.completedAt = now;
+  if (focusId === "" || focusId === null) delete next.focusId;
+  else if (focusId !== undefined) {
+    next.focusId = focusId;
+  }
+  if (scheduleDuration === null) delete next.scheduleDuration;
+  else if (scheduleDuration !== undefined) next.scheduleDuration = scheduleDuration;
+  if (current && (focusId === "" || focusId === null || scheduleDuration !== undefined)) {
+    const patch = fieldPatch(current, next);
+    if (focusId === "" || focusId === null) patch.focusId = null;
+    if (scheduleDuration !== undefined) patch.scheduleDuration = scheduleDuration;
+    await write("task", id, "patch", patch, current);
+    return;
+  }
   await write("task", id, "put", next);
 }
 export function taskBlockers(tasks: Task[]) {

@@ -3,7 +3,7 @@ import type { EntityData } from "../../../packages/contracts/schema.ts";
 export const WORKSPACE_CONFIG_ID = "c0000000-0000-4000-8000-000000000001";
 
 export const TOGGLEABLE_FEATURES = [
-  "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
+  "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
   "thoughts", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage",
   "raw", "monthly", "metrics", "days", "notes",
 ] as const;
@@ -26,7 +26,7 @@ export const WORKSPACE_PRESETS = {
   },
   minimal: {
     disabledFeatures: [
-      "practice", "achievements", "ideas", "reading", "checklists", "thoughts",
+      "focus", "schedule", "practice", "achievements", "ideas", "reading", "checklists", "thoughts",
       "treasury", "freedom", "memoir", "storage", "raw", "monthly", "metrics", "days",
     ],
     hiddenDepartments: [],

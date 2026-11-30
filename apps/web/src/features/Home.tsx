@@ -4,9 +4,14 @@ import React, { useState, useRef, useMemo } from "react";
 import "./home.css";
 import { useDatedEntities, useEntities, put } from "../data/entities.ts";
 import { useTasks, enqueue, taskBlockers, type Task } from "../data/tasks.ts";
-import { belongsToday } from "../../../../modules/tasks/index.ts";
+import {
+  belongsToday,
+  taskOverdueDays,
+} from "../../../../modules/tasks/index.ts";
 import { scheduleLabel } from "../scheduling.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { HomeFocus } from "./HomeFocus.tsx";
+import { HomeSchedule } from "./HomeSchedule.tsx";
 import { HomePractice } from "./HomePractice.tsx";
 import { useEffect } from "react";
 import {
@@ -27,6 +32,8 @@ import { money, net } from "./finance-model.ts";
 import type { Navigate, FeatureKey } from "../navigation.ts";
 import { useWorkspaceConfig, PRESET_LIST } from "./workspace-config.ts";
 const cards = [
+  ["focus", "当下焦点"],
+  ["schedule", "今日时间线"],
   ["practice", "此时 · 推进"],
   ["time", "今日积累"],
   ["tasks", "今日任务"],
@@ -40,7 +47,13 @@ const cards = [
 ] as const;
 type CardKey = (typeof cards)[number][0];
 export const useTaskSummary = () => useTasks().tasks;
-export function Home({ navigate }: { navigate: Navigate }) {
+export function Home({
+  navigate,
+  onSelectFocus,
+}: {
+  navigate: Navigate;
+  onSelectFocus?: (focusId: string) => void;
+}) {
   const day = today();
   const { entities: reference } = useEntities(
     "domain",
@@ -68,9 +81,43 @@ export function Home({ navigate }: { navigate: Navigate }) {
     "home-layout",
     cards.map(([key]) => ({
       key,
-      size: key === "practice" || key === "chronicle" ? "wide" : "half",
+      size:
+        key === "focus" || key === "practice" || key === "chronicle"
+          ? "wide"
+          : "half",
     })),
   );
+  useEffect(() => {
+    try {
+      let next = layout;
+      let changed = false;
+      if (!localStorage.getItem("pc-next-home-focus-seen")) {
+        localStorage.setItem("pc-next-home-focus-seen", "1");
+        if (!next.some((c) => c.key === "focus")) {
+          next = [{ key: "focus", size: "wide" }, ...next];
+          changed = true;
+        }
+      }
+      if (!localStorage.getItem("pc-next-home-schedule-seen")) {
+        localStorage.setItem("pc-next-home-schedule-seen", "1");
+        if (!next.some((c) => c.key === "schedule")) {
+          const idx = next.findIndex((c) => c.key === "focus");
+          next =
+            idx >= 0
+              ? [
+                  ...next.slice(0, idx + 1),
+                  { key: "schedule", size: "half" },
+                  ...next.slice(idx + 1),
+                ]
+              : [{ key: "schedule", size: "half" }, ...next];
+          changed = true;
+        }
+      }
+      if (changed) setLayout(next);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, []);
   const [editing, setEditing] = useState(false);
   const [expenseForm, setExpenseForm] = useState(false);
   const [draft, setDraft] = usePreference("home-chronicle-draft", "");
@@ -353,7 +400,15 @@ export function Home({ navigate }: { navigate: Navigate }) {
                 </button>
               }
             >
-              {card.key === "practice" ? (
+              {card.key === "focus" ? (
+                <HomeFocus
+                  tasks={tasks}
+                  navigate={navigate}
+                  onSelectFocus={onSelectFocus}
+                />
+              ) : card.key === "schedule" ? (
+                <HomeSchedule tasks={tasks} navigate={navigate} />
+              ) : card.key === "practice" ? (
                 <HomePractice entities={entities} navigate={navigate} />
               ) : card.key === "time" ? (
                 <>
@@ -419,8 +474,12 @@ export function Home({ navigate }: { navigate: Navigate }) {
                       const rank = (t: Task): [number, string, string] => {
                         const s = t.schedule;
                         const d = today();
+                        if (taskOverdueDays(t, d) > 0) {
+                          const due = s.kind === "range" ? s.end : "date" in s ? s.date : d;
+                          return [0, due, t.scheduleTime || "24:00"];
+                        }
                         if (s.kind === "deadline") {
-                          const tier = s.date < d ? 0 : s.date === d ? 1 : 2;
+                          const tier = s.date === d ? 1 : 2;
                           return [tier, s.date, t.scheduleTime || "24:00"];
                         }
                         if (s.kind === "day") return [1, s.date, t.scheduleTime || "24:00"];
@@ -634,12 +693,15 @@ function HomeTaskList({
             : "今天没有安排，可以开始一件想做的事。"}
         </p>
       ) : (
-        tasks.slice(0, 4).map((task) => (
+        tasks.slice(0, 4).map((task) => {
+          const late = taskOverdueDays(task, today());
+          const blocked = !!blockers.get(task.id)?.length;
+          return (
           <div className="home-task-row" key={task.id}>
             <button
               className="task-check"
               aria-label={"完成任务 " + task.title}
-              disabled={busy === task.id || !!blockers.get(task.id)?.length}
+              disabled={busy === task.id || blocked}
               onClick={() => {
                 setBusy(task.id);
                 perform(
@@ -656,14 +718,19 @@ function HomeTaskList({
               onClick={() => navigate("tasks")}
             >
               {task.title}
-              <small>
-                {blockers.get(task.id)?.length
-                  ? "等前置"
-                  : scheduleLabel(task.schedule)}
+              <small className={late > 0 ? "overdue" : undefined}>
+                {blocked
+                  ? late > 0
+                    ? `等前置 · 晚了 ${late} 天`
+                    : "等前置"
+                  : late > 0
+                    ? `晚了 ${late} 天`
+                    : scheduleLabel(task.schedule)}
               </small>
             </button>
           </div>
-        ))
+          );
+        })
       )}
       {tasks.length > 4 && (
         <button className="home-task-more" onClick={() => navigate("tasks")}>

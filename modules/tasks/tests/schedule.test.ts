@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   belongsToday,
   isTodaySchedule,
+  overdueDays,
   overlaps,
+  taskOverdueDays,
   validDay,
   validateSchedule,
   type Schedule,
@@ -61,14 +63,17 @@ function assertTodaySchedule(
   );
 }
 
-test("today includes only the matching scheduled day", () => {
+test("today includes matching and overdue scheduled days", () => {
   const schedule: Schedule = { kind: "day", date: "2026-11-08" };
   assertTodaySchedule(schedule, "2026-11-07", false);
   assertTodaySchedule(schedule, "2026-11-08", true);
-  assertTodaySchedule(schedule, "2026-11-09", false);
+  assertTodaySchedule(schedule, "2026-11-09", true);
+  assertTodaySchedule(schedule, "2026-11-12", true);
+  assertTodaySchedule({ kind: "day", date: "" }, "2026-11-08", false);
+  assertTodaySchedule({ kind: "day", date: "2026-02-29" }, "2026-11-08", false);
 });
 
-test("today includes both boundaries and the interior of a valid range", () => {
+test("today includes active and overdue ranges once started", () => {
   const schedule: Schedule = {
     kind: "range",
     start: "2026-11-07",
@@ -78,11 +83,42 @@ test("today includes both boundaries and the interior of a valid range", () => {
   assertTodaySchedule(schedule, "2026-11-07", true);
   assertTodaySchedule(schedule, "2026-11-08", true);
   assertTodaySchedule(schedule, "2026-11-09", true);
-  assertTodaySchedule(schedule, "2026-11-10", false);
+  assertTodaySchedule(schedule, "2026-11-10", true);
   assertTodaySchedule(
     { kind: "range", start: "2026-11-08", end: "2026-11-08" },
     "2026-11-08",
     true,
+  );
+});
+
+test("overdueDays counts days past day, deadline, and range end for pending tasks only", () => {
+  assert.equal(overdueDays({ kind: "day", date: "2026-11-29" }, "2026-11-30"), 1);
+  assert.equal(overdueDays({ kind: "day", date: "2026-11-25" }, "2026-11-30"), 5);
+  assert.equal(overdueDays({ kind: "day", date: "2026-11-30" }, "2026-11-30"), 0);
+  assert.equal(overdueDays({ kind: "day", date: "2026-12-01" }, "2026-11-30"), 0);
+  assert.equal(overdueDays({ kind: "deadline", date: "2026-11-27" }, "2026-11-30"), 3);
+  assert.equal(overdueDays({ kind: "deadline", date: "2026-11-30" }, "2026-11-30"), 0);
+  assert.equal(
+    overdueDays({ kind: "range", start: "2026-11-20", end: "2026-11-28" }, "2026-11-30"),
+    2,
+  );
+  assert.equal(
+    overdueDays({ kind: "range", start: "2026-11-28", end: "2026-11-30" }, "2026-11-30"),
+    0,
+  );
+  assert.equal(overdueDays({ kind: "recent" }, "2026-11-30"), 0);
+  assert.equal(overdueDays({ kind: "unscheduled" }, "2026-11-30"), 0);
+  assert.equal(
+    taskOverdueDays({ status: "pending", schedule: { kind: "day", date: "2026-11-29" } }, "2026-11-30"),
+    1,
+  );
+  assert.equal(
+    taskOverdueDays({ status: "completed", schedule: { kind: "day", date: "2026-11-29" } }, "2026-11-30"),
+    0,
+  );
+  assert.equal(
+    taskOverdueDays({ status: "discarded", schedule: { kind: "day", date: "2026-11-29" } }, "2026-11-30"),
+    0,
   );
 });
 

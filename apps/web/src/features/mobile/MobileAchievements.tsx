@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  resolveAchievementProgress,
+  type AchievementProgress,
+  type FocusProgressContext,
+} from "../../../../../modules/focus/index.ts";
+import {
   put,
   remove,
+  saveEdit,
   useEntities,
   type AnyEntity,
+  type Data,
+  type Entity,
   type EntityData,
 } from "../../data/entities.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -34,9 +42,49 @@ import {
 import "./mobile-achievements.css";
 
 type AchievementScope = "lifetime" | "annual";
+type AchievementAutoSource = NonNullable<
+  EntityData<"achievement">["autoSource"]
+>;
 type ViewMode = "list" | "tree";
 type ScopeFilter = "all" | "lifetime" | "annual";
 type StatusFilter = "all" | "pending" | "done";
+
+const AUTO_SOURCE_OPTIONS: readonly {
+  value: AchievementAutoSource;
+  label: string;
+}[] = [
+  { value: "manual", label: "手动维护" },
+  { value: "habit_streak", label: "习惯连续天数" },
+  { value: "habit_days", label: "习惯达标天数" },
+  { value: "habit_sum", label: "习惯累计总量" },
+  { value: "focus_hours", label: "焦点累计小时" },
+  { value: "focus_done", label: "焦点验收达成" },
+];
+
+function isHabitAutoSource(source: AchievementAutoSource): boolean {
+  return (
+    source === "habit_streak" ||
+    source === "habit_days" ||
+    source === "habit_sum"
+  );
+}
+
+function isFocusAutoSource(source: AchievementAutoSource): boolean {
+  return source === "focus_hours" || source === "focus_done";
+}
+
+function parseAutoSource(raw: unknown): AchievementAutoSource {
+  if (
+    raw === "habit_streak" ||
+    raw === "habit_days" ||
+    raw === "habit_sum" ||
+    raw === "focus_hours" ||
+    raw === "focus_done"
+  ) {
+    return raw;
+  }
+  return "manual";
+}
 
 type Achievement = {
   id: string;
@@ -54,6 +102,9 @@ type Achievement = {
   completed: boolean;
   completedAt?: string;
   note: string;
+  autoSource: AchievementAutoSource;
+  sourceHabitId?: string;
+  sourceFocusId?: string;
 };
 
 const DEMO_ID_PREFIX = "a0000000-0000-4000-8000-0000000000";
@@ -226,12 +277,21 @@ function toAchievement(entity: AnyEntity): Achievement {
       ? String(entity.data.completedAt)
       : undefined,
     note: str(entity, "note"),
+    autoSource: parseAutoSource(entity.data.autoSource),
+    sourceHabitId: entity.data.sourceHabitId
+      ? String(entity.data.sourceHabitId)
+      : undefined,
+    sourceFocusId: entity.data.sourceFocusId
+      ? String(entity.data.sourceFocusId)
+      : undefined,
   };
 }
 
 function toPayload(
   item: Omit<Achievement, "entity">,
 ): EntityData<"achievement"> {
+  const needsHabit = isHabitAutoSource(item.autoSource);
+  const needsFocus = isFocusAutoSource(item.autoSource);
   return {
     title: item.title,
     description: item.description,
@@ -248,6 +308,13 @@ function toPayload(
     completed: item.completed,
     ...(item.completedAt ? { completedAt: item.completedAt } : {}),
     note: item.note,
+    autoSource: item.autoSource,
+    ...(needsHabit && item.sourceHabitId
+      ? { sourceHabitId: item.sourceHabitId }
+      : {}),
+    ...(needsFocus && item.sourceFocusId
+      ? { sourceFocusId: item.sourceFocusId }
+      : {}),
   };
 }
 
@@ -370,7 +437,14 @@ type EditorConfig = {
 };
 
 export function MobileAchievements() {
-  const { entities } = useEntities("achievement");
+  const { entities: allEntities } = useEntities(
+    "achievement",
+    "focus",
+    "habit",
+    "habitRule",
+    "habitLog",
+    "session",
+  );
   const [customCategories, setCustomCategories] = usePreference<string[]>(
     "achievement-categories",
     [],
@@ -382,12 +456,76 @@ export function MobileAchievements() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
   // Sheets
   const [filterOpen, setFilterOpen] = useState(false);
   const [catSheetOpen, setCatSheetOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editorConfig, setEditorConfig] = useState<EditorConfig | null>(null);
+
+  const entities = useMemo(
+    () =>
+      allEntities.filter(
+        (e): e is Entity<"achievement"> =>
+          e.type === "achievement" && !e.deleted,
+      ),
+    [allEntities],
+  );
+  const focuses = useMemo(
+    () =>
+      allEntities.filter(
+        (e): e is Entity<"focus"> => e.type === "focus" && !e.deleted,
+      ),
+    [allEntities],
+  );
+  const habits = useMemo(
+    () =>
+      allEntities
+        .filter((e): e is Entity<"habit"> => e.type === "habit" && !e.deleted)
+        .sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0)),
+    [allEntities],
+  );
+  const habitRules = useMemo(
+    () =>
+      allEntities.filter(
+        (e): e is Entity<"habitRule"> => e.type === "habitRule" && !e.deleted,
+      ),
+    [allEntities],
+  );
+  const habitLogs = useMemo(
+    () =>
+      allEntities.filter(
+        (e): e is Entity<"habitLog"> => e.type === "habitLog" && !e.deleted,
+      ),
+    [allEntities],
+  );
+  const sessions = useMemo(
+    () =>
+      allEntities.filter(
+        (e): e is Entity<"session"> => e.type === "session" && !e.deleted,
+      ),
+    [allEntities],
+  );
+
+  const hasTickingSession = sessions.some((s) => s.data.status === "running");
+  useEffect(() => {
+    if (!hasTickingSession) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [hasTickingSession]);
+
+  const progressCtx = useMemo<FocusProgressContext>(
+    () => ({
+      now,
+      focuses,
+      habits,
+      habitRules,
+      habitLogs,
+      sessions,
+    }),
+    [now, focuses, habits, habitRules, habitLogs, sessions],
+  );
 
   // Clean up legacy seeded demo records if present
   const cleanedRef = useRef(false);
@@ -409,6 +547,20 @@ export function MobileAchievements() {
         .map(toAchievement),
     [entities],
   );
+
+  const progressById = useMemo(() => {
+    const map = new Map<string, AchievementProgress>();
+    for (const item of items) {
+      map.set(
+        item.id,
+        resolveAchievementProgress(
+          item.entity.data as EntityData<"achievement">,
+          progressCtx,
+        ),
+      );
+    }
+    return map;
+  }, [items, progressCtx]);
 
   const byId = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
@@ -505,7 +657,25 @@ export function MobileAchievements() {
 
   const savePatch = (item: Achievement, patch: Partial<Achievement>) => {
     const next = { ...item, ...patch };
-    perform(put("achievement", toPayload(next), { id: item.id }));
+    perform(
+      saveEdit(
+        "achievement",
+        item.id,
+        item.entity.data,
+        toPayload(next) as Data,
+      ),
+    );
+  };
+
+  const claimAchievement = (item: Achievement, prog: AchievementProgress) => {
+    perform(
+      saveEdit("achievement", item.id, item.entity.data, {
+        ...item.entity.data,
+        completed: true,
+        completedAt: today(),
+        current: prog.target,
+      }),
+    );
   };
 
   const openCreate = (defaultPrevId?: string) => {
@@ -544,29 +714,54 @@ export function MobileAchievements() {
   };
 
   function renderAchievementRow(item: Achievement) {
-    const current = item.completed ? item.target : item.current;
-    const itemRatio =
-      item.target > 1
+    const prog =
+      progressById.get(item.id) ??
+      resolveAchievementProgress(
+        item.entity.data as EntityData<"achievement">,
+        progressCtx,
+      );
+    const current = prog.autoSynced
+      ? prog.current
+      : item.completed
+        ? item.target
+        : item.current;
+    const target = prog.autoSynced ? prog.target : item.target;
+    const itemRatio = prog.autoSynced
+      ? prog.ratio
+      : item.target > 1
         ? Math.min(1, current / item.target)
         : item.completed
           ? 1
           : 0;
+    const displayUnit =
+      item.autoSource === "focus_hours"
+        ? item.unit || "小时"
+        : item.unit || "次";
     const subtitle =
       item.completed && item.note.trim()
         ? item.note.trim()
         : item.description.trim();
     const metaLabel =
-      item.target > 1 && !item.completed
-        ? `${formatNum(current)} / ${formatNum(item.target)} ${item.unit}`
-        : item.completed
-          ? `已完成${item.completedAt ? ` · ${item.completedAt}` : ""}`
+      item.completed
+        ? `已完成${item.completedAt ? ` · ${item.completedAt}` : ""}`
+        : target > 1 || prog.autoSynced
+          ? `${formatNum(current)} / ${formatNum(target)} ${displayUnit}`
           : "未完成";
+    const showMeter =
+      target > 1 || (prog.autoSynced && (prog.ratio > 0 || prog.readyToClaim));
 
     return (
-      <button
-        type="button"
-        className="ma-row"
+      <div
+        role="button"
+        tabIndex={0}
+        className={"ma-row" + (prog.readyToClaim ? " ma-card-ready" : "")}
         onClick={() => setSelectedId(item.id)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setSelectedId(item.id);
+          }
+        }}
       >
         <EmblemTile icon={item.icon} done={item.completed} />
         <span className="ma-row-body">
@@ -580,23 +775,51 @@ export function MobileAchievements() {
             {item.category && (
               <span className="ma-cat-pill">{item.category}</span>
             )}
+            {prog.autoSynced ? (
+              <span className="ma-source-pill">自动 · {prog.sourceLabel}</span>
+            ) : (
+              item.autoSource !== "manual" && (
+                <span className="ma-source-pill muted">来源已移除</span>
+              )
+            )}
             <span className={"ma-meta-text" + (item.completed ? " done" : "")}>
               {metaLabel}
             </span>
           </span>
-          {item.target > 1 && (
+          {showMeter && (
             <span className="ma-row-meter">
               <InkMeter
                 progress={itemRatio}
-                tone={item.completed ? "live" : "default"}
+                tone={
+                  item.completed
+                    ? "live"
+                    : prog.readyToClaim
+                      ? "warn"
+                      : "default"
+                }
               />
+            </span>
+          )}
+          {prog.readyToClaim && (
+            <span className="ma-claim-row">
+              <button
+                type="button"
+                className="ma-claim-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  claimAchievement(item, prog);
+                }}
+              >
+                <Icon name="sparkles" size={13} />
+                <span>已达标 · 点击达成</span>
+              </button>
             </span>
           )}
         </span>
         <span className="ma-row-chev">
           <Icon name="chevron-right" size={14} />
         </span>
-      </button>
+      </div>
     );
   }
 
@@ -782,21 +1005,51 @@ export function MobileAchievements() {
                               .map((pid) => byId.get(pid)?.title)
                               .filter(Boolean)
                               .join("、");
-                            const cur = node.completed
-                              ? node.target
-                              : node.current;
-                            const nodeRatio =
-                              node.target > 1
+                            const prog =
+                              progressById.get(node.id) ??
+                              resolveAchievementProgress(
+                                node.entity.data as EntityData<"achievement">,
+                                progressCtx,
+                              );
+                            const cur = prog.autoSynced
+                              ? prog.current
+                              : node.completed
+                                ? node.target
+                                : node.current;
+                            const target = prog.autoSynced
+                              ? prog.target
+                              : node.target;
+                            const nodeRatio = prog.autoSynced
+                              ? prog.ratio
+                              : node.target > 1
                                 ? Math.min(1, cur / node.target)
                                 : node.completed
                                   ? 1
                                   : 0;
+                            const nodeUnit =
+                              node.autoSource === "focus_hours"
+                                ? node.unit || "小时"
+                                : node.unit || "次";
+                            const showMeter =
+                              target > 1 ||
+                              (prog.autoSynced &&
+                                (prog.ratio > 0 || prog.readyToClaim));
                             return (
-                              <button
+                              <div
                                 key={node.id}
-                                type="button"
-                                className="ma-tree-node"
+                                role="button"
+                                tabIndex={0}
+                                className={
+                                  "ma-tree-node" +
+                                  (prog.readyToClaim ? " ma-card-ready" : "")
+                                }
                                 onClick={() => setSelectedId(node.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    setSelectedId(node.id);
+                                  }
+                                }}
                               >
                                 <EmblemTile
                                   icon={node.icon}
@@ -807,28 +1060,54 @@ export function MobileAchievements() {
                                   <span className="ma-tree-node-title">
                                     {node.title}
                                   </span>
-                                  <span className="ma-tree-node-meta">
-                                    {node.completed
-                                      ? `已完成${node.completedAt ? ` · ${node.completedAt}` : ""}`
-                                      : node.target > 1
-                                        ? `${formatNum(cur)} / ${formatNum(node.target)} ${node.unit}`
-                                        : prevTitles
-                                          ? `前置：${prevTitles}`
-                                          : "未完成"}
+                                  <span className="ma-row-meta">
+                                    {prog.autoSynced && (
+                                      <span className="ma-source-pill">
+                                        自动 · {prog.sourceLabel}
+                                      </span>
+                                    )}
+                                    <span className="ma-tree-node-meta">
+                                      {node.completed
+                                        ? `已完成${node.completedAt ? ` · ${node.completedAt}` : ""}`
+                                        : target > 1 || prog.autoSynced
+                                          ? `${formatNum(cur)} / ${formatNum(target)} ${nodeUnit}`
+                                          : prevTitles
+                                            ? `前置：${prevTitles}`
+                                            : "未完成"}
+                                    </span>
                                   </span>
-                                  {node.target > 1 && (
+                                  {showMeter && (
                                     <InkMeter
                                       progress={nodeRatio}
                                       tone={
-                                        node.completed ? "live" : "default"
+                                        node.completed
+                                          ? "live"
+                                          : prog.readyToClaim
+                                            ? "warn"
+                                            : "default"
                                       }
                                     />
+                                  )}
+                                  {prog.readyToClaim && (
+                                    <span className="ma-claim-row">
+                                      <button
+                                        type="button"
+                                        className="ma-claim-btn"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          claimAchievement(node, prog);
+                                        }}
+                                      >
+                                        <Icon name="sparkles" size={13} />
+                                        <span>已达标 · 点击达成</span>
+                                      </button>
+                                    </span>
                                   )}
                                 </span>
                                 <span className="mk-row-chevron">
                                   <Icon name="chevron-right" size={14} />
                                 </span>
-                              </button>
+                              </div>
                             );
                           })}
                         </div>
@@ -992,10 +1271,26 @@ export function MobileAchievements() {
       {selectedItem && (
         <AchievementDetailSheet
           item={selectedItem}
+          progress={
+            progressById.get(selectedItem.id) ??
+            resolveAchievementProgress(
+              selectedItem.entity.data as EntityData<"achievement">,
+              progressCtx,
+            )
+          }
           allItems={items}
           onClose={() => setSelectedId(null)}
           onSelectOther={(otherId) => setSelectedId(otherId)}
           onPatch={(patch) => savePatch(selectedItem, patch)}
+          onClaim={() => {
+            const prog =
+              progressById.get(selectedItem.id) ??
+              resolveAchievementProgress(
+                selectedItem.entity.data as EntityData<"achievement">,
+                progressCtx,
+              );
+            claimAchievement(selectedItem, prog);
+          }}
           onEdit={() => {
             const target = selectedItem;
             setSelectedId(null);
@@ -1028,6 +1323,8 @@ export function MobileAchievements() {
           config={editorConfig}
           categories={categories}
           allItems={items}
+          habits={habits}
+          focuses={focuses}
           onEnsureCategory={ensureCategory}
           onClose={() => setEditorConfig(null)}
         />
@@ -1048,10 +1345,11 @@ export function MobileAchievements() {
               (async () => {
                 for (const item of items) {
                   if (item.category === oldName) {
-                    await put(
+                    await saveEdit(
                       "achievement",
-                      toPayload({ ...item, category: newName }),
-                      { id: item.id },
+                      item.id,
+                      item.entity.data,
+                      toPayload({ ...item, category: newName }) as Data,
                     );
                   }
                 }
@@ -1065,10 +1363,11 @@ export function MobileAchievements() {
               (async () => {
                 for (const item of items) {
                   if (item.category === name) {
-                    await put(
+                    await saveEdit(
                       "achievement",
-                      toPayload({ ...item, category: "" }),
-                      { id: item.id },
+                      item.id,
+                      item.entity.data,
+                      toPayload({ ...item, category: "" }) as Data,
                     );
                   }
                 }
@@ -1085,19 +1384,23 @@ export function MobileAchievements() {
 
 function AchievementDetailSheet({
   item,
+  progress,
   allItems,
   onClose,
   onSelectOther,
   onPatch,
+  onClaim,
   onEdit,
   onAppendNext,
   onDelete,
 }: {
   item: Achievement;
+  progress: AchievementProgress;
   allItems: Achievement[];
   onClose: () => void;
   onSelectOther: (id: string) => void;
   onPatch: (patch: Partial<Achievement>) => void;
+  onClaim: () => void;
   onEdit: () => void;
   onAppendNext: () => void;
   onDelete: () => void;
@@ -1162,13 +1465,23 @@ function AchievementDetailSheet({
     return chain.length > 1 ? chain : [];
   }, [item, allItems, byId]);
 
-  const current = item.completed ? item.target : item.current;
-  const ratio =
-    item.target > 1
+  const current = progress.autoSynced
+    ? progress.current
+    : item.completed
+      ? item.target
+      : item.current;
+  const target = progress.autoSynced ? progress.target : item.target;
+  const ratio = progress.autoSynced
+    ? progress.ratio
+    : item.target > 1
       ? Math.min(1, current / item.target)
       : item.completed
         ? 1
         : 0;
+  const displayUnit =
+    item.autoSource === "focus_hours"
+      ? item.unit || "小时"
+      : item.unit || "次";
 
   const applyProgress = (nextVal: number) => {
     if (!Number.isFinite(nextVal)) return;
@@ -1194,7 +1507,7 @@ function AchievementDetailSheet({
       onPatch({
         completed: true,
         completedAt: day,
-        current: item.target > 1 ? item.target : 1,
+        current: target > 1 ? target : 1,
       });
     }
   };
@@ -1219,7 +1532,11 @@ function AchievementDetailSheet({
       onRight={onEdit}
     >
       {/* Hero & Complete Toggle */}
-      <div className="ma-detail-card">
+      <div
+        className={
+          "ma-detail-card" + (progress.readyToClaim ? " ma-card-ready" : "")
+        }
+      >
         <div className="ma-detail-hero">
           <EmblemTile icon={item.icon} done={item.completed} size="lg" />
           <div className="ma-detail-head-copy">
@@ -1232,6 +1549,11 @@ function AchievementDetailSheet({
               {item.category && (
                 <span className="ma-detail-pill">{item.category}</span>
               )}
+              {progress.autoSynced && (
+                <span className="ma-detail-pill">
+                  自动 · {progress.sourceLabel}
+                </span>
+              )}
             </div>
             <h3 className="ma-detail-title">{item.title}</h3>
             {item.description && (
@@ -1242,70 +1564,97 @@ function AchievementDetailSheet({
 
         <InkHairline />
 
-        <div className="ma-toggle-row">
-          <div className="ma-toggle-copy">
-            <strong>
-              {item.completed
-                ? `已达成 · ${item.completedAt || today()}`
-                : "尚未完成"}
-            </strong>
-            <small>
-              {item.target > 1
-                ? `当前 ${formatNum(current)} / ${formatNum(item.target)} ${item.unit}`
-                : "完成时点击右侧确认，并可记下当时感想"}
-            </small>
-          </div>
+        {progress.readyToClaim ? (
           <button
             type="button"
-            className={"mk-pill sm" + (item.completed ? "" : " solid")}
-            onClick={toggleComplete}
+            className="ma-claim-btn full"
+            onClick={onClaim}
           >
-            {item.completed ? "撤销完成" : "确认完成"}
+            <Icon name="sparkles" size={15} />
+            <span>已达标 · 点击达成</span>
           </button>
-        </div>
+        ) : (
+          <div className="ma-toggle-row">
+            <div className="ma-toggle-copy">
+              <strong>
+                {item.completed
+                  ? `已达成 · ${item.completedAt || today()}`
+                  : "尚未完成"}
+              </strong>
+              <small>
+                {target > 1 || progress.autoSynced
+                  ? `当前 ${formatNum(current)} / ${formatNum(target)} ${displayUnit}`
+                  : "完成时点击右侧确认，并可记下当时感想"}
+              </small>
+            </div>
+            <button
+              type="button"
+              className={"mk-pill sm" + (item.completed ? "" : " solid")}
+              onClick={toggleComplete}
+            >
+              {item.completed ? "撤销完成" : "确认完成"}
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Numeric Progress Card (quick +1 & custom update) */}
-      {item.target > 1 && (
+      {/* Numeric / Auto-Synced Progress Card */}
+      {(target > 1 || progress.autoSynced) && (
         <div className="ma-detail-card">
           <div className="ma-prog-bar-row">
             <span className="ma-hero-label">
-              当前进度 · {Math.round(ratio * 100)}%
+              {progress.autoSynced ? "自动同步进度" : "当前进度"} ·{" "}
+              {Math.round(ratio * 100)}%
             </span>
             <span className="ma-hero-unit">
-              {formatNum(current)} / {formatNum(item.target)} {item.unit}
+              {formatNum(current)} / {formatNum(target)} {displayUnit}
             </span>
           </div>
           <InkMeter
             progress={ratio}
-            tone={item.completed ? "live" : "default"}
+            tone={
+              item.completed
+                ? "live"
+                : progress.readyToClaim
+                  ? "warn"
+                  : "default"
+            }
           />
-          <div className="ma-prog-input-group">
-            <button
-              type="button"
-              className="mk-pill sm"
-              onClick={() => applyProgress(current + 1)}
-            >
-              +1 {item.unit}
-            </button>
-            <input
-              type="number"
-              inputMode="decimal"
-              className="ma-prog-input"
-              aria-label="自定义当前进度"
-              placeholder="输入数值"
-              value={progressInput}
-              onChange={(e) => setProgressInput(e.target.value)}
-            />
-            <button
-              type="button"
-              className="mk-pill sm solid"
-              disabled={!progressInput.trim() || !Number.isFinite(parsedInput)}
-              onClick={() => applyProgress(parsedInput)}
-            >
-              更新
-            </button>
-          </div>
+          {progress.autoSynced ? (
+            <p className="ma-detail-desc" style={{ color: "var(--text-3)" }}>
+              进度自动同步自「{progress.sourceLabel}」（
+              {AUTO_SOURCE_OPTIONS.find((o) => o.value === item.autoSource)
+                ?.label ?? "自动"}
+              ），达标后点击达成即可点亮。
+            </p>
+          ) : (
+            <div className="ma-prog-input-group">
+              <button
+                type="button"
+                className="mk-pill sm"
+                onClick={() => applyProgress(current + 1)}
+              >
+                +1 {displayUnit}
+              </button>
+              <input
+                type="number"
+                inputMode="decimal"
+                className="ma-prog-input"
+                aria-label="自定义当前进度"
+                placeholder="输入数值"
+                value={progressInput}
+                onChange={(e) => setProgressInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="mk-pill sm solid"
+                disabled={!progressInput.trim() || !Number.isFinite(parsedInput)}
+                onClick={() => applyProgress(parsedInput)}
+              >
+                更新
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1461,12 +1810,16 @@ function AchievementEditorSheet({
   config,
   categories,
   allItems,
+  habits,
+  focuses,
   onEnsureCategory,
   onClose,
 }: {
   config: EditorConfig;
   categories: string[];
   allItems: Achievement[];
+  habits: Entity<"habit">[];
+  focuses: Entity<"focus">[];
   onEnsureCategory: (cat: string) => void;
   onClose: () => void;
 }) {
@@ -1481,6 +1834,11 @@ function AchievementEditorSheet({
     rec?.category ?? config.defaultCategory,
   );
   const [icon, setIcon] = useState(rec?.icon ?? "check");
+  const [autoSource, setAutoSource] = useState<AchievementAutoSource>(
+    rec?.autoSource ?? "manual",
+  );
+  const [sourceHabitId, setSourceHabitId] = useState(rec?.sourceHabitId ?? "");
+  const [sourceFocusId, setSourceFocusId] = useState(rec?.sourceFocusId ?? "");
   const [hasTarget, setHasTarget] = useState((rec?.target ?? 1) > 1);
   const [currentText, setCurrentText] = useState(String(rec?.current ?? 0));
   const [targetText, setTargetText] = useState(
@@ -1492,6 +1850,31 @@ function AchievementEditorSheet({
   );
   const [note, setNote] = useState(rec?.note ?? "");
 
+  const selectableHabits = useMemo(
+    () =>
+      habits.filter(
+        (h) => h.data.status !== "archived" || h.id === rec?.sourceHabitId,
+      ),
+    [habits, rec?.sourceHabitId],
+  );
+
+  const selectableFocuses = useMemo(() => {
+    const rank = (s: string) =>
+      s === "active" ? 0 : s === "paused" ? 1 : 2;
+    return focuses
+      .filter(
+        (f) =>
+          f.data.status === "active" ||
+          f.data.status === "paused" ||
+          f.id === rec?.sourceFocusId,
+      )
+      .sort(
+        (a, b) =>
+          rank(a.data.status) - rank(b.data.status) ||
+          (a.data.order ?? 0) - (b.data.order ?? 0),
+      );
+  }, [focuses, rec?.sourceFocusId]);
+
   const prevCandidates = useMemo(
     () =>
       allItems.filter((candidate) => {
@@ -1502,19 +1885,67 @@ function AchievementEditorSheet({
     [allItems, rec],
   );
 
+  const needsHabit = isHabitAutoSource(autoSource);
+  const needsFocus = isFocusAutoSource(autoSource);
+  const needsNumericTarget =
+    autoSource === "manual" ? hasTarget : autoSource !== "focus_done";
+  const missingSource =
+    (needsHabit && !sourceHabitId) || (needsFocus && !sourceFocusId);
+
+  const handleSourceChange = (nextSource: AchievementAutoSource) => {
+    setAutoSource(nextSource);
+    if (isHabitAutoSource(nextSource)) {
+      setSourceFocusId("");
+      const pickedHabit =
+        selectableHabits.find((h) => h.id === sourceHabitId) ??
+        selectableHabits[0];
+      if (!sourceHabitId && pickedHabit) setSourceHabitId(pickedHabit.id);
+      if (nextSource === "habit_streak" || nextSource === "habit_days") {
+        setUnit("天");
+      } else if (nextSource === "habit_sum" && pickedHabit?.data.unit) {
+        setUnit(pickedHabit.data.unit);
+      }
+      setHasTarget(true);
+    } else if (isFocusAutoSource(nextSource)) {
+      setSourceHabitId("");
+      const pickedFocus =
+        selectableFocuses.find((f) => f.id === sourceFocusId) ??
+        selectableFocuses[0];
+      if (!sourceFocusId && pickedFocus) setSourceFocusId(pickedFocus.id);
+      if (nextSource === "focus_hours") {
+        setUnit("小时");
+        setHasTarget(true);
+      } else {
+        setUnit("次");
+        setHasTarget(false);
+      }
+    } else {
+      setSourceHabitId("");
+      setSourceFocusId("");
+    }
+  };
+
   const save = () => {
     const trimmedTitle = title.trim();
-    if (!trimmedTitle) return;
+    if (!trimmedTitle || missingSource) return;
     const parsedTarget = Number(targetText.replace(/,/g, ""));
     const parsedCurrent = Number(currentText.replace(/,/g, ""));
-    const targetVal = hasTarget
-      ? Math.max(2, Number.isFinite(parsedTarget) ? parsedTarget : 10)
-      : 1;
-    const currentVal = hasTarget
-      ? Math.max(0, Number.isFinite(parsedCurrent) ? parsedCurrent : 0)
-      : rec?.completed
+    const targetVal =
+      autoSource === "focus_done"
         ? 1
-        : 0;
+        : autoSource !== "manual"
+          ? Math.max(1, Number.isFinite(parsedTarget) ? parsedTarget : 10)
+          : hasTarget
+            ? Math.max(2, Number.isFinite(parsedTarget) ? parsedTarget : 10)
+            : 1;
+    const currentVal =
+      autoSource !== "manual"
+        ? rec?.current ?? 0
+        : hasTarget
+          ? Math.max(0, Number.isFinite(parsedCurrent) ? parsedCurrent : 0)
+          : rec?.completed
+            ? 1
+            : 0;
 
     const trimmedCat = category.trim();
     if (trimmedCat) onEnsureCategory(trimmedCat);
@@ -1531,13 +1962,33 @@ function AchievementEditorSheet({
       prevIds: prevId ? [prevId] : [],
       current: currentVal,
       target: targetVal,
-      unit: unit.trim() || "次",
+      unit:
+        unit.trim() ||
+        (autoSource === "focus_hours"
+          ? "小时"
+          : autoSource === "habit_streak" || autoSource === "habit_days"
+            ? "天"
+            : "次"),
       completed: rec?.completed ?? false,
       ...(rec?.completedAt ? { completedAt: rec.completedAt } : {}),
       note: note.trim(),
+      autoSource,
+      ...(needsHabit ? { sourceHabitId } : {}),
+      ...(needsFocus ? { sourceFocusId } : {}),
     };
 
-    perform(put("achievement", payload, rec ? { id: rec.id } : undefined).then(onClose));
+    if (rec) {
+      perform(
+        saveEdit(
+          "achievement",
+          rec.id,
+          rec.entity.data,
+          payload as Data,
+        ).then(onClose),
+      );
+    } else {
+      perform(put("achievement", payload).then(onClose));
+    }
   };
 
   return (
@@ -1546,7 +1997,7 @@ function AchievementEditorSheet({
       title={rec ? "编辑成就" : "新建成就"}
       onClose={onClose}
       rightLabel="保存"
-      rightDisabled={!title.trim()}
+      rightDisabled={!title.trim() || missingSource}
       onRight={save}
     >
       <div className="mk-form-group">
@@ -1626,28 +2077,105 @@ function AchievementEditorSheet({
         )}
       </div>
 
-      {/* Numeric Target Progress */}
+      {/* Progress Source & Target */}
       <div className="mk-form-group">
         <div className="mk-form-row">
-          <span className="mk-form-label">需要累计数值进度</span>
-          <InkSwitch
-            checked={hasTarget}
-            onChange={setHasTarget}
-            label="需要累计数值进度"
-          />
+          <span className="mk-form-label">进度来源</span>
+          <select
+            className="mk-form-select"
+            value={autoSource}
+            onChange={(e) =>
+              handleSourceChange(e.target.value as AchievementAutoSource)
+            }
+          >
+            {AUTO_SOURCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
-        {hasTarget && (
+
+        {needsHabit && (
+          <div className="mk-form-row">
+            <span className="mk-form-label">关联习惯</span>
+            <select
+              className="mk-form-select"
+              value={sourceHabitId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSourceHabitId(nextId);
+                if (autoSource === "habit_sum") {
+                  const found = selectableHabits.find((h) => h.id === nextId);
+                  if (found?.data.unit) setUnit(found.data.unit);
+                }
+              }}
+            >
+              <option value="">请选择习惯</option>
+              {selectableHabits.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.data.name}
+                  {h.data.status === "archived" ? "（已停用）" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {needsFocus && (
+          <div className="mk-form-row">
+            <span className="mk-form-label">关联当下焦点</span>
+            <select
+              className="mk-form-select"
+              value={sourceFocusId}
+              onChange={(e) => setSourceFocusId(e.target.value)}
+            >
+              <option value="">请选择当下焦点</option>
+              {selectableFocuses.map((f) => {
+                const tag =
+                  f.data.status === "paused"
+                    ? "（储备）"
+                    : f.data.status === "completed"
+                      ? "（已完成）"
+                      : f.data.status === "archived"
+                        ? "（已归档）"
+                        : "";
+                return (
+                  <option key={f.id} value={f.id}>
+                    {f.data.title}
+                    {tag}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
+
+        {autoSource === "manual" && (
+          <div className="mk-form-row">
+            <span className="mk-form-label">需要累计数值进度</span>
+            <InkSwitch
+              checked={hasTarget}
+              onChange={setHasTarget}
+              label="需要累计数值进度"
+            />
+          </div>
+        )}
+
+        {needsNumericTarget && (
           <>
-            <div className="mk-form-row">
-              <span className="mk-form-label">当前进度</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                className="mk-form-input right"
-                value={currentText}
-                onChange={(e) => setCurrentText(e.target.value)}
-              />
-            </div>
+            {autoSource === "manual" && (
+              <div className="mk-form-row">
+                <span className="mk-form-label">当前进度</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  className="mk-form-input right"
+                  value={currentText}
+                  onChange={(e) => setCurrentText(e.target.value)}
+                />
+              </div>
+            )}
             <div className="mk-form-row">
               <span className="mk-form-label">目标数值</span>
               <input
@@ -1662,7 +2190,14 @@ function AchievementEditorSheet({
               <span className="mk-form-label">单位</span>
               <input
                 className="mk-form-input right"
-                placeholder="公里 / 本 / 天"
+                placeholder={
+                  autoSource === "focus_hours"
+                    ? "小时"
+                    : autoSource === "habit_streak" ||
+                        autoSource === "habit_days"
+                      ? "天"
+                      : "公里 / 本 / 天"
+                }
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
               />
@@ -1670,6 +2205,18 @@ function AchievementEditorSheet({
           </>
         )}
       </div>
+
+      {missingSource && (
+        <div className="ma-source-hint">
+          {needsHabit
+            ? selectableHabits.length === 0
+              ? "还没有可选习惯，请先在「习惯」中创建，或切换为手动维护。"
+              : "请先选择一个关联习惯。"
+            : selectableFocuses.length === 0
+              ? "还没有可选当下焦点，请先在「当下焦点」中创建，或切换为手动维护。"
+              : "请先选择一个关联当下焦点。"}
+        </div>
+      )}
 
       {/* Icon Picker */}
       <div className="ma-detail-card">

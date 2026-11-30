@@ -99,31 +99,34 @@ enum WidgetTasks {
         let shortDate: (String) -> String = { String($0.suffix(5)).replacingOccurrences(of: "-", with: "/") }
         let scheduleDetail: String
         let priority: Int
-        switch plan.kind {
-        case "deadline":
-          let d = plan.date ?? day
-          if d < day {
-            priority = 0
-            scheduleDetail = time.isEmpty ? "已逾期" : "逾期 · \(time)"
-          } else if d == day {
+        let late = TaskRules.overdueDays(task, day: day)
+        if late > 0 {
+          priority = 0
+          scheduleDetail = "晚了 \(late) 天"
+        } else {
+          switch plan.kind {
+          case "deadline":
+            let d = plan.date ?? day
+            if d == day {
+              priority = 1
+              scheduleDetail = time.isEmpty ? "今天截止" : time
+            } else {
+              priority = 2
+              scheduleDetail = "截止 \(shortDate(d))"
+            }
+          case "day":
             priority = 1
-            scheduleDetail = time.isEmpty ? "今天截止" : time
-          } else {
+            scheduleDetail = time
+          case "range":
             priority = 2
-            scheduleDetail = "截止 \(shortDate(d))"
+            scheduleDetail = plan.end.map { "至 \(shortDate($0))" } ?? ""
+          case "recent":
+            priority = 3
+            scheduleDetail = "近期"
+          default:
+            priority = 4
+            scheduleDetail = time
           }
-        case "day":
-          priority = 1
-          scheduleDetail = time
-        case "range":
-          priority = 2
-          scheduleDetail = plan.end.map { "至 \(shortDate($0))" } ?? ""
-        case "recent":
-          priority = 3
-          scheduleDetail = "近期"
-        default:
-          priority = 4
-          scheduleDetail = time
         }
         return (WidgetTaskRow(
           id: task.id, title: String(decoding: task.title.utf16.prefix(72), as: UTF16.self),

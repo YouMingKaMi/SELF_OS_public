@@ -1,0 +1,727 @@
+/*
+ * SELF OS · Mobile Focus (1:1 iPhone OLED Ink aesthetic)
+ * Scoped strictly to `.mf-*` classes. Pure OLED black (#000) + #121212 InkCards, 360px safe.
+ */
+
+/* ───────────── Soft-Cap & Error Banners ───────────── */
+.mf-cap-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.mf-cap-note svg {
+  flex: none;
+  color: var(--warn);
+}
+
+.mf-warn-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: rgba(247, 186, 77, 0.11);
+  border: 0.5px solid rgba(247, 186, 77, 0.34);
+  color: var(--text);
+}
+.mf-warn-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.mf-warn-banner p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+  word-break: break-word;
+}
+.mf-warn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ───────────── Main List Rows ───────────── */
+.mf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  height: auto;
+  min-width: 0;
+  cursor: pointer;
+}
+.mf-row:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.mf-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mf-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mf-row-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.mf-row-title {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mf-row-title.muted {
+  color: var(--text-2);
+}
+.mf-row-badge {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mf-row-badge.warn {
+  color: var(--warn);
+}
+.mf-row-badge.danger {
+  color: var(--danger);
+}
+.mf-row-badge.live {
+  color: var(--live);
+}
+.mf-row-sub {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mf-row-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mf-kind-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--surface-2);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+.mf-row-chev {
+  flex: none;
+  color: var(--text-4);
+  display: inline-flex;
+}
+
+/* Pulsing live dot */
+.mf-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+.mf-live-dot.active {
+  background: var(--live);
+  box-shadow: 0 0 0 3px rgba(77, 219, 135, 0.22);
+  animation: mf-pulse 1.8s ease-in-out infinite;
+}
+.mf-live-dot.paused {
+  background: var(--warn);
+}
+@keyframes mf-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+}
+
+/* ───────────── Detail Hero & Action Card ───────────── */
+.mf-pill-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.mf-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--surface-2);
+  padding: 3px 9px;
+  border-radius: 999px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mf-tag.live {
+  background: rgba(77, 219, 135, 0.14);
+  color: var(--live);
+}
+.mf-tag.warn {
+  background: rgba(247, 186, 77, 0.14);
+  color: var(--warn);
+}
+.mf-tag.danger {
+  background: rgba(255, 110, 110, 0.14);
+  color: var(--danger);
+}
+
+.mf-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+/* Inline editable "此刻下一步" */
+.mf-next-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  width: 100%;
+  min-width: 0;
+}
+.mf-next-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  letter-spacing: 0.01em;
+}
+.mf-next-trigger {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.42;
+  text-align: left;
+  height: auto;
+  word-break: break-word;
+  cursor: pointer;
+}
+.mf-next-trigger:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.mf-next-trigger.empty {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.mf-next-edit-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0.5px solid var(--line-3);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14.5px;
+  line-height: 1.4;
+}
+.mf-next-edit-input:focus {
+  outline: none;
+  border-color: var(--text-2);
+}
+.mf-next-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Live Timer Block inside Focus Hero */
+.mf-timer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--surface-2);
+}
+.mf-timer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mf-timer-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.mf-timer-digits {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.mf-timer-digits.paused {
+  color: var(--text-2);
+}
+.mf-timer-digits .timer-digits {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+.mf-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.mf-action-row > button {
+  flex: 1;
+  min-width: 0;
+}
+.mf-busy-hint {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+
+/* ───────────── Card Headers ───────────── */
+.mf-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mf-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.mf-card-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.mf-card-count {
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────────── Acceptance Criteria & Checklist ───────────── */
+.mf-criteria-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.mf-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  min-width: 0;
+}
+.mf-check-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  line-height: 1.4;
+  color: var(--text);
+  word-break: break-word;
+  cursor: pointer;
+}
+.mf-check-label.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.mf-ready-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border-radius: 16px;
+  background: rgba(77, 219, 135, 0.12);
+  border: 0.5px solid rgba(77, 219, 135, 0.38);
+}
+.mf-ready-banner-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--live);
+  flex: 1;
+  min-width: 140px;
+}
+
+/* ───────────── Linked Tasks ───────────── */
+.mf-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  min-width: 0;
+}
+.mf-task-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mf-task-title {
+  font-size: 14.5px;
+  line-height: 1.38;
+  color: var(--text);
+  word-break: break-word;
+}
+.mf-task-title.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.mf-task-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.mf-task-sub.warn {
+  color: var(--warn);
+}
+.mf-icon-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  flex: none;
+}
+.mf-icon-ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--text);
+}
+
+/* Inline InkComposer inside Linked Tasks Card */
+.mf-inline-composer .mk-composer-wrap {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  padding: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+.mf-inline-composer .mk-composer {
+  background: var(--surface-2);
+  border: 0.5px solid var(--line-2);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 4px 5px 4px 12px;
+  border-radius: 18px;
+}
+.mf-inline-composer .mk-composer-input {
+  font-size: 14px;
+  min-height: 28px;
+  padding: 5px 0;
+}
+.mf-inline-composer .mk-composer-send {
+  width: 30px;
+  height: 30px;
+}
+
+/* ───────────── Linked Habits & Cadence ───────────── */
+.mf-cadence-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--surface-2);
+}
+.mf-cadence-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mf-cadence-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mf-cadence-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.mf-cadence-range {
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.mf-habit-block {
+  display: flex;
+  flex-direction: column;
+}
+.mf-habit-streak {
+  padding-left: 36px;
+  margin-top: -4px;
+  padding-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.mf-habit-streak strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+/* ───────────── Linked Achievements ───────────── */
+.mf-ach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mf-ach-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+.mf-ach-card.ready {
+  background: linear-gradient(
+    180deg,
+    rgba(247, 186, 77, 0.14) 0%,
+    rgba(77, 219, 135, 0.08) 100%
+  );
+  border: 1px solid rgba(247, 186, 77, 0.55);
+  box-shadow: 0 0 18px rgba(247, 186, 77, 0.16);
+}
+.mf-ach-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mf-ach-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.mf-ach-stat {
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.mf-ach-stat.done {
+  color: var(--live);
+  font-weight: 600;
+}
+.mf-ach-claim-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--warn) 0%, var(--live) 100%);
+  color: #000000;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mf-ach-claim-btn:hover:not(:disabled) {
+  opacity: 0.92;
+  border-color: transparent;
+}
+
+/* ───────────── Progress Log Composer & Timeline ───────────── */
+.mf-progress-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mf-progress-input {
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.mf-progress-input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+.mf-progress-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mf-progress-hint {
+  font-size: 11.5px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mf-log-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+}
+.mf-log-day {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.mf-log-body {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ───────────── Editor Sheet Helpers ───────────── */
+.mf-sheet-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.mf-sheet-sec-head small {
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.mf-chip-limit-note {
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 0 2px;
+}
+.mf-date-clear-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.mf-inline-domain-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}

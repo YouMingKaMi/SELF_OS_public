@@ -278,6 +278,10 @@
   font: var(--fs-micro) var(--mono);
   color: var(--text-4);
 }
+.home-task-title small.overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
 .home-task-more {
   align-self: flex-start;
   margin-top: 4px;

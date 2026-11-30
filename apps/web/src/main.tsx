@@ -21,6 +21,12 @@ const MobileStudio = React.lazy(() =>
 const Home = React.lazy(() =>
   import("./features/Home.tsx").then((m) => ({ default: m.Home })),
 );
+const Focus = React.lazy(() =>
+  import("./features/Focus.tsx").then((m) => ({ default: m.Focus })),
+);
+const Schedule = React.lazy(() =>
+  import("./features/Schedule.tsx").then((m) => ({ default: m.Schedule })),
+);
 const TaskScreen = React.lazy(() =>
   import("./features/Tasks.tsx").then((m) => ({ default: m.TaskScreen })),
 );
@@ -113,7 +119,7 @@ function App() {
   const panes = useRef<HTMLDivElement>(null);
   // Sidebar favourites: the user's own list and order.
   const [favorites, setFavorites] = usePreference<FeatureKey[]>("sidebar-favorites", [
-    "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage", "raw", "monthly", "notes",
+    "focus", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage", "raw", "monthly", "notes",
   ]);
   const [editingNav, setEditingNav] = useState(false);
   const [dropBefore, setDropBefore] = useState<string | null>(null);
@@ -123,6 +129,7 @@ function App() {
   const conflicts = usePending().filter(
     (p) => p.state === "conflict" || p.state === "error",
   );
+  const [focusRequest, setFocusRequest] = useState<string>();
   const [practiceRequest, setPracticeRequest] = useState<{ id: string }>();
   const [journalFocus, setJournalFocus] = useState<{
     kind: "idea" | "raw";
@@ -138,6 +145,33 @@ function App() {
   );
   const [mobileMenu, setMobileMenu] = useState(false);
   const ws = useWorkspaceConfig();
+  useEffect(() => {
+    try {
+      let next = favorites;
+      let changed = false;
+      if (!localStorage.getItem("pc-next-sidebar-focus-seen")) {
+        localStorage.setItem("pc-next-sidebar-focus-seen", "1");
+        if (!next.includes("focus")) {
+          next = ["focus", ...next];
+          changed = true;
+        }
+      }
+      if (!localStorage.getItem("pc-next-sidebar-schedule-seen")) {
+        localStorage.setItem("pc-next-sidebar-schedule-seen", "1");
+        if (!next.includes("schedule")) {
+          const idx = next.indexOf("focus");
+          next =
+            idx >= 0
+              ? [...next.slice(0, idx + 1), "schedule", ...next.slice(idx + 1)]
+              : ["schedule", ...next];
+          changed = true;
+        }
+      }
+      if (changed) setFavorites(next);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, []);
   function navigate(key: FeatureKey, pane: "left" | "right" = "left") {
     if (!features.some((f) => f.key === key)) return;
     if (pane === "right") {
@@ -239,7 +273,24 @@ function App() {
   function screen(key: FeatureKey, nav: typeof navigate = navigate) {
     switch (key) {
       case "home":
-        return <Home navigate={nav} />;
+        return (
+          <Home
+            navigate={nav}
+            onSelectFocus={(id) => {
+              setFocusRequest(id);
+              nav("focus");
+            }}
+          />
+        );
+      case "focus":
+        return (
+          <Focus
+            initialFocusId={focusRequest}
+            onConsumeInitial={() => setFocusRequest(undefined)}
+          />
+        );
+      case "schedule":
+        return <Schedule navigate={nav} />;
       case "practice":
         return <Practice eventRequest={practiceRequest} />;
       case "tasks":

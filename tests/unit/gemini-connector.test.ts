@@ -82,7 +82,7 @@ test("Gemini connector requires an owner-approved PKCE grant and keeps its read 
     assert.equal((await call("self_os_read", { section: "reference_notes", include_deleted: true })).json().result.isError, true);
     assert.equal((await call("self_os_expenses_summary", { month: "2026-11" })).json().result.isError, true);
     assert.equal((await remote("tools/list", {}, access)).json().result.tools.length, 2);
-    const excludedTypes = new Set(["achievement", "storageBox", "storageItem", "workspaceConfig"]);
+    const excludedTypes = new Set(["achievement", "calendarEvent", "focus", "storageBox", "storageItem", "workspaceConfig"]);
     assert.deepEqual(new Set(expandedTypes), new Set(entityTypes.filter((type) => !excludedTypes.has(type))));
     const grants = new DatabaseSync(databasePath);
     try {

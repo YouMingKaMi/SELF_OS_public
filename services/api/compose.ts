@@ -13,6 +13,7 @@ import { calendarRules } from "../../modules/calendar/index.ts";
 import { LunarMonth } from "lunar-typescript";
 import { rules as documents } from "../../modules/documents/index.ts";
 import { rules as finance } from "../../modules/finance/index.ts";
+import { rules as focus } from "../../modules/focus/index.ts";
 import { rules as habits } from "../../modules/habits/index.ts";
 import { rules as metrics } from "../../modules/metrics/index.ts";
 import { rules as practice } from "../../modules/practice/index.ts";
@@ -32,6 +33,7 @@ const modules: Record<string, Rules> = {
   }),
   documents,
   finance,
+  focus,
   habits,
   metrics,
   practice,

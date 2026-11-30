@@ -40,14 +40,14 @@ export const PRESET_LIST: readonly PresetMeta[] = [
   {
     id: "council",
     title: "个人内阁",
-    badge: "全部 19 模块",
+    badge: "全部 21 模块",
     description: "作者完整配置：开启全部模块与四大部门，零删减。",
   },
   {
     id: "standard",
     title: "常规生活",
-    badge: "精选 9 模块",
-    description: "任务、习惯、花销、编年史、想法、资料笔记、重要日子、储物箱、成就。",
+    badge: "精选 11 模块",
+    description: "当下焦点、日程、任务、习惯、花销、编年史、想法、资料笔记、重要日子、储物箱、成就。",
   },
   {
     id: "minimal",

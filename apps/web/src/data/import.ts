@@ -2,6 +2,7 @@ import { entityTypes, spec, type EntityType } from "../../../../packages/contrac
 import type { FieldSpec } from "../../../../packages/contracts/fields.ts";
 import type { AnyEntity, Data, Value } from "../../../../packages/contracts/entities.ts";
 import { fieldPatch } from "../../../../packages/contracts/edit.ts";
+import { isCalendarOccurrence, type CalendarEventData } from "../../../../modules/calendar/index.ts";
 import { database } from "./db.ts";
 import { isLocalMode } from "./local-mode.ts";
 import { readAll, replaceConfirmed } from "./store.ts";
@@ -183,31 +184,77 @@ async function importLocal(backup: ParsedWorkspaceBackup, strategy: ImportStrate
   return result;
 }
 
-function* dependencies(entity: AnyEntity, byId: ReadonlyMap<string, AnyEntity>): Generator<AnyEntity, void> {
+/** Includes achievements that reach a focus indirectly through prerequisites. */
+function achievementsDependingOnFocus(byId: ReadonlyMap<string, AnyEntity>): Set<string> {
+  const affected = new Set<string>();
+  const dependents = new Map<string, string[]>();
+  for (const [id, { type, data }] of byId) {
+    if (type !== "achievement") continue;
+    if (typeof data.sourceFocusId === "string" && byId.get(data.sourceFocusId)?.type === "focus")
+      affected.add(id);
+    if (!Array.isArray(data.prevIds)) continue;
+    for (const prerequisite of data.prevIds) {
+      const list = dependents.get(prerequisite) ?? [];
+      list.push(id);
+      dependents.set(prerequisite, list);
+    }
+  }
+  // Set iteration visits new entries appended during the walk.
+  for (const id of affected) {
+    for (const dependent of dependents.get(id) ?? []) affected.add(dependent);
+  }
+  return affected;
+}
+
+function* dependencies(
+  entity: AnyEntity,
+  byId: ReadonlyMap<string, AnyEntity>,
+  deferred: ReadonlySet<string>,
+  deleting: boolean,
+): Generator<AnyEntity, void> {
+  // Schema refs include the calendar's same-type series link and its focus link.
   for (const [key, field] of Object.entries(spec(entity.type).fields)) {
     if (field.kind !== "ref") continue;
     const id = entity.data[key];
     const target = typeof id === "string" ? byId.get(id) : undefined;
     if (target?.type === field.target) yield target;
   }
-  const relatedIds = entity.type === "task" ? entity.data.prerequisiteIds
-    : entity.type === "achievement" ? entity.data.prevIds : undefined;
-  if (!Array.isArray(relatedIds)) return;
-  for (const id of relatedIds) {
-    const target = byId.get(id);
-    if (target?.type === entity.type) yield target;
+  const links = entity.type === "task" ? [["task", entity.data.prerequisiteIds]] as const
+    : entity.type === "achievement" ? [["achievement", entity.data.prevIds]] as const
+    : entity.type === "focus" ? [
+        ["habit", entity.data.habitIds], ["achievement", entity.data.achievementIds],
+      ] as const : [];
+  for (const [type, ids] of links) {
+    if (!Array.isArray(ids)) continue;
+    for (const id of ids) {
+      const target = byId.get(id);
+      if (target?.type !== type) continue;
+      // The source focus is a hard reference; defer possible back-links in the focus list.
+      if (entity.type === "focus" && type === "achievement" && (deleting || deferred.has(id))) continue;
+      yield target;
+    }
   }
 }
 
-function dependencyOrder(entities: AnyEntity[]): AnyEntity[] {
+function dependencyOrder(
+  entities: AnyEntity[],
+  deleting = false,
+  extra: ReadonlyMap<string, AnyEntity[]> = new Map(),
+): AnyEntity[] {
   const byId = new Map(entities.map((entity) => [entity.id, entity]));
   const unvisited = new Set(byId.keys());
+  const deferred = deleting ? new Set<string>() : achievementsDependingOnFocus(byId);
   const ordered: AnyEntity[] = [];
+  function* before(entity: AnyEntity) {
+    // A calendar exception tombstone brought forward only releases a link.
+    if (deleting || !entity.deleted) yield* dependencies(entity, byId, deferred, deleting);
+    yield* (extra.get(entity.id) ?? []);
+  }
   // Visit IDs in lexical order so unrelated records and cycles have a repeatable order.
   for (const id of [...byId.keys()].sort()) {
     if (!unvisited.delete(id)) continue;
     const entity = byId.get(id)!;
-    const stack = [{ entity, refs: dependencies(entity, byId) }];
+    const stack = [{ entity, refs: before(entity) }];
     while (stack.length) {
       const frame = stack[stack.length - 1];
       const next = frame.refs.next();
@@ -216,11 +263,47 @@ function dependencyOrder(entities: AnyEntity[]): AnyEntity[] {
         stack.pop();
       } else if (unvisited.delete(next.value.id)) {
         // Marking on entry skips an edge back into the active path, preserving the payload.
-        stack.push({ entity: next.value, refs: dependencies(next.value, byId) });
+        stack.push({ entity: next.value, refs: before(next.value) });
       }
     }
   }
   return ordered;
+}
+
+/** Some puts need to release the destination's old exception links before claiming new ones. */
+function calendarImportOrder(writes: AnyEntity[], deletions: AnyEntity[], current: ReadonlyMap<string, AnyEntity>) {
+  const nextById = new Map([...writes, ...deletions].map((entity) => [entity.id, entity]));
+  const writesById = new Map(writes.map((entity) => [entity.id, entity]));
+  const calendarWrites = writes.filter(({ type }) => type === "calendarEvent");
+  const incomingOverrides = new Map(calendarWrites
+    .filter(({ data }) => data.seriesId && data.occurrenceDay)
+    .map((entity) => [JSON.stringify([entity.data.seriesId, entity.data.occurrenceDay]), entity]));
+  const earlyDeletes = new Set<AnyEntity>();
+  const extra = new Map<string, AnyEntity[]>();
+  for (const before of current.values()) {
+    const { seriesId, occurrenceDay } = before.data;
+    if (before.deleted || before.type !== "calendarEvent" || typeof seriesId !== "string" || typeof occurrenceDay !== "string")
+      continue;
+    const after = nextById.get(before.id);
+    if (!after || (!after.deleted && after.data.seriesId === seriesId && after.data.occurrenceDay === occurrenceDay))
+      continue;
+    const parent = writesById.get(seriesId);
+    const changesParent = parent?.type === "calendarEvent" &&
+      !isCalendarOccurrence(parent.data as CalendarEventData, occurrenceDay);
+    const replacement = incomingOverrides.get(JSON.stringify([seriesId, occurrenceDay]));
+    for (const dependent of [changesParent ? parent : undefined, replacement]) {
+      if (!dependent || dependent.id === after.id ||
+          (dependent === parent && after.data.seriesId === seriesId && !after.deleted)) continue;
+      const prior = extra.get(dependent.id) ?? [];
+      prior.push(after);
+      extra.set(dependent.id, prior);
+      if (after.deleted) earlyDeletes.add(after);
+    }
+  }
+  return {
+    writes: dependencyOrder([...writes, ...earlyDeletes], false, extra),
+    deletions: dependencyOrder(deletions.filter((entity) => !earlyDeletes.has(entity)), true).reverse(),
+  };
 }
 
 export async function importWorkspaceBackup(
@@ -252,10 +335,36 @@ export async function importWorkspaceBackup(
     }
   }
 
-  for (const entity of [...dependencyOrder(writes), ...dependencyOrder(deletions).reverse()]) {
-    await enqueue(entity.type, entity.id, entity.deleted ? "delete" : "put", entity.deleted ? undefined : entity.data);
+  const unwrittenAchievements = new Set(writes.filter(({ type, id }) =>
+    type === "achievement" && (!current.has(id) || current.get(id)?.deleted)
+  ).map(({ id }) => id));
+  const ordered = calendarImportOrder(writes, deletions, current);
+  const deferred: { id: string; achievementIds: string[] }[] = [];
+  for (const entity of ordered.writes) {
+    if (entity.deleted) {
+      await enqueue(entity.type, entity.id, "delete");
+      result.updated++;
+      continue;
+    }
+    let data = entity.data;
+    if (entity.type === "focus" && Array.isArray(data.achievementIds)) {
+      const ready = data.achievementIds.filter((id) => !unwrittenAchievements.has(id));
+      if (ready.length !== data.achievementIds.length) {
+        deferred.push({ id: entity.id, achievementIds: data.achievementIds });
+        data = { ...data, achievementIds: ready };
+      }
+    }
+    await enqueue(entity.type, entity.id, "put", data);
+    if (entity.type === "achievement") unwrittenAchievements.delete(entity.id);
     if (current.has(entity.id)) result.updated++;
     else result.imported++;
+  }
+  for (const { id, achievementIds } of deferred) {
+    await enqueue("focus", id, "patch", { achievementIds });
+  }
+  for (const entity of ordered.deletions) {
+    await enqueue(entity.type, entity.id, "delete");
+    result.updated++;
   }
   return result;
 }

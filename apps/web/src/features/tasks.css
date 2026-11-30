@@ -641,6 +641,13 @@
   color: var(--text-2);
   position: static;
 }
+.task-page .task-group-overdue h3 {
+  color: var(--danger);
+}
+.task-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
 .task-track {
   position: relative;
   isolation: isolate;

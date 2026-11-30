@@ -59,7 +59,7 @@ test("Android toolchain, empty endpoint default, bridge and icons match the shel
   assert.match(rootBuild, /id\("org.jetbrains.kotlin.android"\) version "2\.0\.21"/);
   assert.match(wrapper, /^distributionUrl=.*gradle-8\.11\.1-bin\.zip$/m);
   assert.match(wrapper, /^distributionSha256Sum=f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6$/m);
-  assert.match(appBuild, /compileSdk = 35\s+defaultConfig\s+\{\s+applicationId = "org\.personalcouncil\.next\.android"\s+minSdk = 26\s+targetSdk = 35\s+versionCode = 21\s+versionName = "0\.3\.15"/);
+  assert.match(appBuild, /compileSdk = 35\s+defaultConfig\s+\{\s+applicationId = "org\.personalcouncil\.next\.android"\s+minSdk = 26\s+targetSdk = 35\s+versionCode = 22\s+versionName = "0\.3\.16"/);
   assert.match(appBuild, /gradleProperty\("selfOsEndpoint"\)\)\s+\.orElse\(""\)/);
   assert.match(appBuild, /buildConfigField\("String", "DEFAULT_ENDPOINT",/);
   const activity = read(path.join(main, javaSource, "MainActivity.kt"));
@@ -221,9 +221,9 @@ test("Android build syntax, default endpoint and APK verification work with offl
   const result = run({ SELF_OS_ANDROID_VARIANT: "debug", ORG_GRADLE_PROJECT_selfOsEndpoint: "do-not-use.example.test" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(read(log), "build:web\ntestDebugUnitTest:\nassembleDebug:\nverify\n");
-  const apk = path.join(root, ".build/android/SELF-OS-0.3.15-debug.apk");
+  const apk = path.join(root, ".build/android/SELF-OS-0.3.16-debug.apk");
   assert.equal(read(apk), "debug");
-  assert.equal(read(apk + ".sha256"), createHash("sha256").update("debug").digest("hex") + "  SELF-OS-0.3.15-debug.apk\n");
+  assert.equal(read(apk + ".sha256"), createHash("sha256").update("debug").digest("hex") + "  SELF-OS-0.3.16-debug.apk\n");
   const rejected = run({ SELF_OS_ANDROID_VARIANT: "debug", FIXTURE_REJECT: "1" }, ["--skip-tests", "--skip-web-build"]);
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /signature verification failed/);

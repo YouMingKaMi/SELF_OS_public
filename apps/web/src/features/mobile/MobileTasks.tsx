@@ -9,6 +9,7 @@ import {
   belongsToday,
   isNextTask,
   reachesTask,
+  taskOverdueDays,
   validateSchedule,
 } from "../../../../../modules/tasks/index.ts";
 import {
@@ -37,6 +38,10 @@ import {
 import { Icon } from "../../ui/Icon.tsx";
 import { perform, today } from "../../ui/shared.tsx";
 import { taskLayers } from "../TaskGraph.tsx";
+import {
+  DURATION_PRESETS,
+  formatDurationMinutes,
+} from "../schedule-model.ts";
 import {
   InkActionSheet,
   InkCard,
@@ -84,7 +89,7 @@ function nextGroups(tasks: Task[], day: string) {
   const end = new Date(day + "T00:00:00Z");
   end.setUTCDate(end.getUTCDate() + 7);
   const week = end.toISOString().slice(0, 10);
-  const buckets = ["已过截止", "今天", "7 天内", "稍后", "无截止时间"].map(
+  const buckets = ["已逾期", "今天", "7 天内", "稍后", "无截止时间"].map(
     (label) => ({ label, tasks: [] as Task[] }),
   );
   const targetDate = (task: Task) =>
@@ -101,7 +106,7 @@ function nextGroups(tasks: Task[], day: string) {
   for (const task of sorted) {
     const d = targetDate(task);
     const idx =
-      task.schedule.kind === "deadline" && d < day
+      taskOverdueDays(task, day) > 0
         ? 0
         : d && d <= day
           ? 1
@@ -129,17 +134,27 @@ function compactScheduleText(task: Task, groupLabel?: string): string {
   return task.scheduleTime ? `${text} ${task.scheduleTime}` : text;
 }
 
-function isOverdueTask(task: Task, todayKey: string): boolean {
-  return (
-    task.status === "pending" &&
-    task.schedule.kind === "deadline" &&
-    task.schedule.date < todayKey
-  );
-}
-
 export function MobileTasks() {
   const { tasks, pending } = useTasks();
-  const { entities: lists } = useEntities("taskList");
+  const { entities: listAndFocus } = useEntities("taskList", "focus");
+  const lists = useMemo(
+    () =>
+      listAndFocus.filter(
+        (e): e is Entity<"taskList"> => e.type === "taskList" && !e.deleted,
+      ),
+    [listAndFocus],
+  );
+  const focuses = useMemo(
+    () =>
+      listAndFocus.filter(
+        (e): e is Entity<"focus"> => e.type === "focus" && !e.deleted,
+      ),
+    [listAndFocus],
+  );
+  const focusById = useMemo(
+    () => new Map(focuses.map((f) => [f.id, f])),
+    [focuses],
+  );
   const todayKey = today();
   const currentMonth = todayKey.slice(0, 7);
 
@@ -497,12 +512,19 @@ export function MobileTasks() {
     const hasIssue = issueIds.has(task.id);
     const canCheck = !isDropped && (isDone || waits === 0) && !hasIssue;
     const sched = compactScheduleText(task, groupLabel);
-    const overdue = isOverdueTask(task, todayKey);
+    const durationText = formatDurationMinutes(task.scheduleDuration);
+    const late = taskOverdueDays(task, todayKey);
     const folderLabel =
       showFolder && task.listId ? folders.trail(task.listId) : "";
+    const focusTitle = task.focusId
+      ? (focusById.get(task.focusId)?.data.title ?? "")
+      : "";
     const hasMeta =
+      late > 0 ||
       Boolean(sched) ||
+      Boolean(durationText) ||
       Boolean(folderLabel) ||
+      Boolean(focusTitle) ||
       waits > 0 ||
       unlocks > 0 ||
       hasIssue ||
@@ -544,15 +566,56 @@ export function MobileTasks() {
           </span>
           {hasMeta && (
             <span className="mt-task-meta">
+              {late > 0 && (
+                <span className="mt-task-meta-item danger">
+                  晚了 {late} 天
+                </span>
+              )}
               {sched && (
-                <span
-                  className={"mt-task-meta-item" + (overdue ? " warn" : "")}
-                >
+                <span className="mt-task-meta-item">
                   {sched}
+                </span>
+              )}
+              {durationText && (
+                <span
+                  className="mt-task-meta-item"
+                  style={{
+                    padding: "1px 6px",
+                    borderRadius: 6,
+                    background: "var(--surface-2)",
+                    color: "var(--text-3)",
+                    fontSize: 11,
+                  }}
+                >
+                  {durationText}
                 </span>
               )}
               {folderLabel && (
                 <span className="mt-task-meta-item">{folderLabel}</span>
+              )}
+              {focusTitle && (
+                <span
+                  className="mt-task-meta-item"
+                  style={{
+                    padding: "1px 7px",
+                    borderRadius: 6,
+                    background: "var(--surface-2)",
+                    color: "var(--text-2)",
+                    fontSize: 11,
+                    maxWidth: 148,
+                  }}
+                >
+                  <Icon name="focus" size={10} />
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {focusTitle}
+                  </span>
+                </span>
               )}
               {waits > 0 && (
                 <span className="mt-task-meta-item warn">
@@ -843,7 +906,7 @@ export function MobileTasks() {
               mainGroups.map((group) => (
                 <div
                   key={group.label}
-                  className={group.label === "已过截止" ? "mt-section-warn" : ""}
+                  className={group.label === "已逾期" ? "mt-section-danger" : ""}
                 >
                   <InkSectionLabel
                     title={group.label}
@@ -1082,6 +1145,7 @@ export function MobileTasks() {
             : []
         }
         folders={folders.flat}
+        focuses={focuses}
         todayKey={todayKey}
         onComplete={completeTask}
         onClose={() =>
@@ -1212,6 +1276,7 @@ function TaskEditorSheet({
   blockers,
   pendingOps,
   folders,
+  focuses,
   todayKey,
   onComplete,
   onClose,
@@ -1224,6 +1289,7 @@ function TaskEditorSheet({
   blockers: Map<string, string[]>;
   pendingOps: TaskPending[];
   folders: { folder: Entity<"taskList">; depth: number; trail: string }[];
+  focuses: Entity<"focus">[];
   todayKey: string;
   onComplete: (task: Task) => Promise<boolean>;
   onClose: () => void;
@@ -1231,11 +1297,14 @@ function TaskEditorSheet({
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
   const [listId, setListId] = useState("");
+  const [focusId, setFocusId] = useState("");
   const [kind, setKind] = useState<ScheduleKind>("unscheduled");
   const [date, setDate] = useState(todayKey);
   const [endDate, setEndDate] = useState(todayKey);
   const [hasTime, setHasTime] = useState(false);
   const [scheduleTime, setScheduleTime] = useState("09:00");
+  const [duration, setDuration] = useState<number | null>(null);
+  const [customDurationText, setCustomDurationText] = useState("");
   const [prerequisiteIds, setPrerequisiteIds] = useState<string[]>([]);
   const [pickingPrereq, setPickingPrereq] = useState(false);
   const [prereqQuery, setPrereqQuery] = useState("");
@@ -1251,17 +1320,21 @@ function TaskEditorSheet({
       setTitle("");
       setNote("");
       setListId(initialListId);
+      setFocusId("");
       setKind("unscheduled");
       setDate(todayKey);
       setEndDate(todayKey);
       setHasTime(false);
       setScheduleTime("09:00");
+      setDuration(null);
+      setCustomDurationText("");
       setPrerequisiteIds([]);
       return;
     }
     setTitle(task.title);
     setNote(task.note);
     setListId(task.listId);
+    setFocusId(task.focusId ?? "");
     setKind(task.schedule.kind);
     if (task.schedule.kind === "day" || task.schedule.kind === "deadline") {
       setDate(task.schedule.date);
@@ -1275,6 +1348,16 @@ function TaskEditorSheet({
     }
     setHasTime(Boolean(task.scheduleTime));
     setScheduleTime(task.scheduleTime || "09:00");
+    const initDuration = task.scheduleDuration ?? null;
+    setDuration(initDuration);
+    setCustomDurationText(
+      initDuration &&
+        !DURATION_PRESETS.includes(
+          initDuration as (typeof DURATION_PRESETS)[number],
+        )
+        ? String(initDuration)
+        : "",
+    );
     setPrerequisiteIds(task.prerequisiteIds);
   }, [open, task?.id, task?.version, initialListId, todayKey]);
 
@@ -1301,10 +1384,34 @@ function TaskEditorSheet({
     });
   }, [allTasks, task, prerequisiteIds, byId, prereqQuery]);
 
+  const focusOptions = useMemo(() => {
+    const rank = (s: string) =>
+      s === "active" ? 0 : s === "paused" ? 1 : 2;
+    return focuses
+      .filter(
+        (f) =>
+          f.data.status === "active" ||
+          f.data.status === "paused" ||
+          f.id === task?.focusId,
+      )
+      .sort(
+        (a, b) =>
+          rank(a.data.status) - rank(b.data.status) ||
+          (a.data.order ?? 0) - (b.data.order ?? 0),
+      );
+  }, [focuses, task?.focusId]);
+
+  const customDurationInvalid =
+    customDurationText.trim() !== "" &&
+    (!Number.isInteger(Number(customDurationText)) ||
+      Number(customDurationText) < 5 ||
+      Number(customDurationText) > 1440);
+
   const cleanTitle = title.trim();
   const canSave =
     !saving &&
     !conflict &&
+    !customDurationInvalid &&
     cleanTitle.length > 0 &&
     cleanTitle.length <= 500 &&
     note.length <= 10000;
@@ -1336,7 +1443,9 @@ function TaskEditorSheet({
             note,
             listId,
             scheduleTime: clock,
+            scheduleDuration: duration,
             prerequisiteIds,
+            focusId: focusId || null,
           };
           if (task) {
             await enqueue("edit", task.id, cleanTitle, plan, details);
@@ -1559,6 +1668,103 @@ function TaskEditorSheet({
               />
             </div>
           )}
+          <div className="mk-form-row col">
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                width: "100%",
+              }}
+            >
+              <span className="mk-form-label">预计耗时</span>
+              {duration !== null && (
+                <span style={{ fontSize: 12, color: "var(--text-3)" }}>
+                  {formatDurationMinutes(duration)}
+                </span>
+              )}
+            </div>
+            <div className="mk-flow-chips">
+              <button
+                type="button"
+                className={
+                  "mk-chip sm" +
+                  (duration === null && !customDurationText ? " active" : "")
+                }
+                onClick={() => {
+                  setDuration(null);
+                  setCustomDurationText("");
+                }}
+              >
+                不设
+              </button>
+              {DURATION_PRESETS.map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  className={
+                    "mk-chip sm" +
+                    (duration === mins && !customDurationText ? " active" : "")
+                  }
+                  onClick={() => {
+                    setDuration(mins);
+                    setCustomDurationText("");
+                  }}
+                >
+                  {mins}m
+                </button>
+              ))}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                width: "100%",
+              }}
+            >
+              <span style={{ fontSize: 12.5, color: "var(--text-3)" }}>
+                自定义分钟（5–1440）
+              </span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={5}
+                max={1440}
+                placeholder="可选"
+                aria-label="自定义预计耗时（分钟）"
+                className="mk-form-input right"
+                style={{
+                  flex: "none",
+                  width: 96,
+                  padding: "5px 10px",
+                  borderRadius: 10,
+                  background: "var(--surface)",
+                  fontSize: 13.5,
+                }}
+                value={customDurationText}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomDurationText(val);
+                  if (!val.trim()) {
+                    setDuration(null);
+                    return;
+                  }
+                  const n = Number(val);
+                  if (Number.isInteger(n) && n >= 5 && n <= 1440) {
+                    setDuration(n);
+                  }
+                }}
+              />
+            </div>
+            {customDurationInvalid && (
+              <span style={{ fontSize: 12, color: "var(--danger)" }}>
+                请输入 5 到 1440 之间的整数分钟
+              </span>
+            )}
+          </div>
           <div className="mk-form-row">
             <span className="mk-form-label">所属文件夹</span>
             <select
@@ -1572,6 +1778,32 @@ function TaskEditorSheet({
                   {trail}
                 </option>
               ))}
+            </select>
+          </div>
+          <div className="mk-form-row">
+            <span className="mk-form-label">所属当下焦点</span>
+            <select
+              className="mk-form-select"
+              value={focusId}
+              onChange={(e) => setFocusId(e.target.value)}
+            >
+              <option value="">不归属焦点</option>
+              {focusOptions.map((f) => {
+                const tag =
+                  f.data.status === "paused"
+                    ? "（储备）"
+                    : f.data.status === "completed"
+                      ? "（已完成）"
+                      : f.data.status === "archived"
+                        ? "（已归档）"
+                        : "";
+                return (
+                  <option key={f.id} value={f.id}>
+                    {f.data.title}
+                    {tag}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>

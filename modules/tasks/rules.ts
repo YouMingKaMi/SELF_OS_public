@@ -1,4 +1,5 @@
 import type { Rules } from "../kernel/index.ts";
+import { schema } from "../../packages/contracts/schema.ts";
 import { fromSchedule, toSchedule } from "./domain/schedule.ts";
 import { settleLifecycle } from "./domain/task.ts";
 import { checklistItems, reconcileChecklistItems, runState, runFields } from "./domain/checklist.ts";
@@ -82,6 +83,15 @@ export const rules: Rules = {
       }
     },
   },
+  achievement: {
+    validate({ autoSource = "manual", sourceHabitId, sourceFocusId }) {
+      const needsHabit = autoSource === "habit_streak" || autoSource === "habit_days" || autoSource === "habit_sum";
+      const needsFocus = autoSource === "focus_hours" || autoSource === "focus_done";
+      if (needsHabit !== Boolean(sourceHabitId) || needsFocus !== Boolean(sourceFocusId)) {
+        throw new Error("INVALID_ACHIEVEMENT_SOURCE");
+      }
+    },
+  },
   task: {
     validate(data) {
       fromSchedule(toSchedule(data));
@@ -90,6 +100,11 @@ export const rules: Rules = {
         !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.scheduleTime)
       )
         throw new Error("INVALID_TASK_TIME");
+      // Planned effort can be retained before the task gets a time on the timeline.
+      const { min, max } = schema.task.fields.scheduleDuration;
+      const duration = data.scheduleDuration;
+      if (duration !== undefined && (!Number.isInteger(duration) || duration < min || duration > max))
+        throw new Error("INVALID_NUMBER:scheduleDuration");
       const ids = data.prerequisiteIds ?? [];
       if (
         ids.length > maxPrerequisites ||

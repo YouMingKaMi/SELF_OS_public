@@ -73,6 +73,7 @@ const KIND_LABELS: Record<string, string> = {
   task: "任务",
   checklist: "准备清单",
   checklistRun: "清单勾选",
+  focus: "当下焦点",
   achievement: "成就",
   habit: "习惯",
   habitRule: "习惯规则",
@@ -93,6 +94,7 @@ const KIND_LABELS: Record<string, string> = {
   metric: "指标",
   metricLog: "指标记录",
   importantDay: "重要日子",
+  calendarEvent: "日程",
   storageBox: "储物箱",
   storageItem: "储物物品",
 };

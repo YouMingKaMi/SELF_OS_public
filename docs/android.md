@@ -1,6 +1,6 @@
 # 安装与构建 Android APK
 
-SELF OS 提供独立的 Android 原生安全壳（`apps/android/`，Kotlin + Android WebView，支持 Android 8.0+ / API 26–35），内置完整构建的 19 个核心移动端页面，支持 **「仅本机使用（无需服务器）」与「连接我的服务器」二合一**：
+SELF OS 提供独立的 Android 原生安全壳（`apps/android/`，Kotlin + Android WebView，支持 Android 8.0+ / API 26–35），内置完整构建的 21 个核心移动端页面（含「当下焦点」与「日程与时间线」），支持 **「仅本机使用（无需服务器）」与「连接我的服务器」二合一**：
 
 - **零服务器开箱即用（仅本机模式）**：无需购买或部署服务器，首次打开选择「仅本机使用（无需服务器）」即可通过 APK 内置资源离线运行，全部数据持久化在手机本地 IndexedDB，零外部网络请求，并支持随时导出完整 JSON 备份或从备份文件恢复（合并导入 / 覆盖恢复）。
 - **随时切服与平滑迁移**：首次打开也可直接选择「连接我的服务器」填入自己的 HTTPS 站点地址；随时可在「设置 → Android 模式与服务器」或长按桌面应用图标「模式与连接设置」在仅本机与服务器模式之间无损切换。日后购买服务器时，只需在仅本机模式导出 JSON 备份，切换至服务器配对后执行「导入备份恢复（合并导入）」即可迁移全部历史记录。
@@ -20,7 +20,7 @@ SELF OS 提供独立的 Android 原生安全壳（`apps/android/`，Kotlin + And
 需要 **Node.js 20+**、**JDK 17 或 21** 与 **Android SDK（Platform 35 + Build Tools 35.0.0）**。
 
 ```bash
-# 构建二合一通用版正式签名 APK（自动构建 Web 并内置进 APK，默认不预填服务器地址，输出至 .build/android/SELF-OS-0.3.15-release.apk）
+# 构建二合一通用版正式签名 APK（自动构建 Web 并内置进 APK，默认不预填服务器地址，输出至 .build/android/SELF-OS-0.3.16-release.apk）
 sh scripts/build-android-apk.sh
 
 # 若 apps/web/dist 已最新，可跳过重复构建 Web：
@@ -44,4 +44,4 @@ sh scripts/build-android-apk.sh --with-site-env
 
 ## 安装到手机
 
-将 `.build/android/SELF-OS-0.3.15-release.apk` 传到 Android 手机点击安装（允许安装未知来源应用），或连接电脑通过 `adb install -r .build/android/SELF-OS-0.3.15-release.apk` 覆盖安装。打开后按需选择「仅本机使用（无需服务器）」直接离线使用，或选择「连接我的服务器」并完成一次性连接码配对。
+将 `.build/android/SELF-OS-0.3.16-release.apk` 传到 Android 手机点击安装（允许安装未知来源应用），或连接电脑通过 `adb install -r .build/android/SELF-OS-0.3.16-release.apk` 覆盖安装。打开后按需选择「仅本机使用（无需服务器）」直接离线使用，或选择「连接我的服务器」并完成一次性连接码配对。

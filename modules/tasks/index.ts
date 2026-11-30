@@ -5,6 +5,8 @@ export {
   validDay,
   scheduleBounds,
   overlaps,
+  overdueDays,
+  taskOverdueDays,
   isTodaySchedule,
   belongsToday,
   toSchedule,

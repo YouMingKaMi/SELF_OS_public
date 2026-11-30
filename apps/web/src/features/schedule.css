@@ -1,0 +1,1037 @@
+/*
+ * SELF OS · 日程与时间线 (Schedule)
+ * Monochrome hairline workspace with 5 restrained low-saturation tones.
+ */
+
+.sch-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* Tone color variables (low-saturation calm accents) */
+.sch-tone-default { --sch-tone: var(--text-2); }
+.sch-tone-slate   { --sch-tone: #7c93ad; }
+.sch-tone-sage    { --sch-tone: #769c84; }
+.sch-tone-amber   { --sch-tone: #c29457; }
+.sch-tone-rose    { --sch-tone: #b87985; }
+
+/* ───────────── Top Toolbar ───────────── */
+.sch-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.sch-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sch-nav-group button {
+  height: 28px;
+}
+
+.sch-nav-label {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sch-tool-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sch-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--text-2);
+}
+
+.sch-toggle-btn.active {
+  background: var(--selected);
+  border-color: var(--line-3);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sch-trace-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.sch-toggle-btn.active .sch-trace-dot {
+  background: #22c55e;
+}
+
+/* ───────────── Main Split Body ───────────── */
+.sch-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.sch-body.with-sidebar {
+  grid-template-columns: minmax(0, 1fr) 310px;
+}
+
+.sch-main-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.sch-scroll-area {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+
+/* ───────────── All-day & Important Days Strip ───────────── */
+.sch-allday-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  flex: none;
+}
+
+.sch-allday-label {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  padding-top: 3px;
+  width: 48px;
+}
+
+.sch-allday-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.sch-allday-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--sch-tone, var(--text-2));
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+}
+
+.sch-allday-pill:hover {
+  background: var(--surface-3);
+  border-color: var(--line-3);
+  border-left-color: var(--sch-tone, var(--text-2));
+}
+
+.sch-allday-pill.important {
+  border-left: 3px solid var(--text-3);
+  border-style: dashed;
+  border-left-style: solid;
+  color: var(--text-2);
+}
+
+.sch-allday-pill small {
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+/* ───────────── View 1: Compact Timeline (Default) ───────────── */
+.sch-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 18px;
+}
+
+.sch-now-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.sch-now-divider span {
+  flex: none;
+  font: 600 11px var(--mono);
+  color: #ef4444;
+  width: 60px;
+  text-align: right;
+}
+
+.sch-now-divider i {
+  flex: 1;
+  height: 1.5px;
+  background: color-mix(in srgb, #ef4444 65%, transparent);
+  position: relative;
+}
+
+.sch-now-divider i::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.sch-tl-row {
+  display: grid;
+  grid-template-columns: 60px 18px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.sch-tl-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding-top: 10px;
+  font: 500 12px var(--mono);
+  color: var(--text-2);
+  line-height: 1.25;
+}
+
+.sch-tl-time small {
+  font: 400 10px var(--mono);
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.sch-tl-axis {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sch-tl-axis::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-2);
+}
+
+.sch-tl-row:first-child .sch-tl-axis::before {
+  top: 15px;
+}
+
+.sch-tl-row:last-child .sch-tl-axis::before {
+  bottom: calc(100% - 15px);
+}
+
+.sch-tl-dot {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin-top: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--sch-tone, var(--text-2));
+  background: var(--surface);
+}
+
+.sch-tl-row.kind-task .sch-tl-dot {
+  border-radius: 2px;
+  border-color: var(--text-3);
+}
+
+.sch-tl-row.kind-trace .sch-tl-dot {
+  width: 7px;
+  height: 7px;
+  margin-top: 14px;
+  border: 0;
+  background: #22c55e;
+  opacity: 0.7;
+}
+
+.sch-tl-card-wrap {
+  padding: 4px 0 8px;
+  min-width: 0;
+}
+
+.sch-event-card {
+  width: 100%;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 9px 13px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--sch-tone, var(--text-2));
+  background: var(--surface-2);
+  text-align: left;
+  white-space: normal;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.sch-event-card:hover {
+  background: var(--surface-3);
+  border-color: var(--line-3);
+  border-left-color: var(--sch-tone, var(--text-2));
+}
+
+.sch-tl-row.past .sch-event-card,
+.sch-tl-row.past .sch-task-card {
+  opacity: 0.56;
+}
+
+.sch-tl-row.past:hover .sch-event-card,
+.sch-tl-row.past:hover .sch-task-card {
+  opacity: 0.88;
+}
+
+.sch-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sch-card-title {
+  font-size: var(--fs);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.sch-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.sch-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.sch-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.sch-task-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.sch-task-check {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-3);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: transparent;
+}
+
+.sch-task-check.done {
+  background: var(--solid);
+  border-color: var(--solid);
+  color: var(--solid-text);
+}
+
+.sch-task-body {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+
+.sch-task-body:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+
+.sch-task-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sch-task-title.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+.sch-trace-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 11px;
+  border-radius: var(--r);
+  border: 1px dashed color-mix(in srgb, #22c55e 40%, var(--line-2));
+  background: color-mix(in srgb, #22c55e 6%, var(--surface));
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.sch-trace-card strong {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sch-trace-card small {
+  font: var(--fs-xs) var(--mono);
+  color: var(--text-3);
+  flex: none;
+}
+
+/* ───────────── View 2: 24h Hour Grid ───────────── */
+.sch-hour-grid-wrap {
+  position: relative;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  min-height: 1248px; /* 24 * 52px */
+}
+
+.sch-hour-grid-wrap.with-trace {
+  grid-template-columns: 54px minmax(0, 1fr) 150px;
+}
+
+.sch-hour-labels {
+  position: relative;
+  height: 1248px;
+}
+
+.sch-hour-label {
+  position: absolute;
+  left: 0;
+  right: 8px;
+  font: 11px var(--mono);
+  color: var(--text-3);
+  text-align: right;
+  transform: translateY(-7px);
+}
+
+.sch-hour-canvas {
+  position: relative;
+  height: 1248px;
+  border-left: 1px solid var(--line);
+}
+
+.sch-hour-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 52px;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  border-radius: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sch-hour-slot:hover {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+
+.sch-grid-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  height: 1.5px;
+  background: #ef4444;
+  pointer-events: none;
+}
+
+.sch-grid-now-line::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.sch-grid-block {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--sch-tone, var(--text-2));
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.sch-grid-block:hover {
+  z-index: 5;
+  background: var(--surface-3);
+  border-color: var(--line-3);
+  border-left-color: var(--sch-tone, var(--text-2));
+}
+
+.sch-grid-block.past {
+  opacity: 0.56;
+}
+
+.sch-grid-block.is-task {
+  background: var(--surface);
+  border-left: 3px dashed var(--text-2);
+}
+
+.sch-grid-block-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.sch-grid-block-time {
+  font: 10px var(--mono);
+  color: var(--text-3);
+}
+
+.sch-trace-column {
+  position: relative;
+  height: 1248px;
+  border-left: 1px dashed var(--line-2);
+  background: color-mix(in srgb, #22c55e 3%, transparent);
+}
+
+.sch-trace-col-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 3px 8px;
+  font-size: 10px;
+  color: var(--text-3);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.sch-trace-block {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, #22c55e 45%, transparent);
+  background: color-mix(in srgb, #22c55e 12%, var(--surface));
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.sch-trace-block strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ───────────── View 3: 7-Column Week View ───────────── */
+.sch-week-head {
+  display: grid;
+  grid-template-columns: 48px repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.sch-week-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  padding: 6px 4px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.sch-week-day-btn.today strong {
+  background: var(--solid);
+  color: var(--solid-text);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.sch-week-day-btn.selected {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.sch-week-day-btn small {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.sch-week-day-btn strong {
+  font: 600 13px var(--mono);
+}
+
+.sch-week-allday {
+  display: grid;
+  grid-template-columns: 48px repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  flex: none;
+}
+
+.sch-week-allday-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+
+.sch-week-grid {
+  display: grid;
+  grid-template-columns: 48px repeat(7, minmax(0, 1fr));
+  height: 1152px; /* 24 * 48px */
+}
+
+.sch-week-col {
+  position: relative;
+  height: 1152px;
+  border-left: 1px solid var(--line);
+}
+
+/* ───────────── View 4: Month Grid ───────────── */
+.sch-month-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  flex: none;
+}
+
+.sch-month-weekdays span {
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.sch-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(94px, 1fr);
+  gap: 4px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 6px;
+}
+
+.sch-month-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.sch-month-cell:hover {
+  border-color: var(--line-3);
+  background: var(--surface-2);
+}
+
+.sch-month-cell.other-month {
+  opacity: 0.42;
+}
+
+.sch-month-cell.selected {
+  border-color: var(--text);
+}
+
+.sch-month-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 12px var(--mono);
+  color: var(--text-2);
+}
+
+.sch-month-cell.today .sch-month-cell-head span:first-child {
+  background: var(--solid);
+  color: var(--solid-text);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.sch-month-item {
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border-left: 2.5px solid var(--sch-tone, var(--text-3));
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sch-month-item.task {
+  border-left-style: dashed;
+}
+
+.sch-month-more {
+  font-size: 10px;
+  color: var(--text-3);
+  padding-left: 4px;
+}
+
+/* ───────────── Right Sidebar: Time-blocking Tasks ───────────── */
+.sch-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sch-sidebar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sch-sidebar-head h3 {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sch-sidebar-head small {
+  font: var(--fs-xs) var(--mono);
+  color: var(--text-3);
+}
+
+.sch-backlog-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+}
+
+.sch-backlog-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.sch-backlog-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sch-slot-btn {
+  height: 24px;
+  padding: 0 8px;
+  font: 500 11px var(--mono);
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.sch-slot-btn:hover {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+/* ───────────── Tone & Weekday Pickers in Modal ───────────── */
+.sch-tone-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sch-tone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.sch-tone-btn.active {
+  border-color: var(--text);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sch-tone-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.sch-weekday-row {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sch-weekday-btn {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.sch-weekday-btn.active {
+  background: var(--solid);
+  border-color: var(--solid);
+  color: var(--solid-text);
+  font-weight: 600;
+}
+
+.sch-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sch-scope-btn {
+  width: 100%;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  text-align: left;
+  white-space: normal;
+}
+
+.sch-scope-btn:hover {
+  border-color: var(--line-3);
+  background: var(--surface-3);
+}
+
+.sch-scope-btn.danger {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line-2));
+}
+
+.sch-scope-btn small {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ───────────── HomeSchedule Compact Card ───────────── */
+.home-sch-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.home-sch-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--sch-tone, var(--text-2));
+  background: var(--surface-2);
+}
+
+.home-sch-row.past {
+  opacity: 0.54;
+}
+
+.home-sch-row.is-task {
+  border-left-style: dashed;
+  background: var(--surface);
+}
+
+.home-sch-clock {
+  font: 500 12px var(--mono);
+  color: var(--text-2);
+  text-align: right;
+}
+
+.home-sch-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.home-sch-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-sch-title.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+.home-sch-sub {
+  flex: none;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.home-sch-past-toggle {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+@media (max-width: 1080px) {
+  .sch-body.with-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

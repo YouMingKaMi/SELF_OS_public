@@ -292,6 +292,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
   );
 }
 const typeFeature: Partial<Record<Entity["type"], FeatureKey>> = {
+  focus: "focus",
   document: "notes",
   journal: "chronicle",
   idea: "ideas",
@@ -309,6 +310,7 @@ const typeFeature: Partial<Record<Entity["type"], FeatureKey>> = {
   metric: "metrics",
   metricLog: "metrics",
   importantDay: "days",
+  calendarEvent: "schedule",
   checklist: "checklists",
   achievement: "achievements",
   memoir: "memoir",
@@ -316,6 +318,7 @@ const typeFeature: Partial<Record<Entity["type"], FeatureKey>> = {
   storageItem: "storage",
 };
 const kindName: Record<string, string> = {
+  focus: "当下焦点",
   document: "文章",
   journal: "记录",
   memoir: "回忆录",
@@ -334,6 +337,7 @@ const kindName: Record<string, string> = {
   metric: "指标",
   wallet: "账户",
   importantDay: "重要日子",
+  calendarEvent: "日程",
   checklist: "清单",
   achievement: "成就",
 };
@@ -391,6 +395,8 @@ export function Discover({ navigate }: { navigate: Navigate }) {
                 ["problem", "问题"],
                 ["idea", "想法"],
                 ["readingItem", "收藏"],
+                ["calendarEvent", "日程"],
+                ["focus", "当下焦点"],
                 ["achievement", "成就"],
               ].map(([key, label]) => (
                 <option value={key} key={key}>

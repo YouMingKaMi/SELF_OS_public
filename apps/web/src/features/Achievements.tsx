@@ -1,10 +1,17 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import "./achievements.css";
 import {
+  resolveAchievementProgress,
+  type AchievementProgress,
+  type FocusProgressContext,
+} from "../../../../modules/focus/index.ts";
+import {
   put,
   remove,
+  saveEdit,
   useEntities,
   type AnyEntity,
+  type Entity,
   type EntityData,
 } from "../data/entities.ts";
 import {
@@ -19,6 +26,39 @@ import {
 } from "../ui/shared.tsx";
 
 export type AchievementScope = "lifetime" | "annual";
+export type AchievementAutoSource =
+  | "manual"
+  | "habit_streak"
+  | "habit_days"
+  | "habit_sum"
+  | "focus_hours"
+  | "focus_done";
+
+const AUTO_SOURCE_LABELS: Record<AchievementAutoSource, string> = {
+  manual: "手动更新",
+  habit_streak: "习惯 · 连续达成天数",
+  habit_days: "习惯 · 累计达成天数",
+  habit_sum: "习惯 · 累计打卡数值",
+  focus_hours: "焦点 · 累计专注小时",
+  focus_done: "焦点 · 短期完成验收",
+};
+
+function isHabitSource(source: AchievementAutoSource): boolean {
+  return (
+    source === "habit_streak" ||
+    source === "habit_days" ||
+    source === "habit_sum"
+  );
+}
+
+function isFocusSource(source: AchievementAutoSource): boolean {
+  return source === "focus_hours" || source === "focus_done";
+}
+
+function formatProgressNumber(value: number): string {
+  const rounded = Number.isInteger(value) ? value : Number(value.toFixed(1));
+  return rounded.toLocaleString("zh-CN");
+}
 
 export type Achievement = {
   id: string;
@@ -36,6 +76,9 @@ export type Achievement = {
   completed: boolean;
   completedAt?: string;
   note: string;
+  autoSource: AchievementAutoSource;
+  sourceHabitId?: string;
+  sourceFocusId?: string;
 };
 
 const DEFAULT_CATEGORIES: string[] = [];
@@ -126,6 +169,11 @@ const ICONS: Record<string, { label: string; svg: React.ReactNode }> = {
 const DEMO_ID_PREFIX = "a0000000-0000-4000-8000-0000000000";
 
 function toAchievement(entity: AnyEntity): Achievement {
+  const rawSource = str(entity, "autoSource", "manual");
+  const autoSource: AchievementAutoSource =
+    rawSource in AUTO_SOURCE_LABELS
+      ? (rawSource as AchievementAutoSource)
+      : "manual";
   return {
     id: entity.id,
     entity,
@@ -144,10 +192,20 @@ function toAchievement(entity: AnyEntity): Achievement {
       ? String(entity.data.completedAt)
       : undefined,
     note: str(entity, "note"),
+    autoSource,
+    sourceHabitId: entity.data.sourceHabitId
+      ? String(entity.data.sourceHabitId)
+      : undefined,
+    sourceFocusId: entity.data.sourceFocusId
+      ? String(entity.data.sourceFocusId)
+      : undefined,
   };
 }
 
 function toPayload(item: Omit<Achievement, "entity">): EntityData<"achievement"> {
+  const autoSource = item.autoSource || "manual";
+  const needsHabit = isHabitSource(autoSource);
+  const needsFocus = isFocusSource(autoSource);
   return {
     title: item.title,
     description: item.description,
@@ -162,27 +220,38 @@ function toPayload(item: Omit<Achievement, "entity">): EntityData<"achievement">
     completed: item.completed,
     ...(item.completedAt ? { completedAt: item.completedAt } : {}),
     note: item.note,
+    ...(autoSource !== "manual" ? { autoSource } : {}),
+    ...(needsHabit && item.sourceHabitId
+      ? { sourceHabitId: item.sourceHabitId }
+      : {}),
+    ...(needsFocus && item.sourceFocusId
+      ? { sourceFocusId: item.sourceFocusId }
+      : {}),
   };
 }
 
-function getProgress(item: Achievement) {
+function getProgress(item: Achievement, resolved?: AchievementProgress) {
   if (item.completed) {
     return {
       ratio: 1,
       label:
         item.target > 1
-          ? `${item.target.toLocaleString("zh-CN")}/${item.target.toLocaleString("zh-CN")}`
+          ? `${formatProgressNumber(item.target)}/${formatProgressNumber(item.target)}`
           : item.completedAt || "已完成",
     };
   }
+  const current = resolved?.autoSynced ? resolved.current : item.current;
   if (item.target > 1) {
-    const c = Math.max(0, Math.min(item.target, item.current));
+    const c = Math.max(0, Math.min(item.target, current));
     return {
       ratio: c / item.target,
-      label: `${item.current.toLocaleString("zh-CN")}/${item.target.toLocaleString("zh-CN")}`,
+      label: `${formatProgressNumber(current)}/${formatProgressNumber(item.target)}`,
     };
   }
-  return { ratio: 0, label: "未完成" };
+  return {
+    ratio: resolved?.readyToClaim ? 1 : 0,
+    label: resolved?.readyToClaim ? "已达标" : "未完成",
+  };
 }
 
 export function IconBox({
@@ -213,33 +282,46 @@ export function IconBox({
 
 export function AchievementCard({
   item,
+  resolved,
   showTag = true,
   selected = false,
   style,
   onClick,
+  onClaim,
 }: {
   item: Achievement;
+  resolved?: AchievementProgress;
   showTag?: boolean;
   selected?: boolean;
   style?: React.CSSProperties;
   onClick: () => void;
+  onClaim?: () => void;
 }) {
-  const prog = getProgress(item);
+  const prog = getProgress(item, resolved);
+  const ready = Boolean(resolved?.readyToClaim && !item.completed);
   const tagText =
     item.scope === "annual"
       ? `${item.year || "2026"} 年度`
       : item.category || "人生";
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       className={
         "ach-card" +
         (item.completed ? " done" : "") +
+        (ready ? " ready" : "") +
         (selected ? " selected" : "")
       }
       style={style}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
     >
       <IconBox icon={item.icon} done={item.completed} />
       <span className="ach-card-body">
@@ -249,13 +331,31 @@ export function AchievementCard({
         </span>
 
         <span className="ach-card-row2">
-          {item.completed && item.note.trim()
-            ? item.note.trim()
-            : item.description || (item.scope === "lifetime" ? "人生成就" : "年度目标")}
+          {resolved?.autoSynced && resolved.sourceLabel && !item.completed
+            ? `联动 · ${resolved.sourceLabel}${item.description ? ` · ${item.description}` : ""}`
+            : item.completed && item.note.trim()
+              ? item.note.trim()
+              : item.description || (item.scope === "lifetime" ? "人生成就" : "年度目标")}
         </span>
 
         <span className="ach-card-row3">
-          {item.target > 1 ? (
+          {ready && onClaim ? (
+            <>
+              <span className="ach-card-bar">
+                <i style={{ width: "100%" }} />
+              </span>
+              <button
+                type="button"
+                className="ach-ready-claim"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClaim();
+                }}
+              >
+                已达标 · 点击达成
+              </button>
+            </>
+          ) : item.target > 1 ? (
             <>
               <span className="ach-card-bar">
                 <i style={{ width: `${Math.round(prog.ratio * 100)}%` }} />
@@ -268,20 +368,28 @@ export function AchievementCard({
           ) : (
             <span className="ach-card-meta-line">
               <span
-                className={item.completed ? "status-done" : "status-pending"}
+                className={
+                  item.completed
+                    ? "status-done"
+                    : ready
+                      ? "status-ready"
+                      : "status-pending"
+                }
               >
                 {item.completed
                   ? item.completedAt
                     ? `${item.completedAt} 达成`
                     : "已达成"
-                  : "未完成"}
+                  : ready
+                    ? "已达标 · 点击达成"
+                    : "未完成"}
               </span>
               <span>{item.unit ? `1 ${item.unit}` : ""}</span>
             </span>
           )}
         </span>
       </span>
-    </button>
+    </div>
   );
 }
 
@@ -398,6 +506,11 @@ function wouldCycle(items: Achievement[], from: string, to: string): boolean {
 
 export function Achievements() {
   const { entities } = useEntities("achievement");
+  const { entities: focuses } = useEntities("focus");
+  const { entities: habits } = useEntities("habit");
+  const { entities: habitRules } = useEntities("habitRule");
+  const { entities: habitLogs } = useEntities("habitLog");
+  const { entities: sessions } = useEntities("session");
   const [customCategories, setCustomCategories] = usePreference<string[]>(
     "achievement-categories",
     DEFAULT_CATEGORIES,
@@ -483,6 +596,37 @@ export function Achievements() {
     [items],
   );
 
+  const progressContext: FocusProgressContext = useMemo(
+    () => ({
+      now: Date.now(),
+      habits,
+      habitRules,
+      habitLogs,
+      sessions,
+      focuses,
+    }),
+    [habits, habitRules, habitLogs, sessions, focuses],
+  );
+
+  const resolvedById = useMemo(() => {
+    const map = new Map<string, AchievementProgress>();
+    for (const item of items) {
+      map.set(
+        item.id,
+        resolveAchievementProgress(
+          item.entity.data as EntityData<"achievement">,
+          progressContext,
+        ),
+      );
+    }
+    return map;
+  }, [items, progressContext]);
+
+  const readyItems = useMemo(
+    () => items.filter((item) => resolvedById.get(item.id)?.readyToClaim),
+    [items, resolvedById],
+  );
+
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       if (scopeFilter !== "all" && item.scope !== scopeFilter) return false;
@@ -524,7 +668,7 @@ export function Achievements() {
 
   function savePatch(item: Achievement, patch: Partial<Achievement>) {
     const next = { ...item, ...patch };
-    perform(put("achievement", toPayload(next), { id: item.id }));
+    perform(saveEdit("achievement", item.id, item.entity.data, toPayload(next)));
   }
 
   function toggleComplete(item: Achievement) {
@@ -808,6 +952,39 @@ export function Achievements() {
         </div>
       )}
 
+      {readyItems.length > 0 && (
+        <div className="ach-ready-banner" role="region" aria-label="已达标待确认成就">
+          <div className="ach-ready-banner-head">
+            <strong>有 {readyItems.length} 项联动成就已达标</strong>
+            <span>点击确认达成，将今日写入成就记录</span>
+          </div>
+          <div className="ach-ready-banner-list">
+            {readyItems.map((item) => {
+              const res = resolvedById.get(item.id);
+              return (
+                <div className="ach-ready-banner-item" key={item.id}>
+                  <button
+                    type="button"
+                    className="ach-ready-banner-name"
+                    onClick={() => setActiveId(item.id)}
+                  >
+                    <strong>{item.title}</strong>
+                    {res?.sourceLabel && <small>联动 · {res.sourceLabel}</small>}
+                  </button>
+                  <button
+                    type="button"
+                    className="ach-ready-claim"
+                    onClick={() => toggleComplete(item)}
+                  >
+                    已达标 · 点击达成
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Overview Completion Strip */}
       <div className="ach-overview-strip">
         <div className="ach-overview-counts">
@@ -864,7 +1041,9 @@ export function Achievements() {
                   <AchievementCard
                     key={item.id}
                     item={item}
+                    resolved={resolvedById.get(item.id)}
                     onClick={() => setActiveId(item.id)}
+                    onClaim={() => toggleComplete(item)}
                   />
                 ))}
               </div>
@@ -888,7 +1067,9 @@ export function Achievements() {
                   <AchievementCard
                     key={item.id}
                     item={item}
+                    resolved={resolvedById.get(item.id)}
                     onClick={() => setActiveId(item.id)}
+                    onClaim={() => toggleComplete(item)}
                   />
                 ))}
               </div>
@@ -948,8 +1129,10 @@ export function Achievements() {
                   title={`${root.category ? root.category + " · " : ""}${root.title} 路线`}
                   doneCount={doneInTree}
                   allById={byId}
+                  resolvedById={resolvedById}
                   arranging={arranging}
                   linkSourceId={linkSourceId}
+                  onClaim={(item) => toggleComplete(item)}
                   onNodeClick={(item) => {
                     if (arranging) {
                       if (!linkSourceId) {
@@ -999,7 +1182,9 @@ export function Achievements() {
                   <AchievementCard
                     key={item.id}
                     item={item}
+                    resolved={resolvedById.get(item.id)}
                     selected={linkSourceId === item.id}
+                    onClaim={arranging ? undefined : () => toggleComplete(item)}
                     onClick={() => {
                       if (arranging) {
                         if (!linkSourceId) {
@@ -1026,6 +1211,7 @@ export function Achievements() {
       {activeItem && (
         <AchievementDetailModal
           item={activeItem}
+          resolved={resolvedById.get(activeItem.id)}
           allItems={items}
           byId={byId}
           onClose={() => setActiveId(null)}
@@ -1085,13 +1271,23 @@ export function Achievements() {
           initial={editor.initial}
           categories={categories}
           allItems={items}
+          habits={habits}
+          focuses={focuses}
           onClose={() => setEditor(null)}
           onSave={(saved) => {
             if (saved.category && !customCategories.includes(saved.category)) {
               setCustomCategories([...customCategories, saved.category]);
             }
+            const existing = editor.mode === "edit" ? byId.get(saved.id) : undefined;
             perform(
-              put("achievement", toPayload(saved), { id: saved.id }),
+              existing
+                ? saveEdit(
+                    "achievement",
+                    existing.id,
+                    existing.entity.data,
+                    toPayload(saved),
+                  )
+                : put("achievement", toPayload(saved), { id: saved.id }),
             );
             setEditor(null);
           }}
@@ -1144,9 +1340,11 @@ function ProgressionTreeBoard({
   title,
   doneCount,
   allById,
+  resolvedById,
   arranging,
   linkSourceId,
   onNodeClick,
+  onClaim,
   onShift,
   onDetach,
   onAppendNew,
@@ -1156,9 +1354,11 @@ function ProgressionTreeBoard({
   title: string;
   doneCount: number;
   allById: ReadonlyMap<string, Achievement>;
+  resolvedById: ReadonlyMap<string, AchievementProgress>;
   arranging: boolean;
   linkSourceId: string | null;
   onNodeClick: (item: Achievement) => void;
+  onClaim: (item: Achievement) => void;
   onShift: (item: Achievement, dir: "left" | "right") => void;
   onDetach: (item: Achievement) => void;
   onAppendNew: (fromItem: Achievement) => void;
@@ -1356,9 +1556,11 @@ function ProgressionTreeBoard({
                 )}
                 <AchievementCard
                   item={item}
+                  resolved={resolvedById.get(item.id)}
                   showTag={false}
                   selected={linkSourceId === item.id}
                   style={{ width: "100%", height: "100%" }}
+                  onClaim={arranging ? undefined : () => onClaim(item)}
                   onClick={() => onNodeClick(item)}
                 />
               </div>
@@ -1375,6 +1577,7 @@ function ProgressionTreeBoard({
  * ───────────────────────────────────────────────────────── */
 function AchievementDetailModal({
   item,
+  resolved,
   allItems,
   byId,
   onClose,
@@ -1387,6 +1590,7 @@ function AchievementDetailModal({
   onDelete,
 }: {
   item: Achievement;
+  resolved?: AchievementProgress;
   allItems: Achievement[];
   byId: ReadonlyMap<string, Achievement>;
   onClose: () => void;
@@ -1434,13 +1638,16 @@ function AchievementDetailModal({
     .map((id) => byId.get(id))
     .filter((p): p is Achievement => p !== undefined);
   const nextItems = allItems.filter((i) => i.prevIds.includes(item.id));
+  const autoSynced = Boolean(resolved?.autoSynced);
+  const ready = Boolean(resolved?.readyToClaim && !item.completed);
+  const effectiveCurrent = autoSynced ? resolved!.current : item.current;
   const pct =
     item.target > 1
       ? Math.min(
           100,
-          Math.round((item.current / Math.max(1, item.target)) * 100),
+          Math.round((effectiveCurrent / Math.max(1, item.target)) * 100),
         )
-      : item.completed
+      : item.completed || ready
         ? 100
         : 0;
 
@@ -1455,15 +1662,25 @@ function AchievementDetailModal({
         <div className="ach-modal-hero">
           <IconBox icon={item.icon} done={item.completed} />
           <div className="ach-modal-hero-text">
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <span className="pill">
                 {item.scope === "annual"
                   ? `${item.year || "2026"} 年度成就`
                   : "人生成就"}
               </span>
               {item.category && <span className="pill">{item.category}</span>}
-              <span className={"pill" + (item.completed ? " solid" : "")}>
-                {item.completed ? "已达成" : "未完成"}
+              {autoSynced && resolved?.sourceLabel && (
+                <span className="pill">
+                  联动 · {resolved.sourceLabel}
+                </span>
+              )}
+              <span
+                className={
+                  "pill" +
+                  (item.completed ? " solid" : ready ? " ach-pill-ready" : "")
+                }
+              >
+                {item.completed ? "已达成" : ready ? "已达标 · 待确认" : "未完成"}
               </span>
             </div>
             <h2>{item.title}</h2>
@@ -1478,58 +1695,87 @@ function AchievementDetailModal({
           </button>
         </div>
 
-        <div className="ach-modal-status-box">
+        <div className={"ach-modal-status-box" + (ready ? " ready" : "")}>
           <div>
             <strong>
               {item.completed
                 ? `已达成${item.completedAt ? ` · ${item.completedAt}` : ""}`
-                : "尚未达成"}
+                : ready
+                  ? "已达标 · 可以确认达成"
+                  : "尚未达成"}
             </strong>
             <small>
-              {item.target > 1
-                ? `当前进度：${item.current.toLocaleString("zh-CN")} / ${item.target.toLocaleString("zh-CN")} ${item.unit}`
-                : "真正达成时点此确认，并记录当时的时间与故事"}
+              {autoSynced
+                ? `自动同步（${AUTO_SOURCE_LABELS[item.autoSource]} · ${resolved?.sourceLabel}）：当前 ${formatProgressNumber(effectiveCurrent)} / ${formatProgressNumber(item.target)} ${item.unit}`
+                : item.target > 1
+                  ? `当前进度：${formatProgressNumber(item.current)} / ${formatProgressNumber(item.target)} ${item.unit}`
+                  : "真正达成时点此确认，并记录当时的时间与故事"}
             </small>
           </div>
           <button
-            className={item.completed ? "" : "primary"}
+            className={
+              item.completed ? "" : ready ? "ach-ready-claim lg" : "primary"
+            }
             onClick={onToggleComplete}
           >
-            {item.completed ? "撤销完成" : "确认完成"}
+            {item.completed
+              ? "撤销完成"
+              : ready
+                ? "已达标 · 点击达成"
+                : "确认完成"}
           </button>
         </div>
 
         {item.target > 1 && (
-          <form className="ach-modal-counter" onSubmit={commitProgress}>
-            <div className="ach-modal-counter-top">
-              <strong>
-                {item.current.toLocaleString("zh-CN")} /{" "}
-                {item.target.toLocaleString("zh-CN")} {item.unit} ({pct}%)
-              </strong>
-              <div className="ach-modal-counter-input">
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  min="0"
-                  aria-label="当前进度数值"
-                  value={progressInput}
-                  onChange={(e) => setProgressInput(e.target.value)}
-                />
-                {item.unit && <span className="ach-modal-counter-unit">{item.unit}</span>}
-                <button
-                  type="submit"
-                  className={progressDirty ? "primary" : ""}
-                  disabled={!progressDirty}
-                >
-                  更新
-                </button>
+          autoSynced ? (
+            <div className="ach-modal-counter">
+              <div className="ach-modal-counter-top">
+                <strong>
+                  {formatProgressNumber(effectiveCurrent)} /{" "}
+                  {formatProgressNumber(item.target)} {item.unit} ({pct}%)
+                </strong>
+                <span className="ach-auto-hint">
+                  自动联动计算 · {resolved?.sourceLabel}
+                </span>
+              </div>
+              <div className="ach-card-bar">
+                <i style={{ width: `${pct}%` }} />
               </div>
             </div>
-            <div className="ach-card-bar">
-              <i style={{ width: `${pct}%` }} />
-            </div>
-          </form>
+          ) : (
+            <form className="ach-modal-counter" onSubmit={commitProgress}>
+              <div className="ach-modal-counter-top">
+                <strong>
+                  {formatProgressNumber(item.current)} /{" "}
+                  {formatProgressNumber(item.target)} {item.unit} ({pct}%)
+                </strong>
+                <div className="ach-modal-counter-input">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0"
+                    aria-label="当前进度数值"
+                    value={progressInput}
+                    onChange={(e) => setProgressInput(e.target.value)}
+                  />
+                  {item.unit && (
+                    <span className="ach-modal-counter-unit">{item.unit}</span>
+                  )}
+                  <button
+                    type="submit"
+                    className={progressDirty ? "primary" : ""}
+                    disabled={!progressDirty}
+                  >
+                    更新
+                  </button>
+                </div>
+              </div>
+              <div className="ach-card-bar">
+                <i style={{ width: `${pct}%` }} />
+              </div>
+            </form>
+          )
         )}
 
         <div className="ach-modal-section ach-completion-box">
@@ -1620,6 +1866,8 @@ function AchievementEditorModal({
   initial,
   categories,
   allItems,
+  habits,
+  focuses,
   onClose,
   onSave,
 }: {
@@ -1627,6 +1875,8 @@ function AchievementEditorModal({
   initial?: Partial<Achievement>;
   categories: string[];
   allItems: Achievement[];
+  habits: Entity<"habit">[];
+  focuses: Entity<"focus">[];
   onClose: () => void;
   onSave: (item: Omit<Achievement, "entity">) => void;
 }) {
@@ -1641,6 +1891,15 @@ function AchievementEditorModal({
   );
   const [description, setDescription] = useState(initial?.description ?? "");
   const [icon, setIcon] = useState(initial?.icon ?? "check");
+  const [autoSource, setAutoSource] = useState<AchievementAutoSource>(
+    initial?.autoSource ?? "manual",
+  );
+  const [sourceHabitId, setSourceHabitId] = useState(
+    initial?.sourceHabitId ?? "",
+  );
+  const [sourceFocusId, setSourceFocusId] = useState(
+    initial?.sourceFocusId ?? "",
+  );
   const [hasTarget, setHasTarget] = useState((initial?.target ?? 1) > 1);
   const [current, setCurrent] = useState(initial?.current ?? 0);
   const [target, setTarget] = useState(
@@ -1651,6 +1910,30 @@ function AchievementEditorModal({
   const [note, setNote] = useState(initial?.note ?? "");
 
   const candidates = allItems.filter((i) => i.id !== id);
+  const needsHabit = isHabitSource(autoSource);
+  const needsFocus = isFocusSource(autoSource);
+  const sourceInvalid =
+    (needsHabit && !sourceHabitId) || (needsFocus && !sourceFocusId);
+
+  function handleAutoSourceChange(next: AchievementAutoSource) {
+    setAutoSource(next);
+    if (next === "focus_done") {
+      setHasTarget(false);
+    } else if (next !== "manual") {
+      setHasTarget(true);
+      if (next === "habit_streak" || next === "habit_days") {
+        if (!unit || unit === "次") setUnit("天");
+      } else if (next === "focus_hours") {
+        if (!unit || unit === "次") setUnit("小时");
+      }
+    }
+    if (isHabitSource(next) && !sourceHabitId && habits[0]) {
+      setSourceHabitId(habits[0].id);
+    }
+    if (isFocusSource(next) && !sourceFocusId && focuses[0]) {
+      setSourceFocusId(focuses[0].id);
+    }
+  }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -1669,15 +1952,21 @@ function AchievementEditorModal({
           className="record-form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!title.trim()) return;
-            const finalTarget = hasTarget
-              ? Math.max(2, Number(target) || 2)
-              : 1;
-            const finalCurrent = hasTarget
-              ? Math.max(0, Number(current) || 0)
-              : initial?.completed
+            if (!title.trim() || sourceInvalid) return;
+            const finalTarget =
+              autoSource === "focus_done"
                 ? 1
-                : 0;
+                : hasTarget || autoSource !== "manual"
+                  ? Math.max(1, Number(target) || 1)
+                  : 1;
+            const finalCurrent =
+              autoSource !== "manual"
+                ? 0
+                : hasTarget
+                  ? Math.max(0, Number(current) || 0)
+                  : initial?.completed
+                    ? 1
+                    : 0;
             onSave({
               id,
               scope,
@@ -1695,6 +1984,9 @@ function AchievementEditorModal({
               completed: initial?.completed ?? false,
               completedAt: initial?.completedAt,
               note: note.trim(),
+              autoSource,
+              sourceHabitId: needsHabit ? sourceHabitId : undefined,
+              sourceFocusId: needsFocus ? sourceFocusId : undefined,
             });
           }}
         >
@@ -1805,24 +2097,85 @@ function AchievementEditorModal({
             />
           </label>
 
-          {hasTarget && (
+          <label style={{ gridColumn: needsHabit || needsFocus ? undefined : "1 / -1" }}>
+            <span>进度来源（自动联动，选填）</span>
+            <select
+              aria-label="进度来源"
+              value={autoSource}
+              onChange={(e) =>
+                handleAutoSourceChange(e.target.value as AchievementAutoSource)
+              }
+            >
+              {(
+                Object.entries(AUTO_SOURCE_LABELS) as [
+                  AchievementAutoSource,
+                  string,
+                ][]
+              ).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {needsHabit && (
+            <label>
+              <span>联动习惯</span>
+              <select
+                aria-label="联动习惯"
+                value={sourceHabitId}
+                onChange={(e) => setSourceHabitId(e.target.value)}
+              >
+                <option value="">请选择习惯…</option>
+                {habits.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.data.name}
+                    {h.data.unit ? `（${h.data.unit}）` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {needsFocus && (
+            <label>
+              <span>联动当下焦点</span>
+              <select
+                aria-label="联动当下焦点"
+                value={sourceFocusId}
+                onChange={(e) => setSourceFocusId(e.target.value)}
+              >
+                <option value="">请选择焦点…</option>
+                {focuses.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.data.kind === "short" ? "短期" : "长期"} · {f.data.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {autoSource !== "focus_done" && (hasTarget || autoSource !== "manual") && (
             <>
-              <label>
-                <span>当前已完成数值</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={current}
-                  onChange={(e) => setCurrent(Number(e.target.value))}
-                />
-              </label>
-              <label>
+              {autoSource === "manual" && (
+                <label>
+                  <span>当前已完成数值</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={current}
+                    onChange={(e) => setCurrent(Number(e.target.value))}
+                  />
+                </label>
+              )}
+              <label style={autoSource !== "manual" ? { gridColumn: "1 / -1" } : undefined}>
                 <span>目标数值与单位</span>
                 <div style={{ display: "flex", gap: 6 }}>
                   <input
                     type="number"
-                    min={2}
+                    min={1}
                     step="any"
                     style={{ flex: 1 }}
                     value={target}
@@ -1915,7 +2268,7 @@ function AchievementEditorModal({
           </label>
 
           <div className="form-actions">
-            <button className="primary" type="submit">
+            <button className="primary" type="submit" disabled={sourceInvalid}>
               保存
             </button>
             <button type="button" onClick={onClose}>

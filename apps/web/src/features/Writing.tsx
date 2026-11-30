@@ -671,6 +671,46 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   const [persistenceError, setPersistenceError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [narrowPane, setNarrowPane] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [peekingId, setPeekingId] = useState<string>();
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const node = stageRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const host = (node.closest(".workspace-pane") as HTMLElement | null) ?? node;
+    const syncWidth = (w: number) => setNarrowPane(w > 0 && w <= 820);
+    syncWidth(host.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? host.getBoundingClientRect().width;
+      syncWidth(w);
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
+  const collapseIndex = (kind === "monthly" && editing) || narrowPane;
+  const focusEditor = editing && collapseIndex;
+
+  useEffect(() => {
+    if (!collapseIndex) {
+      setDrawerOpen(false);
+      setPeekingId(undefined);
+    }
+  }, [collapseIndex]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      if (peekingId) setPeekingId(undefined);
+      else setDrawerOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen, peekingId]);
   const allDocuments = useMemo(() => entities
     .filter((e) => e.data.kind === kind)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [entities, kind]);
@@ -700,6 +740,8 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     setSelected(e.id);
     setEditing(false);
     setNewMode(false);
+    setDrawerOpen(false);
+    setPeekingId(undefined);
     mobileDetail.openDetail();
   }
   function create() {
@@ -713,6 +755,8 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
       }, null);
     setNewMode(true);
     setEditing(true);
+    setDrawerOpen(false);
+    setPeekingId(undefined);
     mobileDetail.openDetail();
   }
   function edit() {
@@ -720,6 +764,8 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     setSelected(current.id);
     setNewMode(false);
     setEditing(true);
+    setDrawerOpen(false);
+    setPeekingId(undefined);
   }
   async function save() {
     if (saving || !canSave) return;
@@ -746,6 +792,11 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   }
   const title =
     kind === "thought" ? "个人思考" : kind === "monthly" ? "月报" : "资料笔记";
+  const indexTitle = kind === "monthly" ? "往期月报" : "全部文章";
+  const peeking = peekingId
+    ? allDocuments.find((e) => e.id === peekingId)
+    : undefined;
+  const draftWordCount = String(draft.body ?? "").trim().length;
   const mobileDetail = useMobileDetail(
     editing
       ? newMode
@@ -754,6 +805,76 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
           : "新建文章"
         : "编辑文章"
       : str(current, "title", title),
+  );
+  function renderArticleList(forDrawer = false) {
+    return (
+      <>
+        <input
+          className="search-field"
+          aria-label="搜索文章"
+          placeholder="搜索标题或正文…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <div className="article-list" aria-busy={Boolean(search && !matches)}>
+          {!list.length && (
+            <Empty
+              text={
+                search
+                  ? matches ? "没有找到相关文章，试试其他关键词" : "正在搜索文章…"
+                  : "文章会按最近修改排列在这里"
+              }
+            />
+          )}
+          {list.map((e) => (
+            <button
+              key={e.id}
+              className={current?.id === e.id && !newMode ? "selected" : ""}
+              aria-current={current?.id === e.id && !newMode ? "true" : undefined}
+              onClick={() => {
+                if (forDrawer && editing) {
+                  setPeekingId(e.id);
+                } else {
+                  open(e);
+                }
+              }}
+            >
+              <strong>{str(e, "title")}</strong>
+              <p>
+                {str(e, "body")
+                  .replace(/[#*`>\-]/g, "")
+                  .slice(0, 90)}
+              </p>
+              <small>
+                {str(e, kind === "monthly" ? "month" : "day")}
+                {kind === "note" && e.data.domainId
+                  ? " · " +
+                    str(
+                      domains.find((d) => d.id === e.data.domainId),
+                      "name",
+                    )
+                  : ""}
+              </small>
+            </button>
+          ))}
+        </div>
+      </>
+    );
+  }
+  const indexDrawerTrigger = allDocuments.length > 0 && (
+    <button
+      type="button"
+      className={"doc-archive-btn" + (drawerOpen ? " active" : "")}
+      aria-expanded={drawerOpen}
+      onClick={() => {
+        setPeekingId(undefined);
+        setDrawerOpen((prev) => !prev);
+      }}
+    >
+      <Icon name={kind === "monthly" ? "monthly" : "notes"} size={14} />
+      <span>{indexTitle}</span>
+      <small>{allDocuments.length}</small>
+    </button>
   );
   async function exportMarkdown() {
     const day = today();
@@ -775,8 +896,15 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     }
   }
   return (
-    <>
-      {mobileDetail.showList && (
+    <div
+      ref={stageRef}
+      className={
+        "documents-stage" +
+        (collapseIndex ? " collapsed-index" : "") +
+        (focusEditor ? " focus-writing" : "")
+      }
+    >
+      {mobileDetail.showList && !focusEditor && (
       <Heading
         eyebrow="READ · THINK · KEEP"
         title={title}
@@ -814,64 +942,60 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
         </button>
       </Heading>
       )}
-      <div className="columns reader documents">
-        {mobileDetail.showList && (
+      <div
+        className={
+          "columns reader documents" +
+          (collapseIndex ? " single-pane" : "")
+        }
+      >
+        {mobileDetail.showList && !collapseIndex && (
         <Panel
           className="document-index"
-          title={kind === "monthly" ? "往期月报" : "全部文章"}
+          title={indexTitle}
           aside={<small>{list.length} 篇</small>}
         >
-          <input
-            className="search-field"
-            aria-label="搜索文章"
-            placeholder="搜索标题或正文…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="article-list" aria-busy={Boolean(search && !matches)}>
-            {!list.length && (
-              <Empty
-                text={
-                  search
-                    ? matches ? "没有找到相关文章，试试其他关键词" : "正在搜索文章…"
-                    : "文章会按最近修改排列在这里"
-                }
-              />
-            )}
-            {list.map((e) => (
-              <button
-                key={e.id}
-                className={current?.id === e.id ? "selected" : ""}
-                aria-current={current?.id === e.id ? "true" : undefined}
-                onClick={() => open(e)}
-              >
-                <strong>{str(e, "title")}</strong>
-                <p>
-                  {str(e, "body")
-                    .replace(/[#*`>\-]/g, "")
-                    .slice(0, 90)}
-                </p>
-                <small>
-                  {str(e, kind === "monthly" ? "month" : "day")}
-                  {kind === "note" && e.data.domainId
-                    ? " · " +
-                      str(
-                        domains.find((d) => d.id === e.data.domainId),
-                        "name",
-                      )
-                    : ""}
-                </small>
-              </button>
-            ))}
-          </div>
+          {renderArticleList(false)}
         </Panel>
         )}
         {mobileDetail.showDetail && (
         <Panel
-          className="document-paper"
-          title={editing ? "编辑文章" : str(current, "title", "选择一篇文章")}
+          className={"document-paper" + (focusEditor ? " writing-focus" : "")}
+          title={
+            editing
+              ? newMode
+                ? kind === "monthly"
+                  ? "写月报"
+                  : "新建文章"
+                : kind === "monthly"
+                  ? "编辑月报"
+                  : "编辑文章"
+              : str(current, "title", "选择一篇文章")
+          }
           aside={
-            <div>
+            <div className="document-paper-actions">
+              {collapseIndex && indexDrawerTrigger}
+              {focusEditor && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setPeekingId(undefined);
+                      setEditing(false);
+                    }}
+                  >
+                    返回阅读
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={saving || !canSave}
+                    onClick={() => perform(save())}
+                  >
+                    保存文章
+                  </button>
+                </>
+              )}
               {current && !editing && <button onClick={edit}>编辑</button>}
               {current && !editing && (
                 <button
@@ -982,24 +1106,39 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                     )}
                   </>
                 )}
+                {focusEditor && (
+                  <>
+                    <span className="doc-meta-sep">·</span>
+                    <span className="doc-meta-hint">支持 Markdown · 草稿自动保存</span>
+                    <span className="doc-meta-count mono">{draftWordCount} 字</span>
+                  </>
+                )}
               </div>
-              <p className="editor-hint">
-                支持 Markdown · 正文草稿自动保存在此设备
-              </p>
+              {!focusEditor && (
+                <p className="editor-hint">
+                  支持 Markdown · 正文草稿自动保存在此设备
+                </p>
+              )}
               <textarea
                 placeholder="从这里开始写…"
-                className="markdown-editor"
+                className={"markdown-editor" + (focusEditor ? " frameless" : "")}
                 aria-label="文章正文"
                 value={String(draft.body ?? "")}
                 onChange={(e) => setDraft({ ...draft, body: e.target.value })}
               />
-              <div className="form-actions">
-                <button className="primary" disabled={saving || !canSave} onClick={() => perform(save())}>
-                  保存文章
-                </button>
-                <button onClick={() => setEditing(false)}>返回阅读</button>
-                {persistenceError && <small role="alert">草稿无法写入本机存储，请先保存文章或复制正文。</small>}
-              </div>
+              {!focusEditor ? (
+                <div className="form-actions">
+                  <button className="primary" disabled={saving || !canSave} onClick={() => perform(save())}>
+                    保存文章
+                  </button>
+                  <button onClick={() => setEditing(false)}>返回阅读</button>
+                  {persistenceError && <small role="alert">草稿无法写入本机存储，请先保存文章或复制正文。</small>}
+                </div>
+              ) : persistenceError ? (
+                <div className="doc-persist-alert" role="alert">
+                  草稿无法写入本机存储，请先保存文章或复制正文。
+                </div>
+              ) : null}
             </>
           ) : current ? (
             <>
@@ -1031,7 +1170,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
               <h3>从一篇文字开始</h3>
               <p>
                 {kind === "monthly"
-                  ? "写下本月的行动、收获和未解的问题。往期月报会保留在右侧。"
+                  ? "写下本月的行动、收获和未解的问题。随时可点右上角回看往期月报。"
                   : "这里保存完整的文章。可以自由写作，也可以整理已有的笔记。"}
               </p>
               <button className="primary" onClick={create}>
@@ -1043,6 +1182,95 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
         </Panel>
         )}
       </div>
-    </>
+      {collapseIndex && drawerOpen && (
+        <div
+          className="doc-drawer-layer"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setDrawerOpen(false);
+              setPeekingId(undefined);
+            }
+          }}
+        >
+          <aside
+            className="doc-drawer"
+            role="dialog"
+            aria-label={indexTitle}
+          >
+            <header className="doc-drawer-head">
+              {peeking ? (
+                <>
+                  <button
+                    type="button"
+                    className="ghost doc-drawer-back"
+                    onClick={() => setPeekingId(undefined)}
+                  >
+                    <Icon name="chevron-left" size={14} />
+                    <span>{indexTitle}</span>
+                  </button>
+                  <div className="doc-drawer-head-actions">
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => open(peeking)}
+                    >
+                      切到此篇
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      aria-label="关闭目录"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setPeekingId(undefined);
+                      }}
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="doc-drawer-title">
+                    <strong>{indexTitle}</strong>
+                    <small>{list.length} 篇</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-label="关闭目录"
+                    onClick={() => setDrawerOpen(false)}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                </>
+              )}
+            </header>
+            {peeking ? (
+              <div className="doc-drawer-peek">
+                <div className="doc-drawer-peek-head">
+                  <h3>{str(peeking, "title")}</h3>
+                  <small className="mono">
+                    {str(peeking, kind === "monthly" ? "month" : "day")} · {str(peeking, "body").length} 字
+                  </small>
+                </div>
+                <article className="prose doc-drawer-prose">
+                  <Markdown>{str(peeking, "body")}</Markdown>
+                </article>
+              </div>
+            ) : (
+              <div className="doc-drawer-body">
+                {editing && (
+                  <p className="doc-drawer-tip">
+                    点选可原地查阅往期参考，不会打断当前草稿。
+                  </p>
+                )}
+                {renderArticleList(true)}
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+    </div>
   );
 }

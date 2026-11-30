@@ -96,6 +96,7 @@ export const schema = {
     note: text(false, 20000),
     manual: flag,
     segments: strings,
+    focusId: ref("focus"),
   }),
   progress: entity("practice", "practice_progress", {
     domainId: ref("domain", true),
@@ -105,6 +106,7 @@ export const schema = {
     solutionId: ref("solution"),
     day: day(true),
     body: text(true, 100000),
+    focusId: ref("focus"),
   }),
 
   // tasks
@@ -118,6 +120,7 @@ export const schema = {
     scheduleKind: choice(["unscheduled", "recent", "day", "deadline", "range"]),
     scheduleDate: day(),
     scheduleTime: text(false, 5),
+    scheduleDuration: integer(5, 1440),
     scheduleStart: day(),
     scheduleEnd: day(),
     createdAt: timestamp(),
@@ -125,6 +128,7 @@ export const schema = {
     note: text(false, 10000),
     listId: text(false, 36),
     prerequisiteIds: strings,
+    focusId: ref("focus"),
   }),
   checklist: entity("tasks", "preparation_checklists", {
     name: text(true),
@@ -154,6 +158,32 @@ export const schema = {
     completed: flag,
     completedAt: day(),
     note: text(false, 10000),
+    autoSource: choice(["manual", "habit_streak", "habit_days", "habit_sum", "focus_hours", "focus_done"], false),
+    sourceHabitId: ref("habit"),
+    sourceFocusId: ref("focus"),
+  }),
+
+  // focus (new entity; all links from existing entity types are optional in v1)
+  focus: entity("focus", "focus_items", {
+    title: text(true, 160),
+    kind: choice(["short", "long"]),
+    status: choice(["active", "paused", "completed", "archived"]),
+    order: number(),
+    summary: text(false, 2000),
+    nextAction: text(false, 400),
+    targetDate: day(),
+    acceptanceCriteria: text(false, 2000),
+    acceptanceItems: strings,
+    acceptanceIds: strings,
+    checkedAcceptanceIds: strings,
+    completedAt: day(),
+    cadencePeriod: choice(["week", "month"], false),
+    cadenceTarget: number(0),
+    cadenceUnit: choice(["times", "minutes", "value"], false),
+    domainId: ref("domain"),
+    activityId: ref("activity"),
+    habitIds: strings,
+    achievementIds: strings,
   }),
 
   // habits
@@ -319,6 +349,25 @@ export const schema = {
   }),
 
   // calendar
+  calendarEvent: entity("calendar", "calendar_events", {
+    title: text(true, 200),
+    allDay: flag,
+    startDay: day(true),
+    endDay: day(),
+    startTime: text(false, 5),
+    endTime: text(false, 5),
+    location: text(false, 300),
+    note: text(false, 10000),
+    tone: choice(["default", "slate", "sage", "amber", "rose"], false),
+    focusId: ref("focus"),
+    repeat: choice(["none", "daily", "weekly", "monthly", "yearly"], false),
+    repeatInterval: integer(1, 365),
+    repeatWeekdays: strings,
+    repeatUntil: day(),
+    excludedDays: strings,
+    seriesId: ref("calendarEvent"),
+    occurrenceDay: day(),
+  }),
   importantDay: entity("calendar", "important_days", {
     name: text(true),
     calendar: choice(["solar", "lunar"]),

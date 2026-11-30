@@ -25,21 +25,34 @@ final class PresentationRulesTests: XCTestCase {
     XCTAssertFalse(TaskRules.inPeriod(deadline, start: "2026-11-08", end: "2026-11-08"))
     XCTAssertTrue(TaskRules.inPeriod(deadline, start: "2026-11-09", end: "2026-11-09"))
   }
-  func testTodayIncludesOnlyTheMatchingScheduledDay() {
+  func testTodayIncludesMatchingAndOverdueScheduledDays() {
     let record = task(Schedule(kind: "day", date: "2026-11-08"))
     XCTAssertFalse(TaskRules.belongsToday(record, day: "2026-11-07"))
     XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-08"))
-    XCTAssertFalse(TaskRules.belongsToday(record, day: "2026-11-09"))
+    XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-09"))
+    XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-12"))
+    XCTAssertFalse(TaskRules.belongsToday(task(Schedule(kind: "day", date: "")), day: "2026-11-08"))
   }
-  func testTodayIncludesBothBoundariesAndTheInteriorOfAValidRange() {
+  func testTodayIncludesActiveAndOverdueRangesOnceStarted() {
     let record = task(Schedule(kind: "range", start: "2026-11-07", end: "2026-11-09"))
     XCTAssertFalse(TaskRules.belongsToday(record, day: "2026-11-06"))
     XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-07"))
     XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-08"))
     XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-09"))
-    XCTAssertFalse(TaskRules.belongsToday(record, day: "2026-11-10"))
+    XCTAssertTrue(TaskRules.belongsToday(record, day: "2026-11-10"))
     let singleDay = task(Schedule(kind: "range", start: "2026-11-08", end: "2026-11-08"))
     XCTAssertTrue(TaskRules.belongsToday(singleDay, day: "2026-11-08"))
+  }
+  func testOverdueDaysCountsLateDaysForPendingDayDeadlineAndRange() {
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "day", date: "2026-11-29")), day: "2026-11-30"), 1)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "day", date: "2026-11-25")), day: "2026-11-30"), 5)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "day", date: "2026-11-30")), day: "2026-11-30"), 0)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "day", date: "2026-12-01")), day: "2026-11-30"), 0)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "deadline", date: "2026-11-27")), day: "2026-11-30"), 3)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "range", start: "2026-11-20", end: "2026-11-28")), day: "2026-11-30"), 2)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "range", start: "2026-11-28", end: "2026-11-30")), day: "2026-11-30"), 0)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "day", date: "2026-11-29"), status: "completed"), day: "2026-11-30"), 0)
+    XCTAssertEqual(TaskRules.overdueDays(task(Schedule(kind: "recent")), day: "2026-11-30"), 0)
   }
   func testTodayExcludesRangesWithInvalidOrReversedEndpoints() {
     let ranges = [

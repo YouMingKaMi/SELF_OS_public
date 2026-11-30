@@ -47,16 +47,47 @@ export function overlaps(
   const bounds = scheduleBounds(schedule);
   return !!bounds && bounds[0] <= end && bounds[1] >= start;
 }
-export function isTodaySchedule(schedule: Schedule, day: string): boolean {
+function dayDiff(fromDay: string, toDay: string): number {
+  const fromMs = Date.parse(fromDay + "T00:00:00Z");
+  const toMs = Date.parse(toDay + "T00:00:00Z");
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+export function overdueDays(schedule: Schedule, day: string): number {
+  if (!validDay(day)) return 0;
   switch (schedule.kind) {
     case "day":
-      return schedule.date === day;
+    case "deadline":
+      return validDay(schedule.date) && schedule.date < day
+        ? dayDiff(schedule.date, day)
+        : 0;
+    case "range":
+      return validDay(schedule.start) &&
+        validDay(schedule.end) &&
+        schedule.start <= schedule.end &&
+        schedule.end < day
+        ? dayDiff(schedule.end, day)
+        : 0;
+    default:
+      return 0;
+  }
+}
+export function taskOverdueDays(
+  task: { status: string; schedule: Schedule },
+  day: string,
+): number {
+  return task.status === "pending" ? overdueDays(task.schedule, day) : 0;
+}
+export function isTodaySchedule(schedule: Schedule, day: string): boolean {
+  if (!validDay(day)) return false;
+  switch (schedule.kind) {
+    case "day":
+      return validDay(schedule.date) && schedule.date <= day;
     case "range":
       return (
         validDay(schedule.start) &&
         validDay(schedule.end) &&
-        schedule.start <= day &&
-        schedule.end >= day
+        schedule.start <= schedule.end &&
+        schedule.start <= day
       );
     case "deadline":
       return validDay(schedule.date);

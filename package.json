@@ -1,6 +1,7 @@
 {
-  "name": "self-os",
-  "version": "0.3.14",
+  "name": "personal-council-next",
+  "version": "0.1.0",
+  "private": true,
   "type": "module",
   "engines": {
     "node": ">=24.0.0 <25"
@@ -15,7 +16,6 @@
     "build:web": "vite build --config apps/web/vite.config.ts",
     "dev": "npm run build:web && node scripts/dev.mjs",
     "contracts:generate": "node scripts/generate-contracts.ts",
-    "test:wechat": "python3 -m unittest discover -s tools/wechat-pay -p 'test_*.py'",
     "contracts:check": "node scripts/generate-contracts.ts --check && node scripts/generate-migration.ts --check",
     "test:browser": "playwright test tests/browser --workers=1",
     "test:native": "node scripts/verify-native-sync.mjs",
@@ -43,7 +43,5 @@
     "prettier": "^3.9.10",
     "typescript": "^5.9.3",
     "vite": "^8.3.6"
-  },
-  "license": "MIT",
-  "private": true
+  }
 }

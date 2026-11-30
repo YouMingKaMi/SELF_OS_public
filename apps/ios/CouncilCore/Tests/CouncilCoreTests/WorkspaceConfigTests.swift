@@ -48,6 +48,12 @@ final class WorkspaceConfigTests: XCTestCase {
     XCTAssertTrue(WorkspaceRules.isFeatureEnabled("future-module"))
     XCTAssertTrue(WorkspaceRules.isFeatureEnabled("future-module", features))
     XCTAssertFalse(WorkspaceRules.isFeatureEnabled("treasury", features))
+    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("focus", WorkspaceRules.presets[.council]?.disabledFeatures))
+    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("focus", WorkspaceRules.presets[.standard]?.disabledFeatures))
+    XCTAssertFalse(WorkspaceRules.isFeatureEnabled("focus", WorkspaceRules.presets[.minimal]?.disabledFeatures))
+    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("schedule", WorkspaceRules.presets[.council]?.disabledFeatures))
+    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("schedule", WorkspaceRules.presets[.standard]?.disabledFeatures))
+    XCTAssertFalse(WorkspaceRules.isFeatureEnabled("schedule", WorkspaceRules.presets[.minimal]?.disabledFeatures))
   }
 
   func testAliasVectorsAndRoundTrip() throws {
@@ -70,7 +76,7 @@ final class WorkspaceConfigTests: XCTestCase {
     XCTAssertNil(emptyStore)
 
     var fields = WorkspaceConfigFields(
-      preset: "custom", disabledFeatures: ["reading", "storage"],
+      preset: "custom", disabledFeatures: ["reading", "focus", "storage"],
       featureAliases: #"{"treasury":"资产账户"}"#, hiddenDepartments: ["档案库"],
       departmentAliases: #"{"财政部":"预算"}"#,
       sidebarFavorites: ["expenses"], phoneShortcuts: ["tasks"], homeCards: ["habits"])

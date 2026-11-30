@@ -1,5 +1,7 @@
 export const features = [
   { key: "home", name: "今日", icon: "⌂", department: "" },
+  { key: "focus", name: "当下焦点", icon: "◎", department: "执行部" },
+  { key: "schedule", name: "日程", icon: "◫", department: "执行部" },
   { key: "practice", name: "个人推进台", icon: "↗", department: "执行部" },
   { key: "tasks", name: "任务", icon: "✓", department: "执行部" },
   { key: "achievements", name: "成就", icon: "❖", department: "执行部" },

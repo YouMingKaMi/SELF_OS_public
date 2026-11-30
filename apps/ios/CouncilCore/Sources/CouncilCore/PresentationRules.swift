@@ -131,15 +131,40 @@ public enum TaskRules {
     return CalendarDays.string(date) == day
   }
 
+  public static func overdueDays(_ record: Record, day: String) -> Int {
+    guard record.text("status") == "pending", validScheduleDay(day),
+      let todayDate = CalendarDays.date(day)
+    else { return 0 }
+    let s = schedule(record)
+    let dueText: String?
+    switch s.kind {
+    case "day", "deadline":
+      dueText = s.date
+    case "range":
+      guard let start = s.start, let end = s.end, validScheduleDay(start), validScheduleDay(end),
+        start <= end
+      else { return 0 }
+      dueText = end
+    default:
+      return 0
+    }
+    guard let dueText, validScheduleDay(dueText), dueText < day,
+      let dueDate = CalendarDays.date(dueText),
+      let days = CalendarDays.calendar.dateComponents([.day], from: dueDate, to: todayDate).day
+    else { return 0 }
+    return max(0, days)
+  }
+
   public static func belongsToday(_ record: Record, day: String) -> Bool {
-    guard record.text("status") == "pending" else { return false }
+    guard record.text("status") == "pending", validScheduleDay(day) else { return false }
     let s = schedule(record)
     switch s.kind {
     case "day":
-      return s.date == day
+      guard let date = s.date, validScheduleDay(date) else { return false }
+      return date <= day
     case "range":
       guard let start = s.start, let end = s.end else { return false }
-      return validScheduleDay(start) && validScheduleDay(end) && start <= day && end >= day
+      return validScheduleDay(start) && validScheduleDay(end) && start <= end && start <= day
     case "deadline":
       return s.date.map(validScheduleDay) ?? false
     case "recent":
