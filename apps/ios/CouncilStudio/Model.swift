@@ -129,7 +129,7 @@ import WidgetKit
         try await store.metadata("demo-seeded", value: "true")
       }
     } catch { self.error = error.localizedDescription }
-    for type in ["workspaceConfig", "task", "achievement", "habit", "habitRule", "habitLog", "session", "domain", "journal", "expense"] {
+    for type in ["workspaceConfig", "focus", "calendarEvent", "task", "achievement", "habit", "habitRule", "habitLog", "session", "domain", "journal", "expense"] {
       let feed = feed(type)
       if feed.revision == 0, let rows = try? await store.records(type: type) { feed.records = rows }
     }
@@ -339,6 +339,31 @@ import WidgetKit
       return false
     }
   }
+  @discardableResult
+  func commitTogether(_ writes: [BatchWrite]) async -> Bool {
+    guard !writes.isEmpty else { return true }
+    error = nil
+    do {
+      try await store.commitTogether(writes)
+      requestSync()
+      return true
+    } catch {
+      self.error = error.localizedDescription
+      return false
+    }
+  }
+  func achievementProgress(_ record: Record, now: Date = Date()) -> AchievementProgress {
+    FocusRules.achievementProgress(
+      achievement: record,
+      focuses: all("focus"),
+      sessions: all("session"),
+      tasks: all("task"),
+      habits: all("habit"),
+      habitRules: all("habitRule"),
+      habitLogs: all("habitLog"),
+      now: now
+    )
+  }
   func removeTogether(_ records: [Record]) async -> Bool {
     error = nil
     do {
@@ -419,7 +444,9 @@ import WidgetKit
     var data = TaskRules.apply(
       action, to: latest, title: title, schedule: schedule,
       now: ISO8601DateFormatter().string(from: Date()))
-    data.merge(fields) { _, new in new }
+    for (key, value) in fields {
+      if value == .null { data.removeValue(forKey: key) } else { data[key] = value }
+    }
     return await save("task", data, id: record?.id) != nil
   }
 
@@ -475,17 +502,19 @@ import WidgetKit
   var runningSession: Record? {
     all("session").first { ["running", "paused"].contains($0.text("status")) }
   }
-  func start(domain: Record, activity: Record? = nil, problem: Record? = nil, solution: Record? = nil, event: Record? = nil)
-    async
-  {
+  func start(
+    domain: Record, activity: Record? = nil, problem: Record? = nil, solution: Record? = nil,
+    event: Record? = nil, focus: Record? = nil
+  ) async {
     guard runningSession == nil else {
       error = "已有一段推进正在计时，请先结束或取消。"
       return
     }
     let now = ISO8601DateFormatter().string(from: Date())
+    let rawTitle = event?.title ?? solution?.title ?? problem?.title ?? focus?.title ?? activity?.title ?? domain.title
     var data: [String: JSONValue] = [
       "domainId": .string(domain.id),
-      "title": .string(String(decoding: (event?.title ?? solution?.title ?? problem?.title ?? activity?.title ?? domain.title).utf16.prefix(500), as: UTF16.self)),
+      "title": .string(String(decoding: rawTitle.utf16.prefix(500), as: UTF16.self)),
       "day": .string(BusinessDate.day()), "startedAt": .string(now), "runningSince": .string(now),
       "elapsedSeconds": .number(0), "status": .string("running"), "manual": .bool(false),
       "segments": .array([]),
@@ -494,6 +523,7 @@ import WidgetKit
     if let activity { data["activityId"] = .string(activity.id) }
     if let problem { data["problemId"] = .string(problem.id) }
     if let solution { data["solutionId"] = .string(solution.id) }
+    if let focus { data["focusId"] = .string(focus.id) }
     await save("session", data)
   }
   /// pause · resume · finish · cancel. Elapsed time is folded into segments, never ticked into storage.

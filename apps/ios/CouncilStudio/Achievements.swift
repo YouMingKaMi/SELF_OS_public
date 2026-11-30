@@ -406,9 +406,11 @@ struct MobileAchievementCard: View {
 
   var body: some View {
     let done = record.flag("completed")
-    let target = max(1, record.number("target"))
-    let current = done ? target : max(0, record.number("current"))
-    let ratio = target > 1 ? min(1, current / target) : (done ? 1 : 0)
+    let prog = studio.achievementProgress(record)
+    let target = max(1, prog.target)
+    let current = prog.current
+    let ratio = prog.ratio
+    let ready = prog.readyToClaim
     let tag = record.text("scope", "lifetime") == "annual"
       ? "\(record.text("year", "2026")) 年度"
       : record.text("category", "人生成就")
@@ -425,9 +427,17 @@ struct MobileAchievementCard: View {
         HStack(spacing: 6) {
           Text(record.title)
             .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(done ? Ink.text : Ink.text.opacity(0.84))
+            .foregroundStyle(done || ready ? Ink.text : Ink.text.opacity(0.84))
             .lineLimit(1)
           Spacer(minLength: 4)
+          if prog.autoSynced && !prog.sourceLabel.isEmpty {
+            Text("联动")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(ready ? Ink.amber : Ink.text2)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(ready ? Ink.amber.opacity(0.16) : Ink.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+          }
           Text(tag)
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(Ink.text3)
@@ -440,14 +450,39 @@ struct MobileAchievementCard: View {
         Text(
           done && !note.isEmpty
             ? note
-            : (desc.isEmpty ? (record.text("scope") == "annual" ? "年度目标" : "人生成就") : desc)
+            : (prog.autoSynced && !prog.sourceLabel.isEmpty
+              ? "自动监测：\(prog.sourceLabel)"
+              : (desc.isEmpty ? (record.text("scope") == "annual" ? "年度目标" : "人生成就") : desc))
         )
           .font(.system(size: 12))
-          .foregroundStyle(Ink.text3)
+          .foregroundStyle(ready ? Ink.amber : Ink.text3)
           .lineLimit(1)
 
-        // Row 3: Progress bar (for unfinished numeric targets) or Completion Date + Meta
-        if target > 1 && !done {
+        // Row 3: Ready-to-Claim Highlight Button, Progress bar, or Completion Date
+        if ready {
+          HStack(spacing: 8) {
+            Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
+              .font(.system(size: 11, weight: .medium, design: .monospaced))
+              .foregroundStyle(Ink.amber)
+            Spacer()
+            Button("已达标 · 点击达成") {
+              Task {
+                await studio.update(record, [
+                  "completed": .bool(true),
+                  "completedAt": .string(Day.today),
+                  "current": .number(max(current, target)),
+                ])
+              }
+            }
+            .font(.system(size: 11.5, weight: .bold))
+            .foregroundStyle(.black)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Ink.amber, in: Capsule())
+            .buttonStyle(.plain)
+            .sensoryFeedback(.success, trigger: done)
+          }
+        } else if (target > 1 || prog.autoSynced) && !done {
           HStack(spacing: 10) {
             Meter(value: ratio, tint: Ink.text2, height: 5)
             Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
@@ -477,12 +512,12 @@ struct MobileAchievementCard: View {
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
     .background(
-      done ? Ink.raised.opacity(0.85) : Ink.card,
+      ready ? Ink.amber.opacity(0.08) : (done ? Ink.raised.opacity(0.85) : Ink.card),
       in: RoundedRectangle(cornerRadius: 18, style: .continuous)
     )
     .overlay(
       RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .stroke(done ? Color.white.opacity(0.14) : Ink.line, lineWidth: 1)
+        .stroke(ready ? Ink.amber.opacity(0.65) : (done ? Color.white.opacity(0.14) : Ink.line), lineWidth: ready ? 1.25 : 1)
     )
     .contentShape(Rectangle())
     .onTapGesture(perform: onTap)
@@ -538,10 +573,11 @@ struct AchievementDetailSheet: View {
 
   var body: some View {
     let done = record.flag("completed")
-    let target = max(1, record.number("target"))
-    let current = done ? target : max(0, record.number("current"))
+    let prog = studio.achievementProgress(record)
+    let target = max(1, prog.target)
+    let current = prog.current
     let unit = record.text("unit", "次")
-    let ratio = target > 1 ? min(1, current / target) : (done ? 1 : 0)
+    let ratio = prog.ratio
 
     NavigationStack {
       Page {
@@ -566,6 +602,11 @@ struct AchievementDetailSheet: View {
               if !record.text("description").isEmpty {
                 Text(record.text("description")).font(Ink.meta).foregroundStyle(Ink.text2)
               }
+              if prog.autoSynced && !prog.sourceLabel.isEmpty {
+                Text("自动联动来源：\(prog.sourceLabel)")
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(prog.readyToClaim ? Ink.amber : Ink.text3)
+              }
             }
           }
 
@@ -574,24 +615,24 @@ struct AchievementDetailSheet: View {
           // Primary Completion Button
           HStack {
             VStack(alignment: .leading, spacing: 2) {
-              Text(done ? "已达成 · \(record.text("completedAt", Day.today))" : "尚未完成")
+              Text(done ? "已达成 · \(record.text("completedAt", Day.today))" : (prog.readyToClaim ? "已达标 · 等待你亲手确认" : "尚未完成"))
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Ink.text)
-              Text(target > 1 ? "当前数值 \(AchievementFormat.number(current)) / \(AchievementFormat.number(target)) \(unit)" : "真正完成时在此确认，并记录当时的时间与感想")
+                .foregroundStyle(prog.readyToClaim ? Ink.amber : Ink.text)
+              Text(target > 1 || prog.autoSynced ? "当前数值 \(AchievementFormat.number(current)) / \(AchievementFormat.number(target)) \(unit)" : "真正完成时在此确认，并记录当时的时间与感想")
                 .font(.system(size: 12))
                 .foregroundStyle(Ink.text3)
             }
             Spacer()
-            Button(done ? "撤销完成" : "确认完成") {
+            Button(done ? "撤销完成" : (prog.readyToClaim ? "点击达成" : "确认完成")) {
               var patch: [String: JSONValue] = ["completed": .bool(!done)]
               if !done {
                 let day = completedDay.isEmpty ? Day.today : completedDay
                 patch["completedAt"] = .string(day)
                 completedDay = day
                 completedDate = AchievementFormat.date(from: day)
-                if target > 1 {
-                  patch["current"] = .number(target)
-                  progressInput = AchievementFormat.plainNumber(target)
+                if target > 1 || prog.autoSynced {
+                  patch["current"] = .number(max(current, target))
+                  progressInput = AchievementFormat.plainNumber(max(current, target))
                 }
               }
               Task { await studio.update(record, patch) }
@@ -806,8 +847,13 @@ struct AchievementEditorSheet: View {
   @State private var unit = "次"
   @State private var prevId = ""
   @State private var note = ""
+  @State private var autoSource = "manual"
+  @State private var sourceHabitId = ""
+  @State private var sourceFocusId = ""
 
   var body: some View {
+    let habits = studio.all("habit")
+    let focuses = studio.all("focus")
     NavigationStack {
       Form {
         Section("基本信息") {
@@ -829,6 +875,29 @@ struct AchievementEditorSheet: View {
             }
           }
           TextField("或直接输入自定义分类（选填）", text: $category)
+        }.listRowBackground(Ink.raised)
+
+        Section("自动联动监测") {
+          Picker("数据来源", selection: $autoSource) {
+            Text("手动更新").tag("manual")
+            Text("习惯连续打卡天数").tag("habit_streak")
+            Text("习惯累计完成天数").tag("habit_days")
+            Text("习惯累计数值").tag("habit_sum")
+            Text("当下焦点累计小时").tag("focus_hours")
+            Text("当下焦点验收达成").tag("focus_done")
+          }
+          if ["habit_streak", "habit_days", "habit_sum"].contains(autoSource) {
+            Picker("绑定习惯", selection: $sourceHabitId) {
+              Text("选择习惯").tag("")
+              ForEach(habits) { h in Text(h.title).tag(h.id) }
+            }
+          }
+          if ["focus_hours", "focus_done"].contains(autoSource) {
+            Picker("绑定焦点", selection: $sourceFocusId) {
+              Text("选择焦点").tag("")
+              ForEach(focuses) { f in Text(f.title).tag(f.id) }
+            }
+          }
         }.listRowBackground(Ink.raised)
 
         Section("进度方式") {
@@ -920,6 +989,9 @@ struct AchievementEditorSheet: View {
           unit = rec.text("unit", "次")
           prevId = (rec.data["prevIds"]?.strings ?? []).first ?? ""
           note = rec.text("note")
+          autoSource = rec.text("autoSource", "manual")
+          sourceHabitId = rec.text("sourceHabitId")
+          sourceFocusId = rec.text("sourceFocusId")
         } else {
           scope = config.defaultScope
           category = config.defaultCategory
@@ -960,6 +1032,13 @@ struct AchievementEditorSheet: View {
     }
     if let completedAt = config.record?.text("completedAt"), !completedAt.isEmpty {
       data["completedAt"] = .string(completedAt)
+    }
+    data["autoSource"] = .string(autoSource)
+    if ["habit_streak", "habit_days", "habit_sum"].contains(autoSource), !sourceHabitId.isEmpty {
+      data["sourceHabitId"] = .string(sourceHabitId)
+    }
+    if ["focus_hours", "focus_done"].contains(autoSource), !sourceFocusId.isEmpty {
+      data["sourceFocusId"] = .string(sourceFocusId)
     }
     Task {
       await studio.save("achievement", data, id: config.record?.id, editBase: config.record)

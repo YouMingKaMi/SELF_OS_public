@@ -13,8 +13,8 @@ extension WorkspaceRules.Preset {
 
   var badge: String {
     switch self {
-    case .council: "全部 19 模块"
-    case .standard: "精选 9 模块"
+    case .council: "全部 21 模块"
+    case .standard: "精选 11 模块"
     case .minimal: "核心 5 模块"
     case .custom: "已自定义"
     }
@@ -23,7 +23,7 @@ extension WorkspaceRules.Preset {
   var subtitle: String {
     switch self {
     case .council: "作者完整配置：开启全部模块与四大部门，零删减。"
-    case .standard: "保留任务、习惯、花销、编年史、想法、资料笔记、重要日子、储物箱、成就。"
+    case .standard: "保留当下焦点、日程、任务、习惯、花销、编年史、想法、资料笔记、重要日子、储物箱、成就。"
     case .minimal: "只留任务、习惯、花销、编年史、资料笔记，开箱最轻盈。"
     case .custom: "按个人偏好单独勾选模块与部门。"
     }

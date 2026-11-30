@@ -4,8 +4,21 @@ import Foundation
 /// An operation becomes immutable before its first request, so a retry is always the same request.
 public actor SyncCoordinator {
   private let store: CouncilStore
+  private let send: @Sendable (URLRequest) async throws -> (Data, Int)
   private var running = false
-  public init(store: CouncilStore) { self.store = store }
+
+  public init(store: CouncilStore) {
+    self.init(store: store) { request in
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard let http = response as? HTTPURLResponse else { throw SyncError.invalidResponse }
+      return (data, http.statusCode)
+    }
+  }
+
+  init(store: CouncilStore, send: @escaping @Sendable (URLRequest) async throws -> (Data, Int)) {
+    self.store = store
+    self.send = send
+  }
 
   public func synchronize(baseURL: URL, token: String) async throws {
     guard !running else { return }
@@ -87,7 +100,7 @@ public actor SyncCoordinator {
     guard try await store.claimBatch(id, count: operations.count) else { return false }
     let decoder = JSONDecoder()
     let commands = try operations.map {
-      try BatchCommand.Member(decoder.decode(Command.self, from: $0.data))
+      BatchCommand.Member(queued: try decoder.decode(Command.self, from: $0.data))
     }
     let body = try JSONEncoder().encode(BatchCommand(operationId: id, commands: commands, scope: scope))
     let (data, status) = try await request(
@@ -235,9 +248,7 @@ public actor SyncCoordinator {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     }
     if let device { request.setValue(device, forHTTPHeaderField: "x-device-id") }
-    let (data, response) = try await URLSession.shared.data(for: request)
-    guard let http = response as? HTTPURLResponse else { throw SyncError.invalidResponse }
-    return (data, http.statusCode)
+    return try await send(request)
   }
 
   /// Server-sent "something changed" hints. Each yield means: pull now. The stream ends on disconnect.

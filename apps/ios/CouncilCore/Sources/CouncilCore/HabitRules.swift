@@ -114,23 +114,13 @@ public enum HabitRules {
   private static func summarizeMonth(
     habit: Record, days: [String], logs: [String: Record], rules: [Record]
   ) -> HabitMonthSummary {
-    let savedRules = Dictionary(rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let timeline = rules.filter { !$0.text("effectiveFrom").isEmpty }.sorted(by: newerRule)
-    var next = timeline.count
-    var activeRule: Record?
     var valueTotals: [String: Double] = [:]
     var quantityTotals: [String: Double] = [:]
     var quantityDays = 0
     var recorded = 0
     var completed = 0
-    for day in days {
-      guard let log = logs[day] else { continue }
-      while next > 0, timeline[next - 1].text("effectiveFrom") <= day {
-        next -= 1
-        activeRule = timeline[next]
-      }
-      let snapshot = savedRules[log.text("ruleId")] ?? activeRule
-      guard let value = recordedValue(habit: habit, log: log, rule: snapshot) else { continue }
+    forEachResolvedLog(days: days, logs: logs, rules: rules) { _, log, snapshot in
+      guard let value = recordedValue(habit: habit, log: log, rule: snapshot) else { return }
       let kind = kind(habit: habit, rule: snapshot)
       let unit = unit(habit: habit, rule: snapshot)
       valueTotals[kind + ":" + (kind == "quantity" ? unit : ""), default: 0] += value
@@ -145,6 +135,63 @@ public enum HabitRules {
       total: valueTotals.count <= 1 ? valueTotals.values.first ?? 0 : 0,
       comparableValues: valueTotals.count <= 1, recordedDays: recorded, completedDays: completed,
       quantityTotals: quantityTotals, quantityDays: quantityDays)
+  }
+
+  struct RecordedDay {
+    let day: String
+    let complete: Bool
+    let value: Double
+  }
+
+  /// Resolve snapshots and accumulate history without rescanning every rule for each log.
+  static func recordedDays(
+    habits: [Record], rules: [Record], logs: [Record], from: String, through: String
+  ) -> [RecordedDay] {
+    let liveHabits = Dictionary(habits.filter { !$0.deleted }.map { ($0.id, $0) },
+      uniquingKeysWith: { _, last in last })
+    let byHabit = Dictionary(grouping: rules.filter {
+      !$0.deleted && liveHabits[$0.text("habitId")] != nil
+    }, by: { $0.text("habitId") })
+    var byDay: [String: [String: Record]] = [:]
+    var habitOrder: [String] = []
+    for log in logs where !log.deleted {
+      let habitId = log.text("habitId")
+      let day = log.text("day")
+      guard liveHabits[habitId] != nil, day >= from, day <= through else { continue }
+      if let prior = byDay[habitId]?[day], !newest(log, prior) { continue }
+      if byDay[habitId] == nil { habitOrder.append(habitId) }
+      byDay[habitId, default: [:]][day] = log
+    }
+
+    var rows: [RecordedDay] = []
+    for habitId in habitOrder {
+      guard let days = byDay[habitId], let habit = liveHabits[habitId] else { continue }
+      forEachResolvedLog(days: days.keys.sorted(), logs: days, rules: byHabit[habitId] ?? []) { day, log, rule in
+        let value = max(0, recordedValue(habit: habit, log: log, rule: rule) ?? 0)
+        rows.append(RecordedDay(day: day, complete: value > 0 && complete(habit: habit, log: log, rule: rule),
+          value: value))
+      }
+    }
+    return rows
+  }
+
+  private static func forEachResolvedLog(
+    days: [String], logs: [String: Record], rules: [Record],
+    visit: (String, Record, Record?) -> Void
+  ) {
+    let savedRules = Dictionary(rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let timeline = rules.filter { !$0.text("effectiveFrom").isEmpty }.sorted(by: newerRule)
+    var next = timeline.count
+    var activeRule: Record?
+    for day in days {
+      guard let log = logs[day] else { continue }
+      while next > 0, timeline[next - 1].text("effectiveFrom") <= day {
+        next -= 1
+        activeRule = timeline[next]
+      }
+      let snapshot = savedRules[log.text("ruleId")] ?? activeRule
+      visit(day, log, snapshot)
+    }
   }
 
   public static func days(in month: String) -> [String] {
@@ -178,7 +225,10 @@ public enum HabitRules {
     return left == right ? newest(lhs, rhs) : left > right
   }
   private static func newest(_ lhs: Record, _ rhs: Record) -> Bool {
-    if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+    if lhs.updatedAt != rhs.updatedAt,
+      let left = TimeMath.instant(lhs.updatedAt), let right = TimeMath.instant(rhs.updatedAt), left != right {
+      return left > right
+    }
     if lhs.version != rhs.version { return lhs.version > rhs.version }
     return lhs.id < rhs.id
   }

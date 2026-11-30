@@ -100,3 +100,71 @@ public enum BusinessDate {
     return f.string(from: date)
   }
 }
+
+/// A versioned write in an ordered local intent.
+public struct BatchWrite: Codable, Equatable, Sendable {
+  public enum Action: String, Codable, Sendable {
+    case put, patch, delete
+  }
+
+  public let type: String
+  public let id: String
+  public let baseVersion: Int
+  public let action: Action
+  public let data: [String: JSONValue]?
+
+  public init(type: String, id: String, baseVersion: Int, action: Action, data: [String: JSONValue]? = nil) {
+    self.type = type
+    self.id = id
+    self.baseVersion = baseVersion
+    self.action = action
+    self.data = data
+  }
+}
+
+extension Command {
+  /// Grouped outbox actions have a prefix so older clients cannot send them as single writes.
+  var writeAction: String {
+    action.hasPrefix("batch-") ? String(action.dropFirst("batch-".count)) : action
+  }
+}
+
+extension BatchCommand.Member {
+  /// Use the action stored in the outbox for both sending and receipt recovery.
+  init(queued command: Command) {
+    entityId = command.entityId
+    entityType = command.entityType
+    baseVersion = command.baseVersion
+    action = command.writeAction
+    data = command.data
+    occurredAt = command.occurredAt
+  }
+}
+
+/// UTC civil arithmetic for ISO day labels and Shanghai boundaries for business instants.
+enum CivilDay {
+  static let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+  static let utc: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    return calendar
+  }()
+  private static let format = Date.ISO8601FormatStyle.iso8601.year().month().day().dateSeparator(.dash)
+
+  static func date(_ day: String) -> Date? {
+    guard day.utf8.count == 10, let date = try? format.parse(day),
+      format.format(date) == day else { return nil }
+    return date
+  }
+
+  static func label(_ date: Date) -> String { format.format(date) }
+
+  static func shanghaiBounds(_ day: String) -> DateInterval? {
+    guard let date = date(day) else { return nil }
+    var calendar = utc
+    calendar.timeZone = shanghai
+    let parts = utc.dateComponents([.year, .month, .day], from: date)
+    guard let local = calendar.date(from: parts) else { return nil }
+    return calendar.dateInterval(of: .day, for: local)
+  }
+}

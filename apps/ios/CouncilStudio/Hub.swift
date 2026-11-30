@@ -5,7 +5,8 @@ import SwiftUI
 
 struct ShortcutsScreen: View {
   @Environment(Studio.self) private var studio
-  @AppStorage("studio-shortcuts") private var stored = "practice,expenses,chronicle,habits,tasks,achievements,checklists"
+  @AppStorage("studio-shortcuts") private var stored = "focus,schedule,practice,expenses,chronicle,habits,tasks,achievements,checklists"
+  @AppStorage("studio-shortcuts-focus-schedule-migrated") private var migrated = false
   @State private var editing = false
   var keys: [Feature] {
     stored.split(separator: ",")
@@ -36,11 +37,26 @@ struct ShortcutsScreen: View {
     .navigationTitle("快捷入口").toolbarBackground(Ink.bg, for: .navigationBar)
     .toolbar { Button("编辑") { editing = true } }
     .sheet(isPresented: $editing) { ShortcutEditor(stored: $stored) }
+    .onAppear {
+      guard !migrated else { return }
+      migrated = true
+      var list = stored.split(separator: ",").map(String.init)
+      for key in ["schedule", "focus"] where !list.contains(key) {
+        list.insert(key, at: 0)
+      }
+      stored = list.joined(separator: ",")
+    }
   }
   /// One live fact per tile, so the grid is also a glance.
   func glance(_ feature: Feature) -> String {
     let today = Day.today
     switch feature {
+    case .focus:
+      let active = studio.all("focus").filter { $0.text("status", "active") == "active" }.count
+      return "\(active) 项在手焦点"
+    case .schedule:
+      let count = CalendarEventRules.expand(events: studio.all("calendarEvent"), rangeStart: today, rangeEnd: today).count
+      return "今日 \(count) 项日程"
     case .expenses:
       return "今日 " + Money.format(FinanceRules.total(studio.all("expense").filter { $0.text("day") == today }, month: String(today.prefix(7)), basis: .actual, asOf: today))
     case .practice:

@@ -2,10 +2,12 @@ import CouncilCore
 import SwiftUI
 
 enum TodayCard: String, CaseIterable, Identifiable {
-  case now, chronicle, pair, tasks, next, habits, days, metrics
+  case focus, schedule, now, chronicle, pair, tasks, next, habits, days, metrics
   var id: String { rawValue }
   var name: String {
     switch self {
+    case .focus: "当下焦点"
+    case .schedule: "今日时间线"
     case .now: "此刻推进"
     case .chronicle: "今天发生的事"
     case .pair: "花销与积累"
@@ -19,7 +21,7 @@ enum TodayCard: String, CaseIterable, Identifiable {
 }
 
 enum Capture: String, Identifiable {
-  case chronicle, idea, raw, expense, task
+  case chronicle, idea, raw, expense, task, event
   var id: String { rawValue }
 }
 
@@ -28,6 +30,7 @@ struct TodayScreen: View {
   var onOpen: (Feature) -> Void = { _ in }
   @AppStorage("studio-today-cards") private var layout = TodayCard.allCases.map(\.rawValue).joined(
     separator: ",")
+  @AppStorage("studio-today-cards-focus-schedule-v1") private var migratedCards = false
   @State private var capture: Capture?
   @State private var arranging = false
   var cards: [TodayCard] {
@@ -37,6 +40,8 @@ struct TodayScreen: View {
   }
   private func isCardEnabled(_ card: TodayCard) -> Bool {
     switch card {
+    case .focus: studio.isFeatureEnabled(.focus)
+    case .schedule: studio.isFeatureEnabled(.schedule)
     case .now: studio.isFeatureEnabled(.practice)
     case .chronicle: studio.isFeatureEnabled(.chronicle)
     case .pair: studio.isFeatureEnabled(.expenses) || studio.isFeatureEnabled(.practice)
@@ -52,6 +57,8 @@ struct TodayScreen: View {
       ForEach(cards) { card in
         Group {
         switch card {
+        case .focus: TodayFocusCard(onOpen: { onOpen(.focus) })
+        case .schedule: TodayScheduleCard(onOpen: { onOpen(.schedule) })
         case .now: NowCard(onOpen: { onOpen(.practice) })
         case .chronicle: ChronicleCard(capture: $capture, onOpen: { onOpen(.chronicle) })
         case .pair: PairCards(capture: $capture, onOpen: onOpen)
@@ -65,6 +72,15 @@ struct TodayScreen: View {
       }
     }
     .refreshable { await studio.sync() }
+    .onAppear {
+      guard !migratedCards else { return }
+      migratedCards = true
+      var list = layout.split(separator: ",").map(String.init)
+      for key in ["schedule", "focus"] where !list.contains(key) {
+        list.insert(key, at: 0)
+      }
+      layout = list.joined(separator: ",")
+    }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button {
@@ -75,6 +91,9 @@ struct TodayScreen: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
+          if studio.isFeatureEnabled(.schedule) {
+            Button("添加日程", systemImage: "calendar.badge.plus") { capture = .event }
+          }
           if studio.isFeatureEnabled(.chronicle) {
             Button("记一件事", systemImage: "book.closed") { capture = .chronicle }
           }
@@ -100,6 +119,7 @@ struct TodayScreen: View {
       switch kind {
       case .expense: ExpenseSheet(record: nil)
       case .task: TaskSheet(record: nil)
+      case .event: CalendarEventEditorSheet(initialDay: Day.today, initialStartTime: nil, editingOccurrence: nil)
       case .chronicle: QuickNoteSheet(kind: .chronicle)
       case .idea: QuickNoteSheet(kind: .idea)
       case .raw: QuickNoteSheet(kind: .raw)

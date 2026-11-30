@@ -48,8 +48,10 @@ struct RecoveryIntents {
         if anchor.batchId == nil {
           command = try? decoder.decode(Command.self, from: anchor.data)
           command?.scope = scope
-        } else if let commands = try? members.map({ try decoder.decode(Command.self, from: $0.data) }) {
-          batch = BatchCommand(operationId: id, commands: commands.map(BatchCommand.Member.init), scope: scope)
+        } else if let commands = try? members.map({
+          BatchCommand.Member(queued: try decoder.decode(Command.self, from: $0.data))
+        }) {
+          batch = BatchCommand(operationId: id, commands: commands, scope: scope)
         }
       }
       guard command != nil || batch != nil || candidate != nil else { return nil }

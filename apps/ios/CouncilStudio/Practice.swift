@@ -10,6 +10,7 @@ struct PracticeScreen: View {
   @State private var eventId = ""
   @State private var problemId = ""
   @State private var solutionId = ""
+  @State private var focusId = ""
   @State private var tab = "progress"
   @State private var month = String(Day.today.prefix(7))
   @State private var generalDraft = ""
@@ -48,6 +49,8 @@ struct PracticeScreen: View {
   var problem: Record? { problems.first { $0.id == problemId } }
   var solutions: [Record] { studio.all("solution") }
   var solution: Record? { solutions.first { $0.id == solutionId && $0.text("problemId") == problemId } }
+  var activeFocuses: [Record] { studio.all("focus").filter { $0.text("status", "active") == "active" } }
+  var selectedFocus: Record? { activeFocuses.first { $0.id == focusId } }
   var sessions: [Record] { studio.all("session").filter { $0.text("domainId") == domain?.id } }
 
   var body: some View {
@@ -146,7 +149,7 @@ struct PracticeScreen: View {
     }
     .sheet(isPresented: $manual) {
       if let domain {
-        ManualSessionSheet(domain: domain, activity: eventActivity, problem: problem, solution: solution, event: event)
+        ManualSessionSheet(domain: domain, activity: eventActivity, problem: problem, solution: solution, event: event, focus: selectedFocus)
       }
     }
   }
@@ -175,7 +178,7 @@ struct PracticeScreen: View {
             }
             Spacer()
             Button {
-              Task { await studio.start(domain: domain, activity: eventActivity, problem: problem, solution: solution, event: event) }
+              Task { await studio.start(domain: domain, activity: eventActivity, problem: problem, solution: solution, event: event, focus: selectedFocus) }
             } label: {
               Image(systemName: "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
                 .frame(width: 60, height: 60).background(Ink.text, in: Circle())
@@ -228,6 +231,16 @@ struct PracticeScreen: View {
                 }
               } label: {
                 scopeChip(solution?.title ?? "方案", on: solution != nil)
+              }
+            }
+            if !activeFocuses.isEmpty {
+              Menu {
+                Button("不关联焦点") { focusId = "" }
+                ForEach(activeFocuses) { f in
+                  Button(f.title) { focusId = f.id }
+                }
+              } label: {
+                scopeChip(selectedFocus?.title ?? "焦点", on: selectedFocus != nil)
               }
             }
           }
@@ -331,6 +344,7 @@ struct PracticeScreen: View {
     if let eventActivity { data["activityId"] = .string(eventActivity.id) }
     if let problem { data["problemId"] = .string(problem.id) }
     if let solution { data["solutionId"] = .string(solution.id) }
+    if let selectedFocus { data["focusId"] = .string(selectedFocus.id) }
     Task { if await studio.save("progress", data) != nil, draft.wrappedValue == body { draft.wrappedValue = "" } }
   }
 
@@ -571,6 +585,7 @@ struct ManualSessionSheet: View {
   let problem: Record?
   let solution: Record?
   var event: Record? = nil
+  var focus: Record? = nil
   @State private var title = ""
   @State private var day = Date()
   @State private var minutes = 30.0
@@ -612,6 +627,7 @@ struct ManualSessionSheet: View {
             if let activity { data["activityId"] = .string(activity.id) }
             if let problem { data["problemId"] = .string(problem.id) }
             if let solution { data["solutionId"] = .string(solution.id) }
+            if let focus { data["focusId"] = .string(focus.id) }
             Task { if await studio.save("session", data) != nil { dismiss() } }
           }.fontWeight(.semibold)
         }

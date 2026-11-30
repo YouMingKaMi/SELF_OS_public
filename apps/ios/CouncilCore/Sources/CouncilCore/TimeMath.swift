@@ -20,26 +20,46 @@ public enum TimeMath {
     let recorded = elapsed.isFinite ? max(0, elapsed) : 0
     if session.flag("manual") { return ([], recorded, recorded, 0) }
 
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let whole = ISO8601DateFormatter()
-    func parse(_ text: String) -> Date? { iso.date(from: text) ?? whole.date(from: text) }
     var ranges = (session.data["segments"]?.strings ?? []).compactMap { segment -> Interval? in
       let parts = segment.split(separator: "/")
-      guard parts.count == 2, let start = parse(String(parts[0])),
-        let end = parse(String(parts[1])), end > start else { return nil }
+      guard parts.count == 2, let start = instant(String(parts[0])),
+        let end = instant(String(parts[1])), end > start else { return nil }
       return Interval(start: start, end: end)
     }
     let closed = ranges.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
     let remainder = recorded - closed
     let unlocated = remainder > 0.001 ? remainder : 0
     var running = 0.0
-    if session.text("status") == "running", let start = parse(session.text("runningSince")), now > start {
+    if session.text("status") == "running", let start = instant(session.text("runningSince")), now > start {
       ranges.append(Interval(start: start, end: now))
       running = now.timeIntervalSince(start)
     }
     return (ranges, closed + unlocated + running, 0, unlocated)
   }
+  private static let iso = Date.ISO8601FormatStyle.iso8601
+  private static let fractionalISO = iso.time(includingFractionalSeconds: true)
+
+  static func instant(_ timestamp: String) -> Date? {
+    (try? fractionalISO.parse(timestamp)) ?? (try? iso.parse(timestamp))
+  }
+
+  static func intervals(_ session: Record, now: Date) -> [Interval] {
+    sessionTime(session, now: now).ranges
+  }
+
+  static func latestActivity(_ session: Record, now: Date) -> Date? {
+    guard session.text("status") != "cancelled" else { return nil }
+    let time = sessionTime(session, now: now)
+    let endpoints = time.ranges.map(\.end) + [
+      instant(session.text("endedAt")), instant(session.text("startedAt")),
+      instant(session.text("runningSince")),
+    ].compactMap { $0 }
+    if let latest = endpoints.lazy.filter({ $0 <= now }).max() { return latest }
+    guard time.total > 0, let start = CivilDay.shanghaiBounds(session.text("day"))?.start,
+      start <= now else { return nil }
+    return start
+  }
+
   public static func elapsed(_ session: Record, now: Date) -> Double {
     sessionTime(session, now: now).total
   }

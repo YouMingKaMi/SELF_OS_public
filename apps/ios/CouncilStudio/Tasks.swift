@@ -525,6 +525,11 @@ struct TasksScreen: View {
               if let listName, !listName.isEmpty { Text(listName).lineLimit(1) }
               let schedule = TaskRules.schedule(task)
               if schedule.kind != "unscheduled" { Text(taskScheduleText(task)).lineLimit(1) }
+              let dur = Int(task.number("scheduleDuration"))
+              if dur > 0 { Text("· \(ScheduleClock.durationLabel(dur))").monospacedDigit().fixedSize() }
+              if let focusTitle = studio.record(task.text("focusId"), in: "focus")?.title, !focusTitle.isEmpty {
+                Text("◎ \(focusTitle)").lineLimit(1)
+              }
               if !blockers.isEmpty { Text("↳ 等 \(blockers.count) 项").fixedSize() }
               if !done && !dropped && blockers.isEmpty && unlocks > 0 { Text("↪ 解锁 \(unlocks) 项").foregroundStyle(Ink.live).fixedSize() }
             }.font(Ink.meta).foregroundStyle(Ink.text3)
@@ -565,10 +570,13 @@ struct TaskSheet: View {
   @Environment(\.dismiss) private var dismiss
   let record: Record?
   var initialListID = ""
+  var initialFocusID = ""
   var onComplete: ((Record) async -> Bool)? = nil
   @State private var title = ""
   @State private var note = ""
   @State private var listID = ""
+  @State private var focusID = ""
+  @State private var duration = 0
   @State private var kind = "unscheduled"
   @State private var date = Date()
   @State private var end = Date()
@@ -581,6 +589,10 @@ struct TaskSheet: View {
   var body: some View {
     let all = studio.all("task")
     let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    let focuses = studio.all("focus").filter {
+      let s = $0.text("status", "active")
+      return s == "active" || s == "paused" || $0.id == focusID
+    }
     NavigationStack {
       Form {
         Section {
@@ -606,9 +618,24 @@ struct TaskSheet: View {
           if kind == "range" {
             DatePicker("结束", selection: $end, in: date..., displayedComponents: .date)
           }
+          Picker("预计耗时", selection: $duration) {
+            Text("不设置").tag(0)
+            Text("15 分钟").tag(15)
+            Text("30 分钟").tag(30)
+            Text("45 分钟").tag(45)
+            Text("1 小时").tag(60)
+            Text("1.5 小时").tag(90)
+            Text("2 小时").tag(120)
+          }
           Picker("所属清单", selection: $listID) {
             Text("不归类").tag("")
             ForEach(studio.all("taskList")) { Text($0.title).tag($0.id) }
+          }
+          if !focuses.isEmpty {
+            Picker("所属当下焦点", selection: $focusID) {
+              Text("不关联焦点").tag("")
+              ForEach(focuses) { Text($0.title).tag($0.id) }
+            }
           }
         }.listRowBackground(Ink.raised)
         Section("前置任务") {
@@ -652,10 +679,13 @@ struct TaskSheet: View {
       }
       .onAppear {
         listID = initialListID
+        focusID = initialFocusID
         guard let record else { return }
         title = record.title
         note = record.text("note")
         listID = record.text("listId")
+        focusID = record.text("focusId")
+        duration = Int(record.number("scheduleDuration"))
         prerequisites = TaskRules.prerequisites(record)
         let s = TaskRules.schedule(record)
         kind = s.kind
@@ -709,6 +739,8 @@ struct TaskSheet: View {
       defer { saving = false }
       if await studio.task(record, record == nil ? "create" : "schedule", title: title, schedule: schedule,
         fields: ["note": .string(note), "listId": .string(listID),
+          "focusId": focusID.isEmpty ? .null : .string(focusID),
+          "scheduleDuration": duration > 0 ? .number(Double(duration)) : .null,
           "scheduleTime": .string(scheduleClock),
           "prerequisiteIds": .array(prerequisites.map(JSONValue.string))]) { dismiss() }
     }

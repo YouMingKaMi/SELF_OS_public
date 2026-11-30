@@ -312,31 +312,36 @@ public actor CouncilStore {
     return id
   }
   public func putTogether(_ writes: [BatchPut]) throws {
-    guard (2...BatchCommand.maximum).contains(writes.count),
-      Set(writes.map { $0.id.lowercased() }).count == writes.count
-    else { throw StoreError.invalidBatch }
-    try database.write { db in
-      let batchId = UUID().uuidString.lowercased()
-      for write in writes {
-        let current = try Self.fetchOne(db, type: write.type, id: write.id)
-        guard (current?.version ?? 0) == write.version else { throw StoreError.editChanged }
-        try Self.enqueue(db, type: write.type, id: write.id, action: "put",
-          data: write.data, batchId: batchId)
-      }
-    }
+    guard (2...BatchCommand.maximum).contains(writes.count) else { throw StoreError.invalidBatch }
+    try commitTogether(writes.map {
+      BatchWrite(type: $0.type, id: $0.id, baseVersion: $0.version, action: .put, data: $0.data)
+    })
   }
 
   public func removeTogether(_ records: [Record]) throws {
-    guard (2...BatchCommand.maximum).contains(records.count),
-      Set(records.map { $0.id.lowercased() }).count == records.count
+    guard (2...BatchCommand.maximum).contains(records.count) else { throw StoreError.invalidBatch }
+    try commitTogether(records.map {
+      BatchWrite(type: $0.type, id: $0.id, baseVersion: $0.version, action: .delete)
+    })
+  }
+
+  /// Commit a plan against the current local versions, in dependency order.
+  /// An empty plan is a no-op. A one-member plan uses the single-command endpoint.
+  public func commitTogether(_ writes: [BatchWrite]) throws {
+    guard !writes.isEmpty else { return }
+    guard writes.count <= BatchCommand.maximum,
+      Set(writes.map { $0.id.lowercased() }).count == writes.count,
+      writes.allSatisfy({ ($0.action == .delete) == ($0.data == nil) })
     else { throw StoreError.invalidBatch }
     try database.write { db in
-      let batchId = UUID().uuidString.lowercased()
-      for record in records {
-        guard let current = try Self.fetchOne(db, type: record.type, id: record.id),
-          !current.deleted, current.version == record.version else { throw StoreError.editChanged }
-        try Self.enqueue(db, type: record.type, id: record.id, action: "delete",
-          data: nil, batchId: batchId)
+      let batchId = writes.count > 1 ? UUID().uuidString.lowercased() : nil
+      for write in writes {
+        let current = try Self.fetchOne(db, type: write.type, id: write.id)
+        guard (current?.version ?? 0) == write.baseVersion,
+          write.action == .put || current?.deleted == false
+        else { throw StoreError.editChanged }
+        try Self.enqueue(db, type: write.type, id: write.id, action: write.action.rawValue,
+          data: write.data, batchId: batchId)
       }
     }
   }
@@ -445,7 +450,8 @@ public actor CouncilStore {
 
   private static func project(_ current: Record?, _ command: Command) -> Record {
     var data = command.data ?? current?.data ?? [:]
-    if command.action == "patch" {
+    let action = command.writeAction
+    if action == "patch" {
       data = current?.data ?? [:]
       for (key, value) in command.data ?? [:] {
         data[key] = value == .null ? nil : value
@@ -453,7 +459,7 @@ public actor CouncilStore {
     }
     return Record(
       id: command.entityId, type: command.entityType, version: (current?.version ?? 0) + 1,
-      data: data, deleted: ["delete", "batch-delete"].contains(command.action),
+      data: data, deleted: action == "delete",
       updatedAt: command.occurredAt)
   }
 
@@ -709,8 +715,13 @@ public actor CouncilStore {
       try rebuild(db, type: type, id: entityId)
       if keepLocal {
         let command = try decoder.decode(Command.self, from: member["payload"])
+        if command.writeAction == "patch" {
+          guard try fetchOne(db, type: type, id: entityId)?.deleted == false else {
+            throw StoreError.recordRemoved
+          }
+        }
         try enqueue(db, type: type, id: entityId,
-          action: command.action == "batch-delete" ? "delete" : "put", data: command.data, batchId: nextId)
+          action: command.writeAction, data: command.data, batchId: nextId)
       }
     }
   }

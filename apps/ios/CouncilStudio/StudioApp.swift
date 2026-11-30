@@ -49,13 +49,15 @@ import UIKit
 
 /// Every feature, where it lives and how it looks in lists.
 enum Feature: String, CaseIterable, Identifiable, Hashable {
-  case practice, tasks, achievements, habits, ideas, reading, checklists, thoughts
+  case focus, schedule, practice, tasks, achievements, habits, ideas, reading, checklists, thoughts
   case expenses, treasury, freedom
   case chronicle, memoir, storage, raw, monthly, metrics, days
   case notes
   var id: String { rawValue }
   var name: String {
     switch self {
+    case .focus: "当下焦点"
+    case .schedule: "日程"
     case .practice: "个人推进台"
     case .tasks: "任务"
     case .achievements: "成就"
@@ -79,6 +81,8 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   }
   var symbol: String {
     switch self {
+    case .focus: "target"
+    case .schedule: "calendar.day.timeline.left"
     case .practice: "scope"
     case .tasks: "checklist"
     case .achievements: "trophy"
@@ -102,7 +106,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   }
   var department: String {
     switch self {
-    case .practice, .tasks, .achievements, .ideas, .reading, .checklists: "执行部"
+    case .focus, .schedule, .practice, .tasks, .achievements, .ideas, .reading, .checklists: "执行部"
     case .expenses, .treasury, .freedom: "财政部"
     case .chronicle, .memoir, .storage, .raw, .monthly, .metrics, .days, .thoughts, .habits: "档案库"
     case .notes: "中科院"
@@ -110,6 +114,8 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   }
   @MainActor @ViewBuilder var screen: some View {
     switch self {
+    case .focus: FocusScreen()
+    case .schedule: ScheduleScreen()
     case .practice: PracticeScreen()
     case .tasks: TasksScreen()
     case .achievements: AchievementsScreen()

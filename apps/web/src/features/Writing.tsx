@@ -654,9 +654,80 @@ function JournalTransferModal({
     </div>
   );
 }
+type ReadScale = "compact" | "comfort" | "large";
+type PreviewMode = "write" | "split" | "preview";
+
+const READ_SCALES: readonly { key: ReadScale; label: string; tip: string }[] = [
+  { key: "compact", label: "小", tip: "精致阅读（15px）" },
+  { key: "comfort", label: "舒", tip: "舒朗阅读（16.5px · 推荐）" },
+  { key: "large", label: "大", tip: "大字畅读（18px · 类公众号）" },
+];
+
+type ArticleHeading = { index: number; level: 1 | 2 | 3; text: string };
+type ArticleHighlight = { index: number; text: string; needle: string };
+
+function analyzeArticle(body: string): {
+  chars: number;
+  paragraphs: number;
+  readMinutes: number;
+  headings: ArticleHeading[];
+  highlights: ArticleHighlight[];
+} {
+  const chars = body.replace(/\s+/g, "").length;
+  const paragraphs = body
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean).length;
+  const readMinutes = Math.max(1, Math.ceil(chars / 400));
+  const headings: ArticleHeading[] = [];
+  const highlights: ArticleHighlight[] = [];
+  const seenHighlights = new Set<string>();
+  let inCode = false;
+
+  for (const rawLine of body.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode || !trimmed) continue;
+    const h = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (h) {
+      const clean = h[2]
+        .replace(/\*\*|__|~~|`/g, "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .trim();
+      if (clean) {
+        headings.push({
+          index: headings.length,
+          level: h[1].length as 1 | 2 | 3,
+          text: clean,
+        });
+      }
+      continue;
+    }
+    if (highlights.length < 8) {
+      const boldRe = /\*\*([^*\n]{6,140})\*\*/g;
+      let m: RegExpExecArray | null;
+      while ((m = boldRe.exec(trimmed)) !== null && highlights.length < 8) {
+        const clean = m[1].replace(/`/g, "").trim();
+        if (clean.length < 6 || seenHighlights.has(clean)) continue;
+        seenHighlights.add(clean);
+        highlights.push({
+          index: highlights.length,
+          text: clean.length > 52 ? clean.slice(0, 51) + "…" : clean,
+          needle: clean,
+        });
+      }
+    }
+  }
+  return { chars, paragraphs, readMinutes, headings, highlights };
+}
+
 export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   const { entities } = useEntities("document");
   const { entities: domains } = useEntities("domain");
+  const editorial = kind === "thought" || kind === "monthly";
   const [selected, setSelected] = usePreference<string | undefined>(
     "selected-doc-" + kind,
     undefined,
@@ -667,20 +738,34 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     false,
   );
   const [newMode, setNewMode] = usePreference("document-new-" + kind, false);
+  const [readScale, setReadScale] = usePreference<ReadScale>(
+    "doc-read-scale",
+    "comfort",
+  );
+  const [indexHidden, setIndexHidden] = usePreference(
+    "doc-index-hidden-" + kind,
+    false,
+  );
+  const [railHidden, setRailHidden] = usePreference("doc-rail-hidden", false);
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("write");
   const [copied, setCopied] = useState(false);
   const [persistenceError, setPersistenceError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [narrowPane, setNarrowPane] = useState(false);
+  const [paneWidth, setPaneWidth] = useState(0);
+  const [readProgress, setReadProgress] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [peekingId, setPeekingId] = useState<string>();
   const stageRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const articleRef = useRef<HTMLElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const node = stageRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const host = (node.closest(".workspace-pane") as HTMLElement | null) ?? node;
-    const syncWidth = (w: number) => setNarrowPane(w > 0 && w <= 820);
+    const syncWidth = (w: number) => setPaneWidth(Math.round(w));
     syncWidth(host.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? host.getBoundingClientRect().width;
@@ -690,8 +775,18 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     return () => observer.disconnect();
   }, []);
 
-  const collapseIndex = (kind === "monthly" && editing) || narrowPane;
+  const narrowPane = paneWidth > 0 && paneWidth <= 820;
+  const collapseIndex =
+    (editorial && editing) ||
+    narrowPane ||
+    (editorial && !editing && indexHidden);
   const focusEditor = editing && collapseIndex;
+  const canSplitPreview = editorial && editing && (paneWidth === 0 || paneWidth >= 960);
+  const activePreview: PreviewMode = !editing
+    ? "write"
+    : previewMode === "split" && !canSplitPreview
+      ? "preview"
+      : previewMode;
 
   useEffect(() => {
     if (!collapseIndex) {
@@ -699,6 +794,10 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
       setPeekingId(undefined);
     }
   }, [collapseIndex]);
+
+  useEffect(() => {
+    if (!editing) setPreviewMode("write");
+  }, [editing]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -861,6 +960,138 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
       </>
     );
   }
+  const currentBody = str(current, "body");
+  const draftBody = String(draft.body ?? "");
+  const analysis = useMemo(
+    () => analyzeArticle(editing ? draftBody : currentBody),
+    [editing, draftBody, currentBody],
+  );
+  const currentIdx = current ? allDocuments.findIndex((e) => e.id === current.id) : -1;
+  const prevDoc = currentIdx > 0 ? allDocuments[currentIdx - 1] : undefined;
+  const nextDoc =
+    currentIdx >= 0 && currentIdx < allDocuments.length - 1
+      ? allDocuments[currentIdx + 1]
+      : undefined;
+
+  const canShowRail =
+    editorial &&
+    !editing &&
+    Boolean(current) &&
+    !narrowPane &&
+    (paneWidth === 0 || (collapseIndex ? paneWidth >= 860 : paneWidth >= 1080));
+  const showRail = canShowRail && !railHidden;
+
+  useEffect(() => {
+    setReadProgress(0);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [current?.id, editing]);
+
+  function onEditorialScroll(event: React.UIEvent<HTMLDivElement>) {
+    const el = event.currentTarget;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 4) {
+      setReadProgress(0);
+      return;
+    }
+    setReadProgress(Math.max(0, Math.min(100, Math.round((el.scrollTop / max) * 100))));
+  }
+
+  function flashNode(target: Element | null | undefined) {
+    if (!(target instanceof HTMLElement)) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.remove("editorial-flash");
+    void target.offsetWidth;
+    target.classList.add("editorial-flash");
+    window.setTimeout(() => target.classList.remove("editorial-flash"), 1400);
+  }
+
+  function jumpToHeading(index: number) {
+    const nodes = articleRef.current?.querySelectorAll("h1, h2, h3");
+    flashNode(nodes?.[index]);
+  }
+
+  function jumpToHighlight(needle: string) {
+    const strongs = articleRef.current?.querySelectorAll("strong");
+    if (!strongs) return;
+    for (const node of strongs) {
+      const text = node.textContent?.trim() ?? "";
+      if (text === needle || text.includes(needle) || needle.includes(text)) {
+        flashNode(node.closest("p, li, blockquote") ?? node);
+        return;
+      }
+    }
+  }
+
+  function applyMarkdown(action: "h2" | "bold" | "quote" | "list" | "hr") {
+    const el = editorRef.current;
+    const value = draftBody;
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? value.length;
+    const selectedText = value.slice(start, end);
+    let next = value;
+    let selStart = start;
+    let selEnd = end;
+
+    if (action === "bold") {
+      if (selectedText) {
+        const unwrapped =
+          selectedText.startsWith("**") && selectedText.endsWith("**") && selectedText.length > 4
+            ? selectedText.slice(2, -2)
+            : `**${selectedText}**`;
+        next = value.slice(0, start) + unwrapped + value.slice(end);
+        selStart = start;
+        selEnd = start + unwrapped.length;
+      } else {
+        const insert = "**重点句**";
+        next = value.slice(0, start) + insert + value.slice(end);
+        selStart = start + 2;
+        selEnd = start + 5;
+      }
+    } else if (action === "h2" || action === "quote" || action === "list") {
+      const prefix = action === "h2" ? "## " : action === "quote" ? "> " : "- ";
+      const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const chunk = value.slice(lineStart, end);
+      const replaced = chunk
+        ? chunk
+            .split("\n")
+            .map((line) => (line.startsWith(prefix) ? line.slice(prefix.length) : prefix + line))
+            .join("\n")
+        : prefix;
+      next = value.slice(0, lineStart) + replaced + value.slice(end);
+      selStart = lineStart + replaced.length;
+      selEnd = selStart;
+    } else if (action === "hr") {
+      const insert = (start > 0 && value[start - 1] !== "\n" ? "\n\n" : "\n") + "---\n\n";
+      next = value.slice(0, start) + insert + value.slice(end);
+      selStart = start + insert.length;
+      selEnd = selStart;
+    }
+
+    setDraft({ ...draft, body: next });
+    window.requestAnimationFrame(() => {
+      if (!editorRef.current) return;
+      editorRef.current.focus();
+      editorRef.current.setSelectionRange(selStart, selEnd);
+    });
+  }
+
+  const readScaleControl = editorial && (
+    <div className="editorial-scale-group" role="group" aria-label="阅读字号">
+      {READ_SCALES.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          title={item.tip}
+          aria-pressed={readScale === item.key}
+          className={readScale === item.key ? "active" : ""}
+          onClick={() => setReadScale(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+
   const indexDrawerTrigger = allDocuments.length > 0 && (
     <button
       type="button"
@@ -900,6 +1131,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
       ref={stageRef}
       className={
         "documents-stage" +
+        (editorial ? " editorial-stage" : "") +
         (collapseIndex ? " collapsed-index" : "") +
         (focusEditor ? " focus-writing" : "")
       }
@@ -945,6 +1177,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
       <div
         className={
           "columns reader documents" +
+          (editorial ? " editorial-docs" : "") +
           (collapseIndex ? " single-pane" : "")
         }
       >
@@ -952,28 +1185,76 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
         <Panel
           className="document-index"
           title={indexTitle}
-          aside={<small>{list.length} 篇</small>}
+          aside={
+            <div className="document-index-aside">
+              <small>{list.length} 篇</small>
+              {editorial && !narrowPane && (
+                <button
+                  type="button"
+                  className="ghost doc-index-fold"
+                  title="收起左侧列表，扩大阅读视野"
+                  aria-label="收起文章列表"
+                  onClick={() => setIndexHidden(true)}
+                >
+                  <Icon name="chevron-left" size={14} />
+                </button>
+              )}
+            </div>
+          }
         >
           {renderArticleList(false)}
         </Panel>
         )}
         {mobileDetail.showDetail && (
         <Panel
-          className={"document-paper" + (focusEditor ? " writing-focus" : "")}
+          className={
+            "document-paper" +
+            (editorial ? ` editorial-paper scale-${readScale}` : "") +
+            (focusEditor ? " writing-focus" : "") +
+            (editorial && editing && activePreview === "split" ? " split-preview" : "")
+          }
           title={
             editing
               ? newMode
                 ? kind === "monthly"
                   ? "写月报"
-                  : "新建文章"
+                  : kind === "thought"
+                    ? "写思考"
+                    : "新建文章"
                 : kind === "monthly"
                   ? "编辑月报"
-                  : "编辑文章"
-              : str(current, "title", "选择一篇文章")
+                  : kind === "thought"
+                    ? "编辑思考"
+                    : "编辑文章"
+              : editorial && current
+                ? title
+                : str(current, "title", "选择一篇文章")
           }
           aside={
             <div className="document-paper-actions">
               {collapseIndex && indexDrawerTrigger}
+              {editorial && !editing && indexHidden && !narrowPane && (
+                <button
+                  type="button"
+                  className="ghost"
+                  title="固定显示左侧文章列表"
+                  onClick={() => setIndexHidden(false)}
+                >
+                  展开列表
+                </button>
+              )}
+              {editorial && current && !editing && readScaleControl}
+              {canShowRail && (
+                <button
+                  type="button"
+                  className={"ghost doc-rail-toggle" + (showRail ? " active" : "")}
+                  title={showRail ? "隐藏伴读大纲栏" : "展开伴读大纲栏"}
+                  onClick={() => setRailHidden(!railHidden)}
+                >
+                  <Icon name="list" size={14} />
+                  <span>大纲</span>
+                </button>
+              )}
               {focusEditor && (
                 <>
                   <button
@@ -1025,146 +1306,453 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
           }
         >
           {editing ? (
-            <>
-              {(hasConflict || unknownBase || (!newMode && !current)) && (
-                <div role="status" className="editor-hint">
-                  {!current ? "这条记录已被移除，仍可复制草稿。"
-                    : unknownBase ? "这是旧版草稿，请先对照当前版本。"
-                      : "另一台设备修改了相同字段，请先对照当前版本。"}
-                  {current && (
-                    <details>
-                      <summary>查看当前同步版本</summary>
-                      <strong>{str(current, "title")}</strong>
-                      <pre className="editor-current-version">{str(current, "body")}</pre>
-                      <button onClick={() => persist(draftKey,
-                        savedDraft?.base
-                          ? applyPatch(current.data, fieldPatch(savedDraft.base.data, draft))
-                          : { ...current.data, ...draft },
-                        { version: current.version, data: current.data })}>
-                        保留草稿修改，从当前版本继续
-                      </button>
-                    </details>
-                  )}
-                </div>
-              )}
-              {anotherDraft && (
-                <button onClick={() => persist(draftKey, anotherDraft.data, anotherDraft.base)}>
-                  恢复其他窗口的草稿
-                </button>
-              )}
-              <input
-                aria-label="文章标题"
-                placeholder="文章标题"
-                className="article-title"
-                value={String(draft.title ?? "")}
-                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              />
-              <div className="document-metadata">
-                <input
-                  aria-label={kind === "monthly" ? "文章月份" : "文章日期"}
-                  type={kind === "monthly" ? "month" : "date"}
-                  value={String(
-                    draft[kind === "monthly" ? "month" : "day"] ?? "",
-                  )}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      [kind === "monthly" ? "month" : "day"]: e.target.value,
-                    })
-                  }
-                />
-                {kind === "note" && (
-                  <>
-                    <select
-                      aria-label="资料领域"
-                      value={String(draft.domainId ?? "")}
-                      onChange={(e) =>
-                        setDraft({ ...draft, domainId: e.target.value })
-                      }
-                    >
-                      <option value="">选择中科院领域</option>
-                      {domains.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {str(e, "name")}
-                        </option>
-                      ))}
-                    </select>
-                    {draft.domainId && (
-                      <select
-                        aria-label="内容来源"
-                        value={String(draft.source ?? "unknown")}
-                        onChange={(e) =>
-                          setDraft({ ...draft, source: e.target.value })
+            editorial ? (
+              <div className="editorial-edit-shell">
+                <div className="editorial-toolbar">
+                  <div className="editorial-fmt-group" role="group" aria-label="Markdown 格式">
+                    <button type="button" title="插入二级小标题" onClick={() => applyMarkdown("h2")}>
+                      H2
+                    </button>
+                    <button type="button" title="加粗选中文字 (⌘B)" onClick={() => applyMarkdown("bold")}>
+                      <strong>B</strong>
+                    </button>
+                    <button type="button" title="引用段落" onClick={() => applyMarkdown("quote")}>
+                      引用
+                    </button>
+                    <button type="button" title="无序列表" onClick={() => applyMarkdown("list")}>
+                      列表
+                    </button>
+                    <button type="button" title="插入分割线" onClick={() => applyMarkdown("hr")}>
+                      分割线
+                    </button>
+                  </div>
+                  <div className="editorial-toolbar-right">
+                    {readScaleControl}
+                    {canSplitPreview ? (
+                      <button
+                        type="button"
+                        className={"editorial-preview-btn" + (activePreview === "split" ? " active" : "")}
+                        onClick={() =>
+                          setPreviewMode((prev) => (prev === "split" ? "write" : "split"))
                         }
                       >
-                        <option value="unknown">来源未标注</option>
-                        <option value="original">个人原创</option>
-                        <option value="ai">AI 生成</option>
-                        <option value="assisted">AI 辅助</option>
-                        <option value="excerpt">摘录</option>
-                      </select>
+                        <Icon name="eye" size={14} />
+                        <span>{activePreview === "split" ? "退出对照" : "对照预览"}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={"editorial-preview-btn" + (activePreview === "preview" ? " active" : "")}
+                        onClick={() =>
+                          setPreviewMode((prev) => (prev === "preview" ? "write" : "preview"))
+                        }
+                      >
+                        <Icon name="eye" size={14} />
+                        <span>{activePreview === "preview" ? "继续写作" : "阅读预览"}</span>
+                      </button>
                     )}
-                  </>
+                  </div>
+                </div>
+                {(hasConflict || unknownBase || (!newMode && !current)) && (
+                  <div role="status" className="editor-hint editorial-alert-box">
+                    {!current ? "这条记录已被移除，仍可复制草稿。"
+                      : unknownBase ? "这是旧版草稿，请先对照当前版本。"
+                        : "另一台设备修改了相同字段，请先对照当前版本。"}
+                    {current && (
+                      <details>
+                        <summary>查看当前同步版本</summary>
+                        <strong>{str(current, "title")}</strong>
+                        <pre className="editor-current-version">{str(current, "body")}</pre>
+                        <button onClick={() => persist(draftKey,
+                          savedDraft?.base
+                            ? applyPatch(current.data, fieldPatch(savedDraft.base.data, draft))
+                            : { ...current.data, ...draft },
+                          { version: current.version, data: current.data })}>
+                          保留草稿修改，从当前版本继续
+                        </button>
+                      </details>
+                    )}
+                  </div>
                 )}
-                {focusEditor && (
-                  <>
-                    <span className="doc-meta-sep">·</span>
-                    <span className="doc-meta-hint">支持 Markdown · 草稿自动保存</span>
-                    <span className="doc-meta-count mono">{draftWordCount} 字</span>
-                  </>
+                {anotherDraft && (
+                  <button
+                    className="editorial-recover-btn"
+                    onClick={() => persist(draftKey, anotherDraft.data, anotherDraft.base)}
+                  >
+                    恢复其他窗口的草稿
+                  </button>
+                )}
+                <div
+                  className={
+                    "editorial-edit-workspace" +
+                    (activePreview === "split" ? " is-split" : "")
+                  }
+                >
+                  {activePreview !== "preview" && (
+                    <div className="editorial-edit-pane">
+                      <div className="editorial-edit-inner">
+                        <input
+                          aria-label="文章标题"
+                          placeholder={kind === "monthly" ? "例如：2026-11 · 月报" : "给这篇思考起个标题…"}
+                          className="article-title editorial-title-input"
+                          value={String(draft.title ?? "")}
+                          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                        />
+                        <div className="document-metadata editorial-edit-meta">
+                          <input
+                            aria-label={kind === "monthly" ? "文章月份" : "文章日期"}
+                            type={kind === "monthly" ? "month" : "date"}
+                            value={String(
+                              draft[kind === "monthly" ? "month" : "day"] ?? "",
+                            )}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                [kind === "monthly" ? "month" : "day"]: e.target.value,
+                              })
+                            }
+                          />
+                          <span className="doc-meta-sep">·</span>
+                          <span className="doc-meta-hint">支持 Markdown · 草稿自动保存</span>
+                          <span className="doc-meta-count mono">
+                            {analysis.chars} 字 · 约 {analysis.readMinutes} 分钟
+                          </span>
+                        </div>
+                        <textarea
+                          ref={editorRef}
+                          placeholder="从这里开始写… 选中文字点上方 B 或按 ⌘B 可加粗重点句"
+                          className="markdown-editor frameless editorial-editor"
+                          aria-label="文章正文"
+                          value={draftBody}
+                          onKeyDown={(event) => {
+                            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "b") {
+                              event.preventDefault();
+                              applyMarkdown("bold");
+                            } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+                              event.preventDefault();
+                              if (canSave && !saving) perform(save());
+                            }
+                          }}
+                          onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {activePreview !== "write" && (
+                    <div className="editorial-preview-pane" aria-label="实时排版预览">
+                      <div className="editorial-sheet editorial-preview-sheet">
+                        <h1 className="editorial-hero-title">
+                          {String(draft.title ?? "").trim() || "未命名文章"}
+                        </h1>
+                        <div className="editorial-hero-meta">
+                          <span className="editorial-preview-badge">实时阅读效果</span>
+                          <span className="mono">
+                            {String(draft[kind === "monthly" ? "month" : "day"] ?? "")}
+                          </span>
+                          <span>·</span>
+                          <span>{analysis.chars} 字</span>
+                          <span>·</span>
+                          <span>约 {analysis.readMinutes} 分钟阅读</span>
+                        </div>
+                        <article className="prose editorial-prose">
+                          {draftBody.trim() ? (
+                            <Markdown>{draftBody}</Markdown>
+                          ) : (
+                            <p className="editorial-preview-empty">在左侧输入文字，这里会同步呈现最终的阅读排版。</p>
+                          )}
+                        </article>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {persistenceError && (
+                  <div className="doc-persist-alert" role="alert">
+                    草稿无法写入本机存储，请先保存文章或复制正文。
+                  </div>
                 )}
               </div>
-              {!focusEditor && (
-                <p className="editor-hint">
-                  支持 Markdown · 正文草稿自动保存在此设备
-                </p>
-              )}
-              <textarea
-                placeholder="从这里开始写…"
-                className={"markdown-editor" + (focusEditor ? " frameless" : "")}
-                aria-label="文章正文"
-                value={String(draft.body ?? "")}
-                onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-              />
-              {!focusEditor ? (
-                <div className="form-actions">
-                  <button className="primary" disabled={saving || !canSave} onClick={() => perform(save())}>
-                    保存文章
-                  </button>
-                  <button onClick={() => setEditing(false)}>返回阅读</button>
-                  {persistenceError && <small role="alert">草稿无法写入本机存储，请先保存文章或复制正文。</small>}
-                </div>
-              ) : persistenceError ? (
-                <div className="doc-persist-alert" role="alert">
-                  草稿无法写入本机存储，请先保存文章或复制正文。
-                </div>
-              ) : null}
-            </>
-          ) : current ? (
-            <>
-              <div className="document-metadata">
-                <span className="mono">
-                  {str(current, kind === "monthly" ? "month" : "day")}
-                </span>
-                {kind === "note" && current.data.domainId && (
-                  <span>
-                    {str(
-                      domains.find((d) => d.id === current.data.domainId),
-                      "name",
+            ) : (
+              <>
+                {(hasConflict || unknownBase || (!newMode && !current)) && (
+                  <div role="status" className="editor-hint">
+                    {!current ? "这条记录已被移除，仍可复制草稿。"
+                      : unknownBase ? "这是旧版草稿，请先对照当前版本。"
+                        : "另一台设备修改了相同字段，请先对照当前版本。"}
+                    {current && (
+                      <details>
+                        <summary>查看当前同步版本</summary>
+                        <strong>{str(current, "title")}</strong>
+                        <pre className="editor-current-version">{str(current, "body")}</pre>
+                        <button onClick={() => persist(draftKey,
+                          savedDraft?.base
+                            ? applyPatch(current.data, fieldPatch(savedDraft.base.data, draft))
+                            : { ...current.data, ...draft },
+                          { version: current.version, data: current.data })}>
+                          保留草稿修改，从当前版本继续
+                        </button>
+                      </details>
                     )}
-                  </span>
+                  </div>
                 )}
-                {kind === "note" &&
-                  current.data.domainId &&
-                  current.data.source === "ai" && (
+                {anotherDraft && (
+                  <button onClick={() => persist(draftKey, anotherDraft.data, anotherDraft.base)}>
+                    恢复其他窗口的草稿
+                  </button>
+                )}
+                <input
+                  aria-label="文章标题"
+                  placeholder="文章标题"
+                  className="article-title"
+                  value={String(draft.title ?? "")}
+                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                />
+                <div className="document-metadata">
+                  <input
+                    aria-label="文章日期"
+                    type="date"
+                    value={String(draft.day ?? "")}
+                    onChange={(e) => setDraft({ ...draft, day: e.target.value })}
+                  />
+                  <select
+                    aria-label="资料领域"
+                    value={String(draft.domainId ?? "")}
+                    onChange={(e) => setDraft({ ...draft, domainId: e.target.value })}
+                  >
+                    <option value="">选择中科院领域</option>
+                    {domains.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {str(e, "name")}
+                      </option>
+                    ))}
+                  </select>
+                  {draft.domainId && (
+                    <select
+                      aria-label="内容来源"
+                      value={String(draft.source ?? "unknown")}
+                      onChange={(e) => setDraft({ ...draft, source: e.target.value })}
+                    >
+                      <option value="unknown">来源未标注</option>
+                      <option value="original">个人原创</option>
+                      <option value="ai">AI 生成</option>
+                      <option value="assisted">AI 辅助</option>
+                      <option value="excerpt">摘录</option>
+                    </select>
+                  )}
+                  {focusEditor && (
+                    <>
+                      <span className="doc-meta-sep">·</span>
+                      <span className="doc-meta-hint">支持 Markdown · 草稿自动保存</span>
+                      <span className="doc-meta-count mono">{draftWordCount} 字</span>
+                    </>
+                  )}
+                </div>
+                {!focusEditor && (
+                  <p className="editor-hint">
+                    支持 Markdown · 正文草稿自动保存在此设备
+                  </p>
+                )}
+                <textarea
+                  placeholder="从这里开始写…"
+                  className={"markdown-editor" + (focusEditor ? " frameless" : "")}
+                  aria-label="文章正文"
+                  value={draftBody}
+                  onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+                />
+                {!focusEditor ? (
+                  <div className="form-actions">
+                    <button className="primary" disabled={saving || !canSave} onClick={() => perform(save())}>
+                      保存文章
+                    </button>
+                    <button onClick={() => setEditing(false)}>返回阅读</button>
+                    {persistenceError && <small role="alert">草稿无法写入本机存储，请先保存文章或复制正文。</small>}
+                  </div>
+                ) : persistenceError ? (
+                  <div className="doc-persist-alert" role="alert">
+                    草稿无法写入本机存储，请先保存文章或复制正文。
+                  </div>
+                ) : null}
+              </>
+            )
+          ) : current ? (
+            editorial ? (
+              <div className={"editorial-read-shell" + (showRail ? " with-rail" : "")}>
+                <div className="editorial-progress-track" aria-hidden="true">
+                  <div
+                    className="editorial-progress-fill"
+                    style={{ width: `${readProgress}%` }}
+                  />
+                </div>
+                <div className="editorial-read-grid">
+                  <div
+                    ref={scrollRef}
+                    className="editorial-scroll"
+                    onScroll={onEditorialScroll}
+                  >
+                    <div className="editorial-sheet">
+                      <header className="editorial-hero">
+                        <h1 className="editorial-hero-title">{str(current, "title")}</h1>
+                        <div className="editorial-hero-meta">
+                          <span className="mono">
+                            {str(current, kind === "monthly" ? "month" : "day")}
+                          </span>
+                          <span>·</span>
+                          <span>{analysis.chars.toLocaleString("zh-CN")} 字</span>
+                          <span>·</span>
+                          <span>约 {analysis.readMinutes} 分钟阅读</span>
+                        </div>
+                      </header>
+                      <article ref={articleRef} className="prose editorial-prose">
+                        <Markdown>{currentBody}</Markdown>
+                      </article>
+                      {(prevDoc || nextDoc) && (
+                        <footer className="editorial-pager">
+                          {prevDoc ? (
+                            <button
+                              type="button"
+                              className="editorial-pager-btn"
+                              onClick={() => open(prevDoc)}
+                            >
+                              <small>较新一篇</small>
+                              <span>{str(prevDoc, "title")}</span>
+                            </button>
+                          ) : <span />}
+                          {nextDoc ? (
+                            <button
+                              type="button"
+                              className="editorial-pager-btn next"
+                              onClick={() => open(nextDoc)}
+                            >
+                              <small>较早一篇</small>
+                              <span>{str(nextDoc, "title")}</span>
+                            </button>
+                          ) : <span />}
+                        </footer>
+                      )}
+                    </div>
+                  </div>
+                  {showRail && (
+                    <aside className="editorial-rail" aria-label="文章大纲与要点">
+                      <section className="editorial-rail-block">
+                        <div className="editorial-rail-head">
+                          <span>阅读进度</span>
+                          <small className="mono">{readProgress}%</small>
+                        </div>
+                        <div className="editorial-rail-meter">
+                          <span style={{ width: `${readProgress}%` }} />
+                        </div>
+                        <div className="editorial-rail-stats">
+                          <span>{analysis.chars.toLocaleString("zh-CN")} 字</span>
+                          <span>·</span>
+                          <span>{analysis.paragraphs} 段</span>
+                          <span>·</span>
+                          <span>{analysis.readMinutes} 分钟</span>
+                        </div>
+                      </section>
+
+                      {analysis.headings.length > 0 && (
+                        <section className="editorial-rail-block">
+                          <div className="editorial-rail-head">
+                            <span>章节大纲</span>
+                            <small className="mono">{analysis.headings.length}</small>
+                          </div>
+                          <div className="editorial-toc">
+                            {analysis.headings.map((h) => (
+                              <button
+                                key={h.index}
+                                type="button"
+                                className={`editorial-toc-btn level-${h.level}`}
+                                onClick={() => jumpToHeading(h.index)}
+                              >
+                                {h.text}
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {analysis.highlights.length > 0 && (
+                        <section className="editorial-rail-block">
+                          <div className="editorial-rail-head">
+                            <span>文中重点句</span>
+                            <small className="mono">{analysis.highlights.length}</small>
+                          </div>
+                          <div className="editorial-quotes">
+                            {analysis.highlights.map((q) => (
+                              <button
+                                key={q.index}
+                                type="button"
+                                className="editorial-quote-btn"
+                                onClick={() => jumpToHighlight(q.needle)}
+                              >
+                                {q.text}
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {analysis.headings.length === 0 && analysis.highlights.length === 0 && (
+                        <section className="editorial-rail-block">
+                          <div className="editorial-rail-head">
+                            <span>排版小贴士</span>
+                          </div>
+                          <p className="editorial-rail-note">
+                            编辑时使用 <code>## 小标题</code> 或 <code>**加粗重点句**</code>，右侧会自动生成大纲与金句索引。
+                          </p>
+                        </section>
+                      )}
+
+                      {(prevDoc || nextDoc) && (
+                        <section className="editorial-rail-block editorial-rail-neighbors">
+                          <div className="editorial-rail-head">
+                            <span>同栏切换</span>
+                          </div>
+                          {prevDoc && (
+                            <button
+                              type="button"
+                              className="editorial-toc-btn"
+                              onClick={() => open(prevDoc)}
+                            >
+                              ↑ {str(prevDoc, "title")}
+                            </button>
+                          )}
+                          {nextDoc && (
+                            <button
+                              type="button"
+                              className="editorial-toc-btn"
+                              onClick={() => open(nextDoc)}
+                            >
+                              ↓ {str(nextDoc, "title")}
+                            </button>
+                          )}
+                        </section>
+                      )}
+                    </aside>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="document-metadata">
+                  <span className="mono">{str(current, "day")}</span>
+                  {current.data.domainId && (
+                    <span>
+                      {str(
+                        domains.find((d) => d.id === current.data.domainId),
+                        "name",
+                      )}
+                    </span>
+                  )}
+                  {current.data.domainId && current.data.source === "ai" && (
                     <span className="pill">AI 生成</span>
                   )}
-                <span>{str(current, "body").length} 字</span>
-              </div>
-              <article className="prose">
-                <Markdown>{str(current, "body")}</Markdown>
-              </article>
-            </>
+                  <span>{currentBody.length} 字</span>
+                </div>
+                <article className="prose">
+                  <Markdown>{currentBody}</Markdown>
+                </article>
+              </>
+            )
           ) : (
             <div className="document-empty">
               <h3>从一篇文字开始</h3>
