@@ -6,7 +6,7 @@ public enum WorkspaceRules {
   public static let toggleableFeatures = [
     "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
     "thoughts", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage",
-    "raw", "monthly", "metrics", "days", "notes",
+    "raw", "monthly", "metrics", "days", "notes", "excerpts",
   ]
 
   private static let aliasableCore = ["home", "departments", "discover"]
@@ -28,12 +28,12 @@ public enum WorkspaceRules {
     .standard: PresetConfig(
       disabledFeatures: [
         "practice", "reading", "checklists", "thoughts", "treasury", "freedom",
-        "memoir", "raw", "monthly", "metrics",
+        "memoir", "raw", "monthly", "metrics", "excerpts",
       ], hiddenDepartments: []),
     .minimal: PresetConfig(
       disabledFeatures: [
         "focus", "schedule", "practice", "achievements", "ideas", "reading", "checklists", "thoughts",
-        "treasury", "freedom", "memoir", "storage", "raw", "monthly", "metrics", "days",
+        "treasury", "freedom", "memoir", "storage", "raw", "monthly", "metrics", "days", "excerpts",
       ], hiddenDepartments: []),
   ]
 

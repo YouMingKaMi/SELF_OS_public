@@ -51,7 +51,7 @@ import UIKit
 enum Feature: String, CaseIterable, Identifiable, Hashable {
   case focus, schedule, practice, tasks, achievements, habits, ideas, reading, checklists, thoughts
   case expenses, treasury, freedom
-  case chronicle, memoir, storage, raw, monthly, metrics, days
+  case chronicle, memoir, excerpts, storage, raw, monthly, metrics, days
   case notes
   var id: String { rawValue }
   var name: String {
@@ -71,6 +71,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
     case .freedom: "自由指南灯"
     case .chronicle: "编年史"
     case .memoir: "回忆录"
+    case .excerpts: "书摘金句"
     case .storage: "储物箱"
     case .raw: "未加工原料"
     case .monthly: "月报"
@@ -96,6 +97,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
     case .freedom: "light.beacon.max"
     case .chronicle: "book.closed"
     case .memoir: "clock.arrow.circlepath"
+    case .excerpts: "quote.opening"
     case .storage: "shippingbox"
     case .raw: "tray.and.arrow.down"
     case .monthly: "calendar"
@@ -108,7 +110,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
     switch self {
     case .focus, .schedule, .practice, .tasks, .achievements, .ideas, .reading, .checklists: "执行部"
     case .expenses, .treasury, .freedom: "财政部"
-    case .chronicle, .memoir, .storage, .raw, .monthly, .metrics, .days, .thoughts, .habits: "档案库"
+    case .chronicle, .memoir, .excerpts, .storage, .raw, .monthly, .metrics, .days, .thoughts, .habits: "档案库"
     case .notes: "中科院"
     }
   }
@@ -129,6 +131,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
     case .freedom: FreedomScreen()
     case .chronicle: JournalScreen(kind: .chronicle)
     case .memoir: MemoirScreen()
+    case .excerpts: ExcerptsScreen()
     case .storage: StorageScreen()
     case .raw: JournalScreen(kind: .raw)
     case .monthly: DocumentsScreen(kind: "monthly")

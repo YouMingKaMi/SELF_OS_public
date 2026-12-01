@@ -65,6 +65,8 @@ struct ShortcutsScreen: View {
       return "今天 \(studio.all("journal").filter { $0.text("kind") == "chronicle" && $0.text("day") == today }.count) 件事"
     case .memoir:
       return "已记 \(studio.all("memoir").count) 段回忆"
+    case .excerpts:
+      return "已录 \(studio.all("excerpt").count) 句书摘"
     case .storage:
       let out = studio.all("storageItem").filter { $0.text("status") == "out" }.count
       let total = studio.all("storageItem").count
@@ -415,7 +417,7 @@ struct SearchScreen: View {
       ForEach(results) { row in
         NavigationLink(value: feature(row)) {
           VStack(alignment: .leading, spacing: 4) {
-            Text(row.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
+            Text(row.title.isEmpty ? row.text("text") : row.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
             Text(kind(row) + " · " + row.text("day", String(row.updatedAt.prefix(10)))).font(.system(size: 12))
               .foregroundStyle(Ink.text3)
           }.padding(.vertical, 2)
@@ -435,7 +437,7 @@ struct SearchScreen: View {
   }
   func kind(_ row: Record) -> String {
     [
-      "document": "文章", "journal": "记录", "memoir": "回忆录", "storageBox": "储物箱", "storageItem": "物品", "idea": "想法", "task": "任务", "achievement": "成就", "expense": "消费", "problem": "问题",
+      "document": "文章", "journal": "记录", "memoir": "回忆录", "excerpt": "书摘金句", "storageBox": "储物箱", "storageItem": "物品", "idea": "想法", "task": "任务", "achievement": "成就", "expense": "消费", "problem": "问题",
       "readingItem": "收藏", "solution": "方案", "progress": "进展", "habit": "习惯", "wallet": "账户", "importantDay": "日子",
     ][row.type] ?? row.type
   }
@@ -444,6 +446,7 @@ struct SearchScreen: View {
     case "document": return row.text("kind") == "monthly" ? .monthly : row.text("kind") == "thought" ? .thoughts : .notes
     case "journal": return row.text("kind") == "raw" ? .raw : .chronicle
     case "memoir": return .memoir
+    case "excerpt": return .excerpts
     case "storageBox", "storageItem": return .storage
     case "idea": return .ideas
     case "readingItem": return .reading
@@ -481,8 +484,8 @@ struct SettingsSheet: View {
           Text("版本模式")
         } footer: {
           Text(studio.isBetaMode
-            ? "当前为测试版：已开启「当下焦点」「日程与时间线」等实验功能，随时可切回正式版，数据完整保留。"
-            : "当前为正式版：仅展示已稳定模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」。")
+            ? "当前为测试版：已开启「当下焦点」「日程与时间线」「书摘金句」等实验功能，随时可切回正式版，数据完整保留。"
+            : "当前为正式版：仅展示已稳定模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」「书摘金句」。")
         }.listRowBackground(Ink.raised)
         Section {
           NavigationLink {

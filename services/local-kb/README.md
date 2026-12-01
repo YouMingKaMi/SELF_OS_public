@@ -11,11 +11,16 @@ node services/local-kb/cli.ts read t-01 --outline
 node services/local-kb/cli.ts read t-01 --section '复盘' --max-chars 1800
 node services/local-kb/cli.ts timeline --kind raw --from 2026-11-01 --to 2026-11-15
 node services/local-kb/cli.ts list reading --limit 8
+node services/local-kb/cli.ts list excerpts
+node services/local-kb/cli.ts search '长期 实践' --scope excerpts
+node services/local-kb/cli.ts read Q-01
 ```
 
 `portrait` 一次返回知识目录和近期摘要。用 `search` 筛选记录，用 `read` 查看大纲、章节或正文。正文偏移量以 Unicode 码点计数，从 0 开始。按输出中的 `--offset` 继续读取，指定过 `--section` 时保留该选项。短 ID 在同一批数据中按日期和实体 ID 确定，忽略大小写。新增或重排记录后请重新取目录，也可以用原始 UUID 读取知识条目。
 
 `portrait` 和默认搜索只显示知识内容。`search --scope all` 加入任务、习惯、日程、成就与储物箱。`list finance` 显式显示钱包、最近两个有记录的预算月和当月及上一月的净支出汇总。净额按记账日与共享账本规则计算。`search --scope finance` 可显式检索财务条目摘要。完整选项见 `help`。
+
+书摘金句纳入默认搜索，支持按摘录正文、书名或来源、作者、位置、个人想法和标签检索。`status` 和 `portrait` 显示书摘数，`portrait` 最多预览 6 条，星标优先，再按日期从新到旧。短 ID 从 `Q-01` 开始，按记录日期从新到旧编号。省略记录日期时使用更新时间，同值按实体 ID 排序。
 
 ## 同步与本地缓存
 

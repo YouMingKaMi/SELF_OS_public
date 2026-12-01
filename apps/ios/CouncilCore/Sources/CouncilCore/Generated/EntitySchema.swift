@@ -56,6 +56,7 @@ public enum EntityType: String, Codable, Sendable, CaseIterable {
   case idea
   case memoir
   case readingItem
+  case excerpt
   case metric
   case metricLog
   case calendarEvent
@@ -340,6 +341,16 @@ public enum EntitySchema {
       FieldSpec(name: "tags", column: "tags", kind: .strings, required: false, storage: "TEXT"),
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "status", column: "status", kind: .choice, required: true, storage: "TEXT", values: ["unread", "read"]),
+    ]),
+    EntitySpec(type: "excerpt", module: "journal", table: "reading_excerpts", fields: [
+      FieldSpec(name: "text", column: "text", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "source", column: "source", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "author", column: "author", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "location", column: "location", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "thought", column: "thought", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "tags", column: "tags", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "starred", column: "starred", kind: .boolean, required: false, storage: "INTEGER"),
+      FieldSpec(name: "day", column: "day", kind: .day, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "metric", module: "metrics", table: "metric_definitions", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),

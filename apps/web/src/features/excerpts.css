@@ -1,0 +1,446 @@
+.excerpts-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+}
+
+.excerpts-page > .panel {
+  flex: none;
+}
+
+/* Random revisit banner */
+.excerpt-stroll {
+  border: 1px solid var(--line-3);
+  border-left: 3px solid var(--text);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: 18px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.excerpt-stroll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.excerpt-stroll-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.excerpt-stroll-text {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.85;
+  letter-spacing: 0.015em;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.excerpt-stroll-thought {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--text-3);
+  padding-left: 12px;
+  border-left: 2px solid var(--line-2);
+  white-space: pre-wrap;
+}
+
+.excerpt-stroll-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* Quick capture composer */
+.excerpt-composer,
+.excerpt-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.excerpt-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 76px;
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 10px 12px;
+}
+
+.excerpt-thought-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 56px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  padding: 8px 12px;
+}
+
+.excerpt-meta-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.excerpt-recent-books {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.excerpt-recent-label {
+  font-size: var(--fs-xs);
+  color: var(--text-4);
+  margin-right: 2px;
+}
+
+.excerpt-chip {
+  height: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  border: 1px solid var(--line-2);
+  background: transparent;
+  line-height: 1.4;
+}
+
+.excerpt-chip:hover {
+  border-color: var(--line-3);
+  color: var(--text);
+}
+
+.excerpt-chip.active {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+.excerpt-chip small {
+  opacity: 0.7;
+  margin-left: 2px;
+}
+
+.excerpt-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.excerpt-composer-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.excerpt-composer-toggles button.active {
+  color: var(--text);
+  border-color: var(--line-3);
+}
+
+/* Main two-column bookshelf + feed */
+.excerpts-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.excerpts-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: sticky;
+  top: 0;
+  padding: 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.excerpts-search {
+  width: 100%;
+}
+
+.excerpts-star-filter {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.shelf-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shelf-heading {
+  font-size: var(--fs-micro);
+  font-family: var(--mono);
+  letter-spacing: 0.12em;
+  color: var(--text-4);
+  text-transform: uppercase;
+}
+
+.shelf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.shelf-book {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  font-size: var(--fs-sm);
+}
+
+.shelf-book:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.shelf-book.active {
+  background: var(--surface-2);
+  border-color: var(--line-3);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.shelf-book-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-book small {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--text-4);
+  flex: none;
+}
+
+.shelf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.shelf-reset {
+  width: 100%;
+}
+
+/* Excerpt cards: editorial reading feel */
+.excerpts-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 780px;
+  width: 100%;
+}
+
+.excerpt-card {
+  position: relative;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: 18px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 140ms ease;
+}
+
+.excerpt-card:hover {
+  border-color: var(--line-3);
+}
+
+.excerpt-card.starred {
+  border-left: 3px solid var(--text);
+}
+
+.excerpt-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 22px;
+}
+
+.excerpt-mark {
+  font-family: Georgia, "Songti SC", serif;
+  font-size: 28px;
+  line-height: 0.7;
+  color: var(--text-4);
+  user-select: none;
+  transform: translateY(6px);
+}
+
+.excerpt-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.55;
+  transition: opacity 140ms ease;
+}
+
+.excerpt-card:hover .excerpt-card-actions,
+.excerpt-card:focus-within .excerpt-card-actions {
+  opacity: 1;
+}
+
+.excerpt-icon-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  border-radius: var(--r-sm);
+}
+
+.excerpt-icon-btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.excerpt-icon-btn.active {
+  color: var(--text);
+}
+
+.excerpt-icon-btn.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
+.excerpt-quote-text {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.88;
+  letter-spacing: 0.015em;
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.excerpt-thought-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border-left: 2px solid var(--line-3);
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+
+.excerpt-thought-label {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  color: var(--text-4);
+}
+
+.excerpt-thought-box p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.72;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.excerpt-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.excerpt-source-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: auto;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+
+.excerpt-source-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.excerpt-source-muted {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.excerpt-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.excerpt-tag-pill {
+  border: 1px solid var(--line-2);
+  background: transparent;
+  padding: 1px 7px;
+  height: auto;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.excerpt-tag-pill:hover {
+  border-color: var(--line-3);
+  color: var(--text);
+}
+
+.excerpt-date {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--text-4);
+}
+
+@container (max-width: 820px) {
+  .excerpts-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .excerpts-shelf {
+    position: static;
+  }
+  .excerpt-meta-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

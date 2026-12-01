@@ -34,7 +34,7 @@ import WidgetKit
     }
   }
   var isBetaMode: Bool { releaseChannel == "beta" }
-  static let betaFeatures: Set<String> = ["focus", "schedule"]
+  static let betaFeatures: Set<String> = ["focus", "schedule", "excerpts"]
 
   enum SyncState: Equatable {
     case idle, syncing, synced, offline, unauthorized, unreachable, attention, upgradeRequired, local

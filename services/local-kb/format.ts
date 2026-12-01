@@ -10,6 +10,7 @@ const knowledge = {
   ideas: "想法暂存",
   notes: "资料笔记",
   reading: "阅读清单",
+  excerpts: "书摘金句",
 };
 const labels = {
   ...knowledge,
@@ -40,6 +41,7 @@ const types: Partial<Record<EntityType, Classification>> = {
   memoir: ["memoir", "R"],
   idea: ["ideas", "I"],
   readingItem: ["reading", "B"],
+  excerpt: ["excerpts", "Q"],
   domain: ["practice", "D"],
   problem: ["practice", "P"],
   solution: ["practice", "S"],
@@ -95,6 +97,15 @@ function classification(entity: AnyEntity): Classification | undefined {
 }
 
 function bodyOf(entity: AnyEntity): string {
+  if (entity.type === "excerpt") {
+    const details = [
+      ["来源", field(entity, "source")],
+      ["作者", field(entity, "author")],
+      ["位置", field(entity, "location")],
+      ["想法", field(entity, "thought")],
+    ].filter(([, value]) => value).map(([label, value]) => `${label}：${value}`);
+    return [field(entity, "text"), ...details].join("\n\n");
+  }
   const { data } = entity;
   const keys = {
     memoir: ["detail"],
@@ -287,6 +298,16 @@ function overviewRow(entry: Entry): string {
   return `${entry.shortId} | ${entry.date} | ${cell(entry.title)}`;
 }
 
+function excerptRow(entry: Entry): string {
+  const attribution = ["source", "author"]
+    .map((key) => clipped(inline(field(entry.entity, key)), 24))
+    .filter(Boolean)
+    .join(" · ");
+  const suffix = attribution ? `（${attribution}）` : "";
+  const quote = clipped(inline(field(entry.entity, "text")), 100 - charCount(suffix));
+  return `${entry.shortId} | ${entry.date} | ${cell(quote + suffix, 100)}`;
+}
+
 function tagsOf(entry: Entry): string {
   return entry.tags.length ? `[${cell(entry.tags.join(", "), 100)}]` : "—";
 }
@@ -310,6 +331,8 @@ export function renderPortrait(
   const activeDomains = new Set([...problems, ...focus].map(({ entity }) => field(entity, "domainId")));
   const domains = group("practice").filter(({ entity }) =>
     entity.type === "domain" && (entity.data.focused === true || activeDomains.has(entity.id)));
+  const excerpts = group("excerpts").sort((a, b) =>
+    Number(b.entity.data.starred === true) - Number(a.entity.data.starred === true) || newestFirst(a, b));
   const reading = group("reading");
   const read = reading.filter(({ entity }) => entity.data.status === "read").length;
   const unread = reading.filter(({ entity }) => entity.data.status === "unread").length;
@@ -331,6 +354,7 @@ export function renderPortrait(
       const text = entry.entity.type === "focus" ? field(entry.entity, "summary") : entry.body;
       return `${entry.shortId} | ${cell(entry.title)}${text ? ` | ${cell(text, 140)}` : ""}`;
     })),
+    listing("书摘金句摘录", excerpts.slice(0, 6).map(excerptRow)),
     listing("资料笔记与阅读清单", [
       ...group("notes").slice(0, 12).map(overviewRow),
       `待读 ${unread} · 已读 ${read}`,
@@ -519,8 +543,13 @@ export function renderList(
   if (section === "finance") return financeSummary(entities, limit, offset, nowDay);
   const entries = index(entities, section).sort(indexOrder);
   const next = limit + offset;
-  return listing(`${labels[section]}（${entries.length}）`, entries.slice(offset, next).map((entry) =>
-    entry.section === "raw" || entry.section === "chronicle" || entry.section === "ideas"
-      ? `${entry.shortId} | ${entry.date} | ${cell(entry.body, 100)}`
-      : overviewRow(entry))) + (next < entries.length ? `\n\n下一页 \`--offset ${next}\`` : "");
+  const rows = entries.slice(offset, next).map((entry) => {
+    if (entry.section === "excerpts") return excerptRow(entry);
+    if (entry.section === "raw" || entry.section === "chronicle" || entry.section === "ideas") {
+      return `${entry.shortId} | ${entry.date} | ${cell(entry.body, 100)}`;
+    }
+    return overviewRow(entry);
+  });
+  return listing(`${labels[section]}（${entries.length}）`, rows) +
+    (next < entries.length ? `\n\n下一页 \`--offset ${next}\`` : "");
 }

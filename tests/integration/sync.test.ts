@@ -152,13 +152,21 @@ test("typed storage round-trips every kind of field exactly", async () => {
     name: "出门",
     items: ["钥匙", "手机"],
   });
+  const excerptData = {
+    text: "走过的路会留下线索。", source: "合成读本", author: "测试作者", location: "第 12 页",
+    thought: "记下读后想法。", tags: ["阅读", "实践"], starred: false, day: "2026-11-07",
+  };
+  const excerpt = await c.create("excerpt", excerptData);
+  const minimalExcerpt = await c.create("excerpt", { text: "一行书摘。" });
+  assert.deepEqual(excerpt.data, excerptData);
+  assert.deepEqual(minimalExcerpt.data, { text: "一行书摘。" });
   const stored = new Map(
     (await sync.changes(c.owner)).changes.map((row) => [
       row.entity.id,
       row.entity,
     ]),
   );
-  for (const entity of [wallet, entry, expense, lunar, list])
+  for (const entity of [wallet, entry, expense, lunar, list, excerpt, minimalExcerpt])
     assert.deepEqual(stored.get(entity.id), entity);
   const row = (
     await pool.query(

@@ -61,7 +61,9 @@ const help = `用法：node services/local-kb/cli.ts <命令> [参数]
 全局选项：--home <目录>，--no-sync（读取本地缓存）
 搜索范围：${scopes.join("、")}
 列表栏目：${sections.join("、")}
-时间线类型：${timelineKinds.join("、")}`;
+时间线类型：${timelineKinds.join("、")}
+
+书摘金句：list excerpts、search <关键词> --scope excerpts、read Q-01`;
 
 class UsageError extends Error {}
 

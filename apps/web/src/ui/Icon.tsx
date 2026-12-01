@@ -107,6 +107,12 @@ const paths: Record<string, React.ReactNode> = {
       <path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H19M8 7h7m-7 4h5" />
     </>
   ),
+  excerpts: (
+    <>
+      <path d="M9.5 7.5H6a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2.5v1.5a2.5 2.5 0 0 1-2.5 2.5" />
+      <path d="M19.5 7.5H16a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2.5v1.5a2.5 2.5 0 0 1-2.5 2.5" />
+    </>
+  ),
   storage: (
     <>
       <rect x="3" y="5" width="18" height="14" rx="2" />

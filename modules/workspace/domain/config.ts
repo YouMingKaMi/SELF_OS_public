@@ -5,7 +5,7 @@ export const WORKSPACE_CONFIG_ID = "c0000000-0000-4000-8000-000000000001";
 export const TOGGLEABLE_FEATURES = [
   "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
   "thoughts", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage",
-  "raw", "monthly", "metrics", "days", "notes",
+  "raw", "monthly", "metrics", "days", "notes", "excerpts",
 ] as const;
 
 const aliasableCore = ["home", "departments", "discover"] as const;
@@ -20,14 +20,14 @@ export const WORKSPACE_PRESETS = {
   standard: {
     disabledFeatures: [
       "practice", "reading", "checklists", "thoughts", "treasury", "freedom",
-      "memoir", "raw", "monthly", "metrics",
+      "memoir", "raw", "monthly", "metrics", "excerpts",
     ],
     hiddenDepartments: [],
   },
   minimal: {
     disabledFeatures: [
       "focus", "schedule", "practice", "achievements", "ideas", "reading", "checklists", "thoughts",
-      "treasury", "freedom", "memoir", "storage", "raw", "monthly", "metrics", "days",
+      "treasury", "freedom", "memoir", "storage", "raw", "monthly", "metrics", "days", "excerpts",
     ],
     hiddenDepartments: [],
   },

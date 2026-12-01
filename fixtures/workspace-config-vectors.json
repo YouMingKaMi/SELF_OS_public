@@ -3,7 +3,7 @@
     "council": [
       "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",
       "thoughts", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage",
-      "raw", "monthly", "metrics", "days", "notes"
+      "raw", "monthly", "metrics", "days", "notes", "excerpts"
     ],
     "standard": ["focus", "schedule", "tasks", "achievements", "habits", "ideas", "expenses", "chronicle", "storage", "days", "notes"],
     "minimal": ["tasks", "habits", "expenses", "chronicle", "notes"]

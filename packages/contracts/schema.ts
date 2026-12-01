@@ -334,6 +334,17 @@ export const schema = {
     status: choice(["unread", "read"]),
   }),
 
+  excerpt: entity("journal", "reading_excerpts", {
+    text: text(true, 10000),
+    source: text(false, 200),
+    author: text(false, 120),
+    location: text(false, 120),
+    thought: text(false, 10000),
+    tags: strings,
+    starred: flag,
+    day: day(),
+  }),
+
   // metrics
   metric: entity("metrics", "metric_definitions", {
     name: text(true),

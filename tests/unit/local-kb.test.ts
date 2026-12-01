@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { AnyEntity, Changes, Data, EntityType } from "../../packages/contracts/entities.ts";
+import { basicSections, expandedSections, expandedTypes } from "../../services/council-gemini/sections.ts";
 import { runCli } from "../../services/local-kb/cli.ts";
 import {
   renderList,
@@ -242,6 +243,64 @@ test("portrait emits compact, deterministically indexed knowledge with no financ
   assert.doesNotMatch(status, /私有|钱包|支出|资产|财务|预算/);
 });
 
+test("excerpt indexing is deterministic across list, search, and read", () => {
+  const excerpts = [
+    entity("excerpt", 53, { text: "同日第二条", day: "2026-11-30" }),
+    entity("excerpt", 54, { text: "无日期书摘" }, { updatedAt: "2026-12-01T12:00:00Z" }),
+    entity("excerpt", 52, {
+      text: "合成段落", source: "测试书籍", author: "测试作者", location: "第三章",
+      thought: "个人批注", tags: ["测试标签"], day: "2026-11-30",
+    }),
+    entity("excerpt", 55, { text: "已删除书摘", day: "2026-12-02" }, { deleted: true }),
+    entity("document", 56, { kind: "note", title: "测试书籍笔记" }),
+  ];
+  const list = renderList(excerpts, "excerpts");
+  assert.equal(list, renderList([...excerpts].reverse(), "excerpts"));
+  assert.match(list, /书摘金句（3）/);
+  assert.match(list, /Q-01 \| 2026-12-01 \| 无日期书摘[\s\S]*Q-02 \| 2026-11-30 \| 合成段落（测试书籍 · 测试作者）[\s\S]*Q-03.*同日第二条/);
+  assert.doesNotMatch(list, /已删除书摘|测试书籍笔记/);
+  assert.match(renderList(excerpts, "excerpts", { limit: 1, offset: 1 }), /Q-02.*合成段落[\s\S]*--offset 2/);
+  const read = renderRead(excerpts, ["q-02"]);
+  assert.equal(read, renderRead(excerpts, [uuid(52)]));
+  assert.match(read, /Q-02[\s\S]*\[测试标签\][\s\S]*合成段落[\s\S]*来源：测试书籍[\s\S]*作者：测试作者[\s\S]*位置：第三章[\s\S]*想法：个人批注/);
+  assert.match(renderRead(excerpts, [uuid(55)]), /未找到记录/);
+  for (const term of ["合成段落", "测试作者", "第三章", "个人批注", "测试标签"]) {
+    assert.match(renderSearch(excerpts, term), /Q-02 \| 书摘金句/);
+  }
+  assert.match(renderSearch(excerpts, "测试书籍"), /N-01/);
+  const scoped = renderSearch(excerpts, "测试书籍", { scope: "excerpts", from: "2026-11-30" });
+  assert.match(scoped, /搜索结果（1）[\s\S]*Q-02/);
+  assert.match(renderSearch(excerpts, "测试书籍", { scope: "excerpts", from: "2026-12-01" }), /搜索结果（0）/);
+});
+
+test("portrait shows at most six excerpts with starred entries first and bounded previews", () => {
+  const excerpts = Array.from({ length: 8 }, (_, i) => entity("excerpt", 100 + i, {
+    text: `摘录 ${i}`, day: `2026-11-0${8 - i}`, starred: i >= 6,
+  }));
+  const long = entity("excerpt", 108, {
+    text: "😀".repeat(130) + "尾段", source: "合成读本", author: "测试作者",
+    day: "2026-10-01", starred: true, thought: "不进入摘要的批注",
+  });
+  const input = [...excerpts, long];
+  const portrait = renderPortrait(input);
+  assert.equal(portrait, renderPortrait([...input].reverse()));
+  assert.match(portrait, /书摘金句 9/);
+  assert.match(renderStatus({}, input), /书摘金句 9/);
+  const rows = portrait.split("## 书摘金句摘录\n")[1].split("\n\n")[0].split("\n");
+  assert.equal(rows.length, 6);
+  assert.deepEqual(rows.map((row) => row.slice(2, 6)), ["Q-07", "Q-08", "Q-09", "Q-01", "Q-02", "Q-03"]);
+  const preview = rows[2].split(" | ")[2];
+  assert.equal([...preview].length, 100);
+  assert.match(preview, /^😀+…（合成读本 · 测试作者）$/u);
+  assert.doesNotMatch(portrait, /尾段|不进入摘要的批注/);
+});
+
+test("Gemini only includes excerpts in the expanded read sections", () => {
+  assert.equal(Object.hasOwn(basicSections, "excerpts"), false);
+  assert.deepEqual(expandedSections.excerpts, ["excerpt"]);
+  assert.ok(expandedTypes.includes("excerpt"));
+});
+
 test("search ranks term coverage, title and tag hits, picks a match window and gates scopes", () => {
   const inputs = [
     entity("document", 31, { kind: "note", title: "café", body: "只有一个词", day: "2026-11-01" }),
@@ -324,9 +383,12 @@ test("list pages categories and finance reports only active wallets, latest budg
 test("CLI routes commands and options with isolated home and a stubbed fetch", async (t) => {
   const dir = home(t);
   const calls: string[] = [];
+  const excerpt = entity("excerpt", 60, { text: "测试摘录", day: "2026-11-30" });
   t.mock.method(globalThis, "fetch", mockReadOnly((url, init) => {
     calls.push(`${init.method} ${url.pathname}`);
-    return init.method === "POST" ? Response.json(body) : page("1", [{ revision: "1", entity: thought }]);
+    return init.method === "POST" ? Response.json(body) : page("2", [
+      { revision: "1", entity: thought }, { revision: "2", entity: excerpt },
+    ]);
   }));
   const out: string[] = [];
   const err: string[] = [];
@@ -336,13 +398,19 @@ test("CLI routes commands and options with isolated home and a stubbed fetch", a
   });
 
   assert.equal(await run("help"), 0);
-  assert.match(out.at(-1) ?? "", /用法/);
+  assert.match(out.at(-1) ?? "", /用法[\s\S]*list excerpts[\s\S]*read Q-01/);
   assert.equal(await run("status"), 1);
   assert.match(err.at(-1) ?? "", /尚未配对/);
   assert.equal(await run("pair", "--endpoint", endpoint, "--code", "fixture-code"), 0);
   assert.doesNotMatch(out.at(-1) ?? "", /synthetic-credential|fixture-code/);
   assert.equal(await run("sync"), 0);
-  assert.match(out.at(-1) ?? "", /游标 1/);
+  assert.match(out.at(-1) ?? "", /游标 2[\s\S]*书摘金句 1/);
+  assert.equal(await run("search", "测试摘录", "--scope", "excerpts", "--no-sync"), 0);
+  assert.match(out.at(-1) ?? "", /Q-01.*书摘金句/);
+  assert.equal(await run("list", "excerpts", "--no-sync"), 0);
+  assert.match(out.at(-1) ?? "", /Q-01.*测试摘录/);
+  assert.equal(await run("read", "Q-01", "--no-sync"), 0);
+  assert.match(out.at(-1) ?? "", /Q-01[\s\S]*测试摘录/);
   assert.equal(await run("--no-sync", "search", "合成", "思考"), 0);
   assert.match(out.at(-1) ?? "", /T-01.*合成思考/);
   assert.equal(await run("read", "T-01", "--no-sync", "--max-chars", "1"), 0);

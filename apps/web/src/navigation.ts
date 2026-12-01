@@ -14,6 +14,7 @@ export const features = [
   { key: "freedom", name: "自由指南灯", icon: "✦", department: "财政部" },
   { key: "chronicle", name: "编年史", icon: "▤", department: "档案库" },
   { key: "memoir", name: "回忆录", icon: "◫", department: "档案库" },
+  { key: "excerpts", name: "书摘金句", icon: "❝", department: "档案库" },
   { key: "storage", name: "储物箱", icon: "⌷", department: "档案库" },
   { key: "raw", name: "未加工信息原料", icon: "✎", department: "档案库" },
   { key: "monthly", name: "月报", icon: "▦", department: "档案库" },

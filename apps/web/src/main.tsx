@@ -58,6 +58,9 @@ const Journal = React.lazy(() =>
 const Memoir = React.lazy(() =>
   import("./features/Memoir.tsx").then((m) => ({ default: m.Memoir })),
 );
+const Excerpts = React.lazy(() =>
+  import("./features/Excerpts.tsx").then((m) => ({ default: m.Excerpts })),
+);
 const Storage = React.lazy(() =>
   import("./features/Storage.tsx").then((m) => ({ default: m.Storage })),
 );
@@ -119,7 +122,7 @@ function App() {
   const panes = useRef<HTMLDivElement>(null);
   // Sidebar favourites: the user's own list and order.
   const [favorites, setFavorites] = usePreference<FeatureKey[]>("sidebar-favorites", [
-    "focus", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "storage", "raw", "monthly", "notes",
+    "focus", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "excerpts", "storage", "raw", "monthly", "notes",
   ]);
   const [editingNav, setEditingNav] = useState(false);
   const [dropBefore, setDropBefore] = useState<string | null>(null);
@@ -321,6 +324,8 @@ function App() {
         return <Journal kind="chronicle" onOpenMemoir={() => nav("memoir")} />;
       case "memoir":
         return <Memoir onOpenChronicle={() => nav("chronicle")} />;
+      case "excerpts":
+        return <Excerpts />;
       case "storage":
         return <Storage />;
       case "raw":

@@ -1,0 +1,155 @@
+.m-excerpts-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-excerpts-books {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.m-excerpts-pill {
+  flex: none;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ink-line, var(--line-2));
+  background: transparent;
+  color: var(--ink-muted, var(--text-2));
+  font-size: 12px;
+  height: auto;
+}
+
+.m-excerpts-pill.active {
+  background: var(--ink-fg, var(--text));
+  color: var(--ink-bg, var(--bg));
+  border-color: var(--ink-fg, var(--text));
+}
+
+.m-excerpts-stroll {
+  border-left: 3px solid var(--ink-fg, var(--text));
+}
+
+.m-excerpts-stroll-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted, var(--text-3));
+  margin-bottom: 8px;
+}
+
+.m-excerpts-stroll-head button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: auto;
+  font-size: 12px;
+  color: var(--ink-muted, var(--text-3));
+}
+
+.m-excerpts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-excerpts-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-excerpts-card.starred {
+  border-left: 3px solid var(--ink-fg, var(--text));
+}
+
+.m-excerpts-quote {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.82;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.m-excerpts-thought {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--ink-line, var(--line-2));
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-muted, var(--text-2));
+  white-space: pre-wrap;
+}
+
+.m-excerpts-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted, var(--text-3));
+}
+
+.m-excerpts-meta button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: auto;
+  font-size: 12px;
+  color: var(--ink-fg, var(--text));
+}
+
+.m-excerpts-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-muted, var(--text-3));
+}
+
+.m-excerpts-actions {
+  display: flex;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ink-line, var(--line));
+}
+
+.m-excerpts-actions button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: auto;
+  font-size: 12px;
+  color: var(--ink-muted, var(--text-3));
+}
+
+.m-excerpts-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-excerpts-form textarea {
+  width: 100%;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.m-excerpts-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.m-excerpts-sheet-row,
+.m-excerpts-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}

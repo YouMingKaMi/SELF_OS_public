@@ -314,6 +314,7 @@ const typeFeature: Partial<Record<Entity["type"], FeatureKey>> = {
   checklist: "checklists",
   achievement: "achievements",
   memoir: "memoir",
+  excerpt: "excerpts",
   storageBox: "storage",
   storageItem: "storage",
 };
@@ -322,6 +323,7 @@ const kindName: Record<string, string> = {
   document: "文章",
   journal: "记录",
   memoir: "回忆录",
+  excerpt: "书摘金句",
   storageBox: "储物箱",
   storageItem: "储物物品",
   idea: "想法",
@@ -390,6 +392,7 @@ export function Discover({ navigate }: { navigate: Navigate }) {
                 ["document", "文章"],
                 ["journal", "每日记录"],
                 ["memoir", "回忆录"],
+                ["excerpt", "书摘金句"],
                 ["storageItem", "储物物品"],
                 ["expense", "消费"],
                 ["problem", "问题"],
@@ -445,10 +448,10 @@ export function Discover({ navigate }: { navigate: Navigate }) {
                       {str(
                         e,
                         "title",
-                        str(e, "name", str(e, "body").slice(0, 80)),
+                        str(e, "name", str(e, "text", str(e, "body")).slice(0, 80)),
                       )}
                     </strong>
-                    <p>{str(e, "body").slice(0, 160)}</p>
+                    <p>{str(e, "body", str(e, "source", str(e, "thought"))).slice(0, 160)}</p>
                   </button>
                 ))}
               </div>
@@ -633,8 +636,8 @@ export function Settings({
       >
         <p className="muted-note">
           {ws.isBeta
-            ? "当前为测试版模式：已开放「当下焦点」「日程与时间线」等实验功能。随时可切回正式版，已有数据完整保留。"
-            : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」等实验功能。"}
+            ? "当前为测试版模式：已开放「当下焦点」「日程与时间线」「书摘金句」等实验功能。随时可切回正式版，已有数据完整保留。"
+            : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」「书摘金句」等实验功能。"}
         </p>
       </Panel>
       <Panel

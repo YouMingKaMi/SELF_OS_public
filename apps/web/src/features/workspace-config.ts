@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import {
   ALIASABLE_FEATURES,
   BUILTIN_DEPARTMENTS,
-  TOGGLEABLE_FEATURES,
+  TOGGLEABLE_FEATURES as CONFIGURABLE_FEATURES,
   WORKSPACE_CONFIG_ID,
   WORKSPACE_PRESETS,
   detectWorkspacePreset,
@@ -18,10 +18,10 @@ import {
   type Data,
   type Entity,
 } from "../data/entities.ts";
-import { feature, type FeatureKey } from "../navigation.ts";
+import { feature, features, type FeatureKey } from "../navigation.ts";
 
 export type ReleaseChannel = "stable" | "beta";
-export const BETA_FEATURES = ["focus", "schedule"] as const;
+export const BETA_FEATURES = ["focus", "schedule", "excerpts"] as const;
 const BETA_SET: ReadonlySet<string> = new Set(BETA_FEATURES);
 const CHANNEL_STORAGE_KEY = "pc-next-release-channel";
 const channelListeners = new Set<() => void>();
@@ -68,10 +68,15 @@ export function useReleaseChannel(): [ReleaseChannel, (next: ReleaseChannel) => 
   return [channel, setReleaseChannel];
 }
 
+// Synced configuration can support a feature before this client has a route for it.
+const registeredFeatureKeys: ReadonlySet<string> = new Set(features.map(({ key }) => key));
+export const TOGGLEABLE_FEATURES = CONFIGURABLE_FEATURES.filter(
+  (key): key is Extract<typeof key, FeatureKey> => registeredFeatureKeys.has(key),
+);
+
 export {
   ALIASABLE_FEATURES,
   BUILTIN_DEPARTMENTS,
-  TOGGLEABLE_FEATURES,
   WORKSPACE_CONFIG_ID,
   WORKSPACE_PRESETS,
   type WorkspacePreset,
@@ -88,7 +93,7 @@ export const PRESET_LIST: readonly PresetMeta[] = [
   {
     id: "council",
     title: "个人内阁",
-    badge: "全部 21 模块",
+    badge: "全部 22 模块",
     description: "作者完整配置：开启全部模块与四大部门，零删减。",
   },
   {
@@ -249,7 +254,7 @@ export function useWorkspaceConfig() {
         ? parsed.disabledFeatures.filter(
             (v): v is string =>
               typeof v === "string" &&
-              (TOGGLEABLE_FEATURES as readonly string[]).includes(v),
+              (CONFIGURABLE_FEATURES as readonly string[]).includes(v),
           )
         : disabledFeatures;
       const nextHidden = Array.isArray(parsed.hiddenDepartments)

@@ -1370,6 +1370,53 @@ public struct ReadingItemFields: EntityFields {
   }
 }
 
+public struct ExcerptFields: EntityFields {
+  public static let entityType = "excerpt"
+  public var text: String
+  public var source: String?
+  public var author: String?
+  public var location: String?
+  public var thought: String?
+  public var tags: [String]?
+  public var starred: Bool?
+  public var day: String?
+  public init(text: String, source: String? = nil, author: String? = nil, location: String? = nil, thought: String? = nil, tags: [String]? = nil, starred: Bool? = nil, day: String? = nil) {
+    self.text = text
+    self.source = source
+    self.author = author
+    self.location = location
+    self.thought = thought
+    self.tags = tags
+    self.starred = starred
+    self.day = day
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let text = record.data["text"]?.stringValue
+    else { return nil }
+    self.text = text
+    self.source = record.data["source"]?.stringValue
+    self.author = record.data["author"]?.stringValue
+    self.location = record.data["location"]?.stringValue
+    self.thought = record.data["thought"]?.stringValue
+    self.tags = record.data["tags"]?.stringsValue
+    self.starred = record.data["starred"]?.boolValue
+    self.day = record.data["day"]?.stringValue
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["text"] = .string(text)
+    if let source { data["source"] = .string(source) }
+    if let author { data["author"] = .string(author) }
+    if let location { data["location"] = .string(location) }
+    if let thought { data["thought"] = .string(thought) }
+    if let tags { data["tags"] = .array(tags.map(JSONValue.string)) }
+    if let starred { data["starred"] = .bool(starred) }
+    if let day { data["day"] = .string(day) }
+    return data
+  }
+}
+
 public struct MetricFields: EntityFields {
   public static let entityType = "metric"
   public var name: String

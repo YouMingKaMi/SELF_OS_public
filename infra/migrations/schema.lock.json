@@ -532,6 +532,22 @@
     "foreignKeys": {},
     "indexes": {}
   },
+  "reading_excerpts": {
+    "columns": {
+      "\"text\"": "text NOT NULL",
+      "\"source\"": "text",
+      "\"author\"": "text",
+      "\"location\"": "text",
+      "\"thought\"": "text",
+      "\"tags\"": "jsonb",
+      "\"starred\"": "boolean",
+      "\"day\"": "date"
+    },
+    "foreignKeys": {},
+    "indexes": {
+      "reading_excerpts_day_idx": "(owner_id, \"day\") WHERE NOT deleted"
+    }
+  },
   "metric_definitions": {
     "columns": {
       "\"name\"": "text NOT NULL",

@@ -15,6 +15,7 @@ export const expandedSections = {
   monthly_reports: ["document"],
   raw_materials: ["journal"],
   memoir: ["memoir"],
+  excerpts: ["excerpt"],
   ideas: ["idea"],
   departments: ["department"],
   practice: ["domain", "activity", "problem", "solution", "practiceEvent", "session", "progress"],

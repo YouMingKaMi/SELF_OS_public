@@ -90,6 +90,7 @@ const KIND_LABELS: Record<string, string> = {
   journal: "每日记录",
   idea: "想法",
   memoir: "回忆录",
+  excerpt: "书摘金句",
   readingItem: "收藏",
   metric: "指标",
   metricLog: "指标记录",
@@ -135,6 +136,8 @@ function entityTitle(e: Entity): string {
   if (name) return name;
   const body = str(e, "body").trim();
   if (body) return body.slice(0, 60);
+  const text = str(e, "text").trim();
+  if (text) return text.slice(0, 60);
   const day = str(e, "day").trim();
   if (day) return `${KIND_LABELS[e.type] ?? e.type} · ${day}`;
   return e.id;
@@ -352,7 +355,7 @@ export function MobileSettings({
               <div className="mk-row-sub">
                 {ws.isBeta
                   ? "已开放实验功能：当下焦点、日程与时间线"
-                  : "仅展示稳定模块 · 切至测试版可体验当下焦点、日程"}
+                  : "仅展示稳定模块 · 切至测试版可体验当下焦点、日程、书摘金句"}
               </div>
             </div>
           </div>

@@ -97,9 +97,9 @@ test("workspace config normalizes allowlisted values and keeps layout order", as
   const shortcut = "😀".repeat(30);
   const receipt = await put({
     preset: "custom",
-    disabledFeatures: ["notes", "focus", "practice", "notes"],
+    disabledFeatures: ["notes", "focus", "excerpts", "practice", "notes"],
     hiddenDepartments: ["财政部", "执行部", "财政部"],
-    featureAliases: JSON.stringify({ treasury: " 资产 ", home: " ", tasks: " " + alias }),
+    featureAliases: JSON.stringify({ treasury: " 资产 ", excerpts: " 摘录 ", home: " ", tasks: " " + alias }),
     departmentAliases: '{"财政部":" 预算 ","档案库":"\u3000"}',
     sidebarFavorites: [" tasks ", "notes", "tasks", "   "],
     phoneShortcuts: [shortcut + "\n", " " + shortcut],
@@ -108,9 +108,9 @@ test("workspace config normalizes allowlisted values and keeps layout order", as
   assert.equal(receipt.outcome, "accepted");
   assert.deepEqual(receipt.entity.data, {
     preset: "custom",
-    disabledFeatures: ["notes", "focus", "practice"],
+    disabledFeatures: ["notes", "focus", "excerpts", "practice"],
     hiddenDepartments: ["财政部", "执行部"],
-    featureAliases: '{"tasks":"' + alias + '","treasury":"资产"}',
+    featureAliases: '{"excerpts":"摘录","tasks":"' + alias + '","treasury":"资产"}',
     departmentAliases: '{"财政部":"预算"}',
     sidebarFavorites: ["tasks", "notes"],
     phoneShortcuts: [shortcut],
@@ -124,7 +124,7 @@ test("workspace config normalizes allowlisted values and keeps layout order", as
   assert.equal(emptyAliases.outcome, "accepted");
   assert.equal(emptyAliases.entity.data.featureAliases, undefined);
   assert.equal(emptyAliases.entity.data.departmentAliases, undefined);
-  assert.deepEqual(emptyAliases.entity.data.disabledFeatures, ["notes", "focus", "practice"]);
+  assert.deepEqual(emptyAliases.entity.data.disabledFeatures, ["notes", "focus", "excerpts", "practice"]);
 });
 
 test("workspace config rejects protected or unknown keys and invalid alias JSON", async () => {

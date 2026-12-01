@@ -104,6 +104,9 @@ const MobileDocuments = React.lazy(() =>
 const MobileMemoir = React.lazy(() =>
   import("./mobile/MobileMemoir.tsx").then((m) => ({ default: m.MobileMemoir })),
 );
+const MobileExcerpts = React.lazy(() =>
+  import("./mobile/MobileExcerpts.tsx").then((m) => ({ default: m.MobileExcerpts })),
+);
 const MobileImportantDays = React.lazy(() =>
   import("./mobile/MobileLife.tsx").then((m) => ({
     default: m.MobileImportantDays,
@@ -168,6 +171,7 @@ const KIND_LABELS: Record<string, string> = {
   document: "文章",
   journal: "记录",
   memoir: "回忆录",
+  excerpt: "书摘金句",
   storageBox: "储物箱",
   storageItem: "物品",
   idea: "想法",
@@ -201,6 +205,8 @@ function entityFeature(e: Entity): FeatureKey {
       return e.data.kind === "raw" ? "raw" : "chronicle";
     case "memoir":
       return "memoir";
+    case "excerpt":
+      return "excerpts";
     case "storageBox":
     case "storageItem":
       return "storage";
@@ -511,6 +517,8 @@ function MobileStudioInner({
         return <MobileDocuments kind="thought" />;
       case "memoir":
         return <MobileMemoir onOpenChronicle={() => navigate("chronicle")} />;
+      case "excerpts":
+        return <MobileExcerpts />;
       case "days":
         return <MobileImportantDays />;
       case "metrics":
