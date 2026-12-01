@@ -371,7 +371,7 @@ struct DepartmentIcon: View {
         // A soft top sheen, like light on lacquer.
         shape.fill(
           RadialGradient(colors: [Color.white.opacity(0.10), .clear], center: .top, startRadius: 0, endRadius: 46))
-        if let key = department.builtinKey, let symbol = DepartmentIcon.marks[key] {
+        if let symbol = FolderIconCatalog.symbol(for: department.folder.icon) {
           Image(systemName: symbol).font(.system(size: 26, weight: .light))
             .foregroundStyle(LinearGradient(colors: [.white, Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
         } else {

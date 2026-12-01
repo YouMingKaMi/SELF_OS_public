@@ -69,6 +69,7 @@ public enum EntitySchema {
     EntitySpec(type: "department", module: "workspace", table: "workspace_departments", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),
       FieldSpec(name: "features", column: "features", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "icon", column: "icon", kind: .string, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "workspaceConfig", module: "workspace", table: "workspace_configs", fields: [
       FieldSpec(name: "preset", column: "preset", kind: .choice, required: false, storage: "TEXT", values: ["council", "standard", "minimal", "custom"]),

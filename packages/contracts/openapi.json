@@ -2425,6 +2425,10 @@
               "type": "string",
               "maxLength": 2000
             }
+          },
+          "icon": {
+            "type": "string",
+            "maxLength": 40
           }
         }
       },

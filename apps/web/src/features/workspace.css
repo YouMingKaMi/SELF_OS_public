@@ -544,6 +544,36 @@ button.department-card {
   justify-content: space-between;
   gap: 8px;
 }
+.folder-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+  gap: 6px;
+}
+.folder-icon-tile {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+}
+.folder-icon-tile:hover {
+  border-color: var(--line-3);
+  color: var(--text);
+}
+.folder-icon-tile.active {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+.folder-icon-letter {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
 .folder-picker-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));

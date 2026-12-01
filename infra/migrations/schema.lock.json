@@ -2,7 +2,8 @@
   "workspace_departments": {
     "columns": {
       "\"name\"": "text NOT NULL",
-      "\"features\"": "jsonb"
+      "\"features\"": "jsonb",
+      "\"icon\"": "text"
     },
     "foreignKeys": {},
     "indexes": {}

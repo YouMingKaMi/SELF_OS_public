@@ -18,26 +18,31 @@ export const BUILTIN_DEPARTMENT_SPECS = [
   {
     id: "d0000000-0000-4000-8000-000000000001",
     key: "执行部",
+    defaultIcon: "dept-exec",
     features: ["focus", "schedule", "practice", "tasks", "achievements", "ideas", "reading", "checklists"],
   },
   {
     id: "d0000000-0000-4000-8000-000000000002",
     key: "财政部",
+    defaultIcon: "dept-finance",
     features: ["expenses", "treasury", "freedom"],
   },
   {
     id: "d0000000-0000-4000-8000-000000000003",
     key: "档案库",
+    defaultIcon: "dept-archive",
     features: ["chronicle", "memoir", "excerpts", "storage", "raw", "monthly", "metrics", "days", "thoughts", "habits"],
   },
   {
     id: "d0000000-0000-4000-8000-000000000004",
     key: "中科院",
+    defaultIcon: "dept-academy",
     features: ["notes"],
   },
 ] as const satisfies readonly {
   id: string;
   key: typeof BUILTIN_DEPARTMENTS[number];
+  defaultIcon: string;
   features: readonly typeof TOGGLEABLE_FEATURES[number][];
 }[];
 
@@ -52,8 +57,14 @@ export type DepartmentFolder = {
   builtinKey?: typeof BUILTIN_DEPARTMENTS[number];
   name: string;
   features: string[];
+  icon?: string;
   record?: DepartmentRecord;
 };
+
+function departmentIcon(icon: unknown, defaultIcon?: string): string | undefined {
+  if (icon === undefined) return defaultIcon;
+  return typeof icon === "string" && icon.length > 0 ? icon : undefined;
+}
 
 /** Tombstones can be supplied as full rows or as IDs alongside live rows. */
 export function resolveDepartmentFolders(
@@ -73,14 +84,22 @@ export function resolveDepartmentFolders(
     live.delete(spec.id);
     if (record) folders.push({
       id: spec.id, builtinKey: spec.key, name: record.data.name,
-      features: [...(record.data.features ?? [])], record,
+      features: [...(record.data.features ?? [])],
+      icon: departmentIcon(record.data.icon, spec.defaultIcon),
+      record,
     });
     else if (!deleted.has(spec.id) && !hiddenDepartments.includes(spec.key))
-      folders.push({ id: spec.id, builtinKey: spec.key, name: spec.key, features: [...spec.features], record: undefined });
+      folders.push({
+        id: spec.id, builtinKey: spec.key, name: spec.key,
+        features: [...spec.features], icon: spec.defaultIcon, record: undefined,
+      });
   }
   for (const id of [...live.keys()].sort()) {
     const record = live.get(id)!;
-    folders.push({ id: record.id, name: record.data.name, features: [...(record.data.features ?? [])], record });
+    folders.push({
+      id: record.id, name: record.data.name, features: [...(record.data.features ?? [])],
+      icon: departmentIcon(record.data.icon), record,
+    });
   }
   return folders;
 }

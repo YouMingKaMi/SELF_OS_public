@@ -24,7 +24,7 @@ import {
 const vectors = JSON.parse(readFileSync(
   new URL("../../../fixtures/workspace-config-vectors.json", import.meta.url), "utf8",
 )) as {
-  builtinDepartments: { id: string; key: string; features: string[] }[];
+  builtinDepartments: { id: string; key: string; features: string[]; defaultIcon: string }[];
   presetEnabledFeatures: Record<keyof typeof WORKSPACE_PRESETS, string[]>;
   aliasCases: { raw: string | null; parsed: Record<string, string>; canonical: string | null }[];
 };
@@ -191,7 +191,10 @@ test("workspace config patch nulls clear aliases and restore defaults in the syn
 test("department folders share stable IDs and defaults and resolve edits, tombstones and custom order", () => {
   assert.deepEqual(BUILTIN_DEPARTMENT_SPECS, vectors.builtinDepartments);
   const defaults = resolveDepartmentFolders([], []);
-  assert.deepEqual(defaults.map(({ id, name, features }) => ({ id, key: name, features })), vectors.builtinDepartments);
+  assert.deepEqual(
+    defaults.map(({ id, name, features, icon }) => ({ id, key: name, features, defaultIcon: icon })),
+    vectors.builtinDepartments,
+  );
   defaults[0].features.length = 0;
   assert.deepEqual(resolveDepartmentFolders([], [])[0].features, vectors.builtinDepartments[0].features);
 
@@ -208,9 +211,51 @@ test("department folders share stable IDs and defaults and resolve edits, tombst
     [customB, record(finance.id, finance.key, true), edited, customA, archive.id], [exec.key, research.key],
   );
   assert.deepEqual(folders, [
-    { id: exec.id, builtinKey: exec.key, name: "Edited", features: ["focus", "notes"], record: edited },
-    { id: customA.id, name: exec.key, features: [], record: customA },
-    { id: customB.id, name: "A", features: [], record: customB },
+    { id: exec.id, builtinKey: exec.key, name: "Edited", features: ["focus", "notes"], icon: exec.defaultIcon, record: edited },
+    { id: customA.id, name: exec.key, features: [], icon: undefined, record: customA },
+    { id: customB.id, name: "A", features: [], icon: undefined, record: customB },
   ]);
   assert.deepEqual(resolveDepartmentFolders([], [finance.key]).map(({ id }) => id), [exec.id, archive.id, research.id]);
+});
+
+test("department folders resolve stored icons, first-letter overrides and empty values", () => {
+  const [exec, finance, archive, academy] = BUILTIN_DEPARTMENT_SPECS;
+  const record = (id: string, icon: string): Entity<"department"> => ({
+    type: "department", id, deleted: false, version: 2, updatedAt: "2026-12-01T00:00:00Z",
+    data: { name: "Edited", icon },
+  });
+  const rawNull: Entity<"department"> = {
+    ...record(academy.id, ""),
+    data: JSON.parse('{"name":"Edited","icon":null}'),
+  };
+  const folders = resolveDepartmentFolders([
+    record(exec.id, "book"), record(finance.id, "letter"), record(archive.id, ""), rawNull,
+    record("a0000000-0000-4000-8000-000000000001", "briefcase"),
+    record("a0000000-0000-4000-8000-000000000002", ""),
+  ], []);
+  assert.deepEqual(folders.map(({ icon }) => icon), [
+    "book", "letter", undefined, undefined, "briefcase", undefined,
+  ]);
+});
+
+test("department icons round-trip through sync, enforce the length limit and clear by patch", async () => {
+  const { c, sync } = setup();
+  const { id } = BUILTIN_DEPARTMENT_SPECS[0];
+  const created = await c.send(c.command("department", id, 0, { name: "Edited" }));
+  assert.equal(created.outcome, "accepted");
+  const patch = (baseVersion: number, icon: string | null) =>
+    c.send({ ...c.command("department", id, baseVersion, { icon }), action: "patch" });
+  await assert.rejects(patch(created.entity.version, "x".repeat(41)), /TOO_LONG:icon/);
+  const longestIcon = "x".repeat(40);
+  const customized = await patch(created.entity.version, longestIcon);
+  assert.equal(customized.outcome, "accepted");
+  assert.deepEqual(customized.entity.data, { name: "Edited", icon: longestIcon });
+  const letter = await patch(customized.entity.version, "letter");
+  assert.equal(letter.outcome, "accepted");
+  assert.deepEqual((await sync.changes(c.owner, customized.revision)).changes, [
+    { revision: letter.revision, entity: { ...letter.entity, data: { name: "Edited", icon: "letter" } } },
+  ]);
+  const cleared = await patch(letter.entity.version, null);
+  assert.equal(cleared.outcome, "accepted");
+  assert.deepEqual(cleared.entity.data, { name: "Edited" });
 });

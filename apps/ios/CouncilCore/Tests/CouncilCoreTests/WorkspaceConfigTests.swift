@@ -1,3 +1,4 @@
+import class GRDB.DatabaseQueue
 import XCTest
 
 @testable import CouncilCore
@@ -15,6 +16,7 @@ final class WorkspaceConfigTests: XCTestCase {
       let id: String
       let key: String
       let features: [String]
+      let defaultIcon: String
     }
 
     let builtinDepartments: [Department]
@@ -80,9 +82,11 @@ final class WorkspaceConfigTests: XCTestCase {
     XCTAssertEqual(specs.map(\.id), vectors.map(\.id))
     XCTAssertEqual(specs.map(\.key), vectors.map(\.key))
     XCTAssertEqual(specs.map(\.features), vectors.map(\.features))
+    XCTAssertEqual(specs.map(\.defaultIcon), vectors.map(\.defaultIcon))
     let defaults = WorkspaceRules.resolveDepartmentFolders(departments: [], hiddenDepartments: [])
     XCTAssertEqual(defaults.map(\.features), vectors.map(\.features))
     XCTAssertEqual(defaults.map(\.name), vectors.map(\.key))
+    XCTAssertEqual(defaults.map(\.icon), vectors.map { Optional($0.defaultIcon) })
     XCTAssertTrue(defaults.allSatisfy { $0.record == nil })
     XCTAssertEqual(WorkspaceRules.builtinDepartmentById(specs[0].id.uppercased()), specs[0])
     XCTAssertEqual(WorkspaceRules.builtinDepartmentByKey(specs[3].key), specs[3])
@@ -104,8 +108,67 @@ final class WorkspaceConfigTests: XCTestCase {
     XCTAssertEqual(folders.map(\.record), [edited, customA, customB].map(Optional.some))
     XCTAssertEqual(folders.map(\.features), [["focus", "notes"], [], []])
     XCTAssertEqual(folders.map(\.builtinKey), [specs[0].key, nil, nil])
+    XCTAssertEqual(folders.map(\.icon), [specs[0].defaultIcon, nil, nil])
     let afterPurge = WorkspaceRules.resolveDepartmentFolders(departments: [], hiddenDepartments: [specs[1].key])
     XCTAssertEqual(afterPurge.map(\.id), [specs[0].id, specs[2].id, specs[3].id])
+  }
+
+  func testDepartmentFoldersResolveStoredIconsFirstLetterOverridesAndEmptyValues() {
+    let specs = WorkspaceRules.builtinDepartmentSpecs
+    func department(_ id: String, icon: JSONValue) -> Record {
+      Record(id: id, type: "department", version: 2, data: ["name": .string("Edited"), "icon": icon],
+        deleted: false, updatedAt: "2026-12-01T00:00:00Z")
+    }
+    let folders = WorkspaceRules.resolveDepartmentFolders(departments: [
+      department(specs[0].id, icon: .string("book")),
+      department(specs[1].id, icon: .string("letter")),
+      department(specs[2].id, icon: .string("")),
+      department(specs[3].id, icon: .null),
+      department("a0000000-0000-4000-8000-000000000001", icon: .string("briefcase")),
+      department("a0000000-0000-4000-8000-000000000002", icon: .string("")),
+    ], hiddenDepartments: [])
+    XCTAssertEqual(folders.map(\.icon), ["book", "letter", nil, nil, "briefcase", nil])
+  }
+
+  func testDepartmentIconMigratesLegacySQLiteAndRoundTripsFirstLetterOverride() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("workspace.sqlite").path
+    let spec = WorkspaceRules.builtinDepartmentSpecs[0]
+    do {
+      let legacyStore = try DatabaseQueue(path: path)
+      try await legacyStore.write { db in
+        try db.execute(sql: """
+          CREATE TABLE workspace_departments (
+            id TEXT PRIMARY KEY, version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL, name TEXT, features TEXT
+          );
+          INSERT INTO workspace_departments (id, version, updated_at, name)
+          VALUES (?, 2, '2026-12-01T00:00:00Z', 'Edited');
+          """, arguments: [spec.id])
+      }
+    }
+    let type = DepartmentFields.entityType
+    let store = try CouncilStore(path: path)
+    let migrated = try await store.record(type: type, id: spec.id)
+    let original = try XCTUnwrap(migrated)
+    XCTAssertEqual(DepartmentFields(original), DepartmentFields(name: "Edited"))
+    XCTAssertEqual(WorkspaceRules.resolveDepartmentFolders(departments: [original], hiddenDepartments: []).first?.icon,
+      spec.defaultIcon)
+
+    let fields = DepartmentFields(name: "Edited", icon: "letter")
+    try await store.put(type: type, data: fields.data, id: spec.id, editBase: original)
+    let saved = try await store.record(type: type, id: spec.id)
+    let record = try XCTUnwrap(saved)
+    XCTAssertEqual(DepartmentFields(record), fields)
+    XCTAssertEqual(WorkspaceRules.resolveDepartmentFolders(departments: [record], hiddenDepartments: []).first?.icon,
+      "letter")
+    let operations = try await store.operations()
+    let operation = try XCTUnwrap(operations.first)
+    let command = try JSONDecoder().decode(Command.self, from: operation.data)
+    XCTAssertEqual(command.action, "patch")
+    XCTAssertEqual(command.data, ["icon": .string("letter")])
   }
 
   func testWorkspaceFieldsStoreRoundTripAndPatchClear() async throws {

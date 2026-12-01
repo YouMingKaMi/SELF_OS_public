@@ -52,16 +52,12 @@ import { money, net } from "./finance-model.ts";
 import { sessionSeconds, duration } from "./PracticeTimer.tsx";
 import {
   FOLDER_FEATURE_KEYS,
+  FOLDER_ICON_OPTIONS,
+  resolveFolderIconKey,
   useDepartmentFolders,
   useWorkspaceConfig,
   type ResolvedFolder,
 } from "./workspace-config.ts";
-const departmentMarks: Record<string, string> = {
-  执行部: "dept-exec",
-  财政部: "dept-finance",
-  档案库: "dept-archive",
-  中科院: "dept-academy",
-};
 
 function FolderModal({
   folder,
@@ -71,11 +67,14 @@ function FolderModal({
 }: {
   folder: ResolvedFolder | "new";
   onClose: () => void;
-  onSave: (next: { name: string; features: string[] }) => Promise<void>;
+  onSave: (next: { name: string; features: string[]; icon: string }) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
   const ws = useWorkspaceConfig();
   const [name, setName] = useState(folder === "new" ? "" : folder.name);
+  const [icon, setIcon] = useState<string>(
+    folder === "new" ? "dept-folder" : (resolveFolderIconKey(folder.icon) ?? "letter"),
+  );
   const [selected, setSelected] = useState<string[]>(
     folder === "new" ? [] : [...folder.features],
   );
@@ -99,7 +98,7 @@ function FolderModal({
     if (!clean || saving) return;
     setSaving(true);
     try {
-      await onSave({ name: clean, features: selected });
+      await onSave({ name: clean, features: selected, icon });
       onClose();
     } finally {
       setSaving(false);
@@ -130,6 +129,31 @@ function FolderModal({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
+          <div className="folder-field">
+            <span>文件夹图标</span>
+            <div className="folder-icon-grid" role="radiogroup" aria-label="选择文件夹图标">
+              <button
+                type="button"
+                className={"folder-icon-tile" + (icon === "letter" ? " active" : "")}
+                title="仅显示名称首字"
+                onClick={() => setIcon("letter")}
+              >
+                <b className="folder-icon-letter">{name.trim().slice(0, 1) || "字"}</b>
+              </button>
+              {FOLDER_ICON_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={"folder-icon-tile" + (icon === opt.key ? " active" : "")}
+                  title={opt.label}
+                  aria-label={opt.label}
+                  onClick={() => setIcon(opt.key)}
+                >
+                  <Icon name={opt.key} size={18} />
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="folder-field">
             <div className="folder-field-head">
               <span>包含的功能（已选 {selected.length} 项）</span>
@@ -414,8 +438,8 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                       onClick={() => setSelected(d.id)}
                     >
                       <span className="dept-mark">
-                        {d.builtinKey && departmentMarks[d.builtinKey] ? (
-                          <Icon name={departmentMarks[d.builtinKey]} size={20} />
+                        {resolveFolderIconKey(d.icon) ? (
+                          <Icon name={resolveFolderIconKey(d.icon)!} size={20} />
                         ) : (
                           <b>{d.name.slice(0, 1)}</b>
                         )}
@@ -485,7 +509,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
           onClose={() => setEditor(null)}
           onSave={async (next) => {
             if (editor === "new") {
-              await perform(createFolder(next.name, next.features));
+              await perform(createFolder(next.name, next.features, next.icon));
             } else {
               await perform(saveFolder(editor, next));
             }

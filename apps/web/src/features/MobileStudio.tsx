@@ -49,6 +49,8 @@ import { nextOccurrence } from "./calendar-model.ts";
 import { Timer, controlSession } from "./PracticeTimer.tsx";
 import {
   FOLDER_FEATURE_KEYS,
+  FOLDER_ICON_OPTIONS,
+  resolveFolderIconKey,
   useDepartmentFolders,
   useWorkspaceConfig,
   type ResolvedFolder,
@@ -2215,6 +2217,7 @@ function MobileShortcutsScreen({
 function MobileFolderEditorSheet({
   title,
   initialName,
+  initialIcon,
   initialFeatures,
   onClose,
   onSave,
@@ -2222,13 +2225,15 @@ function MobileFolderEditorSheet({
 }: {
   title: string;
   initialName: string;
+  initialIcon: string;
   initialFeatures: string[];
   onClose: () => void;
-  onSave: (next: { name: string; features: string[] }) => Promise<void>;
+  onSave: (next: { name: string; features: string[]; icon: string }) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
   const ws = useWorkspaceConfig();
   const [name, setName] = useState(initialName);
+  const [icon, setIcon] = useState(initialIcon);
   const [selected, setSelected] = useState<string[]>(initialFeatures);
   const available = useMemo(
     () => FOLDER_FEATURE_KEYS.filter((k) => ws.isEnabled(k)),
@@ -2257,10 +2262,39 @@ function MobileFolderEditorSheet({
             maxLength={40}
             onChange={(e) => setName(e.target.value)}
           />
+          <div style={{ fontSize: 12, opacity: 0.65 }}>文件夹图标</div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+              gap: 6,
+            }}
+          >
+            <button
+              type="button"
+              className={"ms-chip" + (icon === "letter" ? " active" : "")}
+              style={{ height: 36, padding: 0, justifyContent: "center" }}
+              onClick={() => setIcon("letter")}
+            >
+              {name.trim().slice(0, 1) || "字"}
+            </button>
+            {FOLDER_ICON_OPTIONS.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                className={"ms-chip" + (icon === opt.key ? " active" : "")}
+                style={{ height: 36, padding: 0, justifyContent: "center" }}
+                aria-label={opt.label}
+                onClick={() => setIcon(opt.key)}
+              >
+                <Icon name={opt.key} size={17} />
+              </button>
+            ))}
+          </div>
           <div style={{ fontSize: 12, opacity: 0.65 }}>
             选择要放进来的功能（已选 {selected.length} 项）
           </div>
-          <div className="ms-chip-bar" style={{ flexWrap: "wrap", maxHeight: 220, overflowY: "auto" }}>
+          <div className="ms-chip-bar" style={{ flexWrap: "wrap", maxHeight: 190, overflowY: "auto" }}>
             {available.map((key) => {
               const active = selected.includes(key);
               return (
@@ -2281,7 +2315,7 @@ function MobileFolderEditorSheet({
             disabled={!name.trim()}
             onClick={() =>
               perform(
-                onSave({ name: name.trim(), features: selected }).then(onClose),
+                onSave({ name: name.trim(), features: selected, icon }).then(onClose),
               )
             }
           >
@@ -2386,7 +2420,7 @@ function MobileDepartmentsScreen({
 
       <div className="ms-icon-grid">
         {shown.map((dept) => {
-          const mark = dept.builtinKey ? DEPT_MARKS[dept.builtinKey] : undefined;
+          const mark = resolveFolderIconKey(dept.icon);
           return (
             <button
               key={dept.id}
@@ -2425,10 +2459,11 @@ function MobileDepartmentsScreen({
         <MobileFolderEditorSheet
           title="新建文件夹"
           initialName=""
+          initialIcon="dept-folder"
           initialFeatures={[]}
           onClose={() => setCreating(false)}
           onSave={async (next) => {
-            await createFolder(next.name, next.features);
+            await createFolder(next.name, next.features, next.icon);
           }}
         />
       )}
@@ -2535,6 +2570,7 @@ function MobileDepartmentDetail({
         <MobileFolderEditorSheet
           title="编辑文件夹"
           initialName={folder.name}
+          initialIcon={resolveFolderIconKey(folder.icon) ?? "letter"}
           initialFeatures={folder.features}
           onClose={() => setEditing(false)}
           onSave={async (next) => {

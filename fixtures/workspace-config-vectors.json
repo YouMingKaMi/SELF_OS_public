@@ -3,21 +3,25 @@
     {
       "id": "d0000000-0000-4000-8000-000000000001",
       "key": "执行部",
+      "defaultIcon": "dept-exec",
       "features": ["focus", "schedule", "practice", "tasks", "achievements", "ideas", "reading", "checklists"]
     },
     {
       "id": "d0000000-0000-4000-8000-000000000002",
       "key": "财政部",
+      "defaultIcon": "dept-finance",
       "features": ["expenses", "treasury", "freedom"]
     },
     {
       "id": "d0000000-0000-4000-8000-000000000003",
       "key": "档案库",
+      "defaultIcon": "dept-archive",
       "features": ["chronicle", "memoir", "excerpts", "storage", "raw", "monthly", "metrics", "days", "thoughts", "habits"]
     },
     {
       "id": "d0000000-0000-4000-8000-000000000004",
       "key": "中科院",
+      "defaultIcon": "dept-academy",
       "features": ["notes"]
     }
   ],

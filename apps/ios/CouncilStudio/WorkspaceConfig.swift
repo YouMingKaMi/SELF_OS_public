@@ -1,6 +1,51 @@
 import CouncilCore
 import SwiftUI
 
+struct FolderIconOption: Identifiable, Hashable {
+  let key: String
+  let label: String
+  let symbol: String
+  var id: String { key }
+}
+
+enum FolderIconCatalog {
+  static let all: [FolderIconOption] = [
+    FolderIconOption(key: "dept-folder", label: "文件夹", symbol: "folder"),
+    FolderIconOption(key: "dept-exec", label: "靶心", symbol: "scope"),
+    FolderIconOption(key: "dept-finance", label: "货币", symbol: "yensign"),
+    FolderIconOption(key: "dept-archive", label: "书架", symbol: "books.vertical"),
+    FolderIconOption(key: "dept-academy", label: "原子", symbol: "atom"),
+    FolderIconOption(key: "dept-book", label: "书籍", symbol: "book"),
+    FolderIconOption(key: "dept-spark", label: "星芒", symbol: "sparkles"),
+    FolderIconOption(key: "dept-compass", label: "罗盘", symbol: "safari"),
+    FolderIconOption(key: "dept-bolt", label: "闪电", symbol: "bolt"),
+    FolderIconOption(key: "dept-flame", label: "火焰", symbol: "flame"),
+    FolderIconOption(key: "dept-leaf", label: "绿叶", symbol: "leaf"),
+    FolderIconOption(key: "dept-moon", label: "星月", symbol: "moon.stars"),
+    FolderIconOption(key: "dept-heart", label: "心形", symbol: "heart"),
+    FolderIconOption(key: "dept-clock", label: "时钟", symbol: "clock"),
+    FolderIconOption(key: "dept-grid", label: "网格", symbol: "square.grid.2x2"),
+    FolderIconOption(key: "dept-layers", label: "层叠", symbol: "square.3.layers.3d"),
+    FolderIconOption(key: "dept-bulb", label: "灯泡", symbol: "lightbulb"),
+    FolderIconOption(key: "dept-bookmark", label: "书签", symbol: "bookmark"),
+    FolderIconOption(key: "dept-shield", label: "盾牌", symbol: "shield"),
+    FolderIconOption(key: "dept-globe", label: "地球", symbol: "globe.asia.australia"),
+    FolderIconOption(key: "dept-box", label: "盒子", symbol: "archivebox"),
+    FolderIconOption(key: "dept-pen", label: "钢笔", symbol: "pencil.line"),
+    FolderIconOption(key: "dept-music", label: "音符", symbol: "music.note"),
+    FolderIconOption(key: "dept-code", label: "代码", symbol: "chevron.left.forwardslash.chevron.right"),
+  ]
+
+  static let symbolByKey: [String: String] = Dictionary(
+    uniqueKeysWithValues: all.map { ($0.key, $0.symbol) }
+  )
+
+  static func symbol(for icon: String?) -> String? {
+    guard let icon, !icon.isEmpty, icon != "letter" else { return nil }
+    return symbolByKey[icon]
+  }
+}
+
 extension Studio {
   var workspaceConfigRecord: Record? {
     let rows = all("workspaceConfig")
@@ -47,24 +92,33 @@ extension Studio {
     }
   }
 
-  func createDepartmentFolder(name: String, features: [String]) async {
+  func createDepartmentFolder(name: String, features: [String], icon: String?) async {
     let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !clean.isEmpty else { return }
     let unique = Array(NSOrderedSet(array: features).compactMap { $0 as? String })
-    _ = await save("department", [
-      "name": .string(clean),
-      "features": .array(unique.map(JSONValue.string)),
-    ])
-  }
-
-  func saveDepartmentFolder(_ folder: WorkspaceRules.DepartmentFolder, name: String, features: [String]) async {
-    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !clean.isEmpty else { return }
-    let unique = Array(NSOrderedSet(array: features).compactMap { $0 as? String })
-    let payload: [String: JSONValue] = [
+    var payload: [String: JSONValue] = [
       "name": .string(clean),
       "features": .array(unique.map(JSONValue.string)),
     ]
+    if let icon, !icon.isEmpty {
+      payload["icon"] = .string(icon)
+    }
+    _ = await save("department", payload)
+  }
+
+  func saveDepartmentFolder(_ folder: WorkspaceRules.DepartmentFolder, name: String, features: [String], icon: String?) async {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return }
+    let unique = Array(NSOrderedSet(array: features).compactMap { $0 as? String })
+    var payload: [String: JSONValue] = [
+      "name": .string(clean),
+      "features": .array(unique.map(JSONValue.string)),
+    ]
+    if let icon, !icon.isEmpty {
+      payload["icon"] = .string(icon)
+    } else if let stored = folder.record?.data["icon"] {
+      payload["icon"] = stored
+    }
     if let existing = folder.record {
       _ = await save("department", payload, id: existing.id, editBase: existing)
     } else {
@@ -138,6 +192,7 @@ struct DepartmentFolderEditorSheet: View {
   var onDeleted: (() -> Void)? = nil
 
   @State private var name = ""
+  @State private var iconKey = "dept-folder"
   @State private var selectedKeys: [String] = []
   @State private var saving = false
   @State private var confirmingDelete = false
@@ -146,11 +201,63 @@ struct DepartmentFolderEditorSheet: View {
     Feature.allCases.filter { studio.isFeatureEnabled($0) }
   }
 
+  private let iconColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+
   var body: some View {
     NavigationStack {
       Form {
         Section("文件夹名称") {
           TextField("例如：读书思考、效率工具…", text: $name)
+        }
+        .listRowBackground(Ink.raised)
+
+        Section("文件夹图标") {
+          LazyVGrid(columns: iconColumns, spacing: 8) {
+            let letterActive = iconKey == "letter"
+            Button {
+              iconKey = "letter"
+            } label: {
+              let letter = name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)
+              Text(letter.isEmpty ? "字" : String(letter))
+                .font(.system(size: 16, weight: .semibold, design: .serif))
+                .foregroundStyle(letterActive ? Ink.bg : Ink.text2)
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+                .background(
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(letterActive ? Ink.text : Ink.card)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(letterActive ? Ink.text : Ink.line, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            ForEach(FolderIconCatalog.all) { opt in
+              let active = iconKey == opt.key
+              Button {
+                iconKey = opt.key
+              } label: {
+                Image(systemName: opt.symbol)
+                  .font(.system(size: 17, weight: .light))
+                  .foregroundStyle(active ? Ink.bg : Ink.text2)
+                  .frame(maxWidth: .infinity)
+                  .frame(height: 42)
+                  .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                      .fill(active ? Ink.text : Ink.card)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                      .strokeBorder(active ? Ink.text : Ink.line, lineWidth: 1)
+                  )
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(opt.label)
+            }
+          }
+          .padding(.vertical, 4)
         }
         .listRowBackground(Ink.raised)
 
@@ -240,7 +347,10 @@ struct DepartmentFolderEditorSheet: View {
       .onAppear {
         if let folder {
           name = folder.name
+          iconKey = FolderIconCatalog.symbol(for: folder.icon) != nil ? (folder.icon ?? "letter") : "letter"
           selectedKeys = folder.features
+        } else {
+          iconKey = "dept-folder"
         }
       }
     }
@@ -252,9 +362,9 @@ struct DepartmentFolderEditorSheet: View {
     saving = true
     defer { saving = false }
     if let folder {
-      await studio.saveDepartmentFolder(folder, name: clean, features: selectedKeys)
+      await studio.saveDepartmentFolder(folder, name: clean, features: selectedKeys, icon: iconKey)
     } else {
-      await studio.createDepartmentFolder(name: clean, features: selectedKeys)
+      await studio.createDepartmentFolder(name: clean, features: selectedKeys, icon: iconKey)
     }
     dismiss()
   }

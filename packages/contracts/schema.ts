@@ -30,6 +30,7 @@ export const schema = {
   department: entity("workspace", "workspace_departments", {
     name: text(true),
     features: strings,
+    icon: text(false, 40),
   }),
   workspaceConfig: entity("workspace", "workspace_configs", {
     preset: choice(["council", "standard", "minimal", "custom"], false),

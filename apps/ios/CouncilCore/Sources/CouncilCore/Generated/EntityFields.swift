@@ -12,9 +12,11 @@ public struct DepartmentFields: EntityFields {
   public static let entityType = "department"
   public var name: String
   public var features: [String]?
-  public init(name: String, features: [String]? = nil) {
+  public var icon: String?
+  public init(name: String, features: [String]? = nil, icon: String? = nil) {
     self.name = name
     self.features = features
+    self.icon = icon
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -22,11 +24,13 @@ public struct DepartmentFields: EntityFields {
     else { return nil }
     self.name = name
     self.features = record.data["features"]?.stringsValue
+    self.icon = record.data["icon"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
     data["name"] = .string(name)
     if let features { data["features"] = .array(features.map(JSONValue.string)) }
+    if let icon { data["icon"] = .string(icon) }
     return data
   }
 }

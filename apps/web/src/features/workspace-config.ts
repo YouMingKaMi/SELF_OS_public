@@ -73,6 +73,42 @@ export const FOLDER_FEATURE_KEYS = CONFIGURABLE_FEATURES.filter(
   (key): key is Extract<typeof key, FeatureKey> => registeredFeatureKeys.has(key),
 );
 
+export const FOLDER_ICON_OPTIONS = [
+  { key: "dept-folder", label: "文件夹" },
+  { key: "dept-exec", label: "靶心" },
+  { key: "dept-finance", label: "货币" },
+  { key: "dept-archive", label: "书架" },
+  { key: "dept-academy", label: "原子" },
+  { key: "dept-book", label: "书籍" },
+  { key: "dept-spark", label: "星芒" },
+  { key: "dept-compass", label: "罗盘" },
+  { key: "dept-bolt", label: "闪电" },
+  { key: "dept-flame", label: "火焰" },
+  { key: "dept-leaf", label: "绿叶" },
+  { key: "dept-moon", label: "星月" },
+  { key: "dept-heart", label: "心形" },
+  { key: "dept-clock", label: "时钟" },
+  { key: "dept-grid", label: "网格" },
+  { key: "dept-layers", label: "层叠" },
+  { key: "dept-bulb", label: "灯泡" },
+  { key: "dept-bookmark", label: "书签" },
+  { key: "dept-shield", label: "盾牌" },
+  { key: "dept-globe", label: "地球" },
+  { key: "dept-box", label: "盒子" },
+  { key: "dept-pen", label: "钢笔" },
+  { key: "dept-music", label: "音符" },
+  { key: "dept-code", label: "代码" },
+] as const;
+
+export const FOLDER_ICON_SET: ReadonlySet<string> = new Set(
+  FOLDER_ICON_OPTIONS.map((o) => o.key),
+);
+
+export function resolveFolderIconKey(icon?: string): string | null {
+  if (!icon || icon === "letter") return null;
+  return FOLDER_ICON_SET.has(icon) ? icon : null;
+}
+
 export {
   BUILTIN_DEPARTMENTS,
   BUILTIN_DEPARTMENT_SPECS,
@@ -144,22 +180,32 @@ export function useDepartmentFolders() {
     }
   }
 
-  async function createFolder(name: string, featureKeys: string[]) {
+  async function createFolder(name: string, featureKeys: string[], icon?: string) {
     const clean = name.trim();
     if (!clean) return;
-    await put("department", {
+    const payload: Data = {
       name: clean,
       features: [...new Set(featureKeys)],
-    });
+    };
+    if (icon) payload.icon = icon;
+    await put("department", payload);
   }
 
   async function saveFolder(
     folder: DepartmentFolder,
-    next: { name: string; features: string[] },
+    next: { name: string; features: string[]; icon?: string },
   ) {
     const clean = next.name.trim();
     if (!clean) return;
-    const payload = { name: clean, features: [...new Set(next.features)] };
+    const payload: Data = {
+      name: clean,
+      features: [...new Set(next.features)],
+    };
+    if (next.icon !== undefined) {
+      payload.icon = next.icon;
+    } else if (folder.record?.data.icon !== undefined) {
+      payload.icon = folder.record.data.icon;
+    }
     if (folder.record) {
       await saveEdit("department", folder.id, folder.record.data, payload);
     } else {
