@@ -67,13 +67,25 @@ final class TreasuryRulesTests: XCTestCase {
     XCTAssertEqual(withoutPrice.selected?.known, 1)
     XCTAssertEqual(withoutPrice.selected?.unknown, 1)
     XCTAssertEqual(withoutPrice.selected?.value, 18)
-    XCTAssertTrue(withoutPrice.history.allSatisfy { $0.value == nil })
+    XCTAssertEqual(withoutPrice.history.map(\.value), [18, nil])
     let withZeroPrice = TreasuryRules.report(
       wallets: [wallet("a"), wallet("b")], assets: [asset], entries: [setBalance, holding],
       live: ["x": 0], historyOf: selection)
     XCTAssertEqual(withZeroPrice.selected?.known, 2)
     XCTAssertEqual(withZeroPrice.selected?.unknown, 0)
     XCTAssertEqual(withZeroPrice.selected?.value, 18)
+    XCTAssertEqual(withZeroPrice.history.map(\.value), [18, nil]) // A live price cannot fill a historical gap.
+  }
+
+  func testSelectedCountsEmptyWalletsWhileHistoryKeepsKnownBalances() {
+    let report = TreasuryRules.report(
+      wallets: [wallet("a"), wallet("empty")],
+      entries: [entry("opening", "2026-11-01", "set", "10000")],
+      historyOf: TreasurySelection(wallets: ["a", "empty", "absent"], assets: []))
+    XCTAssertEqual(report.history.map(\.value), [10000])
+    XCTAssertEqual(report.selected?.value, 10000)
+    XCTAssertEqual(report.selected?.known, 1)
+    XCTAssertEqual(report.selected?.unknown, 2)
   }
   func testChartKeepsOpeningBalanceAndGapBetweenSampledExtremes() {
     let start = Date(timeIntervalSince1970: 0)
@@ -107,6 +119,10 @@ final class TreasuryRulesTests: XCTestCase {
       let wallets: Set<String>
       let assets: Set<String>
     }
+    struct HistoryPoint: Decodable {
+      let at: String
+      let valueMinor: String?
+    }
     struct Vector: Decodable {
       let name: String
       let entries: [VectorRow]
@@ -118,6 +134,7 @@ final class TreasuryRulesTests: XCTestCase {
       let expected: [String: [String?]]
       let balances: [String: String]?
       let holdings: [String: [String: String]]?
+      let history: [HistoryPoint]?
     }
     let wallets: [VectorRow]
     let assets: [VectorRow]
@@ -133,12 +150,13 @@ final class TreasuryRulesTests: XCTestCase {
     func decimal(_ value: String) throws -> Decimal {
       try XCTUnwrap(Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")), value)
     }
+    let iso = ISO8601DateFormatter()
     for vector in vectors.cases {
       let report = TreasuryRules.report(
         wallets: vectors.wallets.map { $0.record("wallet") }, assets: vectors.assets.map { $0.record("asset") },
         entries: vector.entries.map { $0.record("walletEntry") }, prices: (vector.prices ?? []).map { $0.record("assetPrice") },
         until: vector.until,
-        before: try vector.before.map { try XCTUnwrap(ISO8601DateFormatter().date(from: $0)) },
+        before: try vector.before.map { try XCTUnwrap(iso.date(from: $0)) },
         historyOf: vector.historyOf.map { TreasurySelection(wallets: $0.wallets, assets: $0.assets) })
       var expected: [String: TreasuryEntryChange] = [:]
       for (id, values) in vector.expected {
@@ -151,6 +169,11 @@ final class TreasuryRulesTests: XCTestCase {
           after: try decimal(XCTUnwrap(values[2])))
       }
       XCTAssertEqual(report.entryChanges, expected, vector.name)
+      if let history = vector.history {
+        XCTAssertEqual(report.history.map(\.at), try history.map { try XCTUnwrap(iso.date(from: $0.at)) }, vector.name)
+        XCTAssertEqual(report.history.map { $0.value.map { FinanceRules.string($0 * 100) } },
+                       history.map(\.valueMinor), vector.name)
+      }
       for (id, quantity) in vector.balances ?? [:] {
         XCTAssertEqual(report.balances[id]?.quantity, try decimal(quantity), "\(vector.name): wallet \(id)")
       }

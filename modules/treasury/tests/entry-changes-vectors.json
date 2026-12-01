@@ -17,6 +17,14 @@
       "deleted": false
     },
     {
+      "id": "foreign",
+      "data": {
+        "category": "stock",
+        "currency": "USD"
+      },
+      "deleted": false
+    },
+    {
       "id": "tg",
       "data": {
         "category": "crypto",
@@ -1081,6 +1089,70 @@
       "expected": { "cash": [null, null, "15"], "asset": [null, null, "0.000000000001"] },
       "balances": { "cash": "15" },
       "holdings": { "btc": { "tg": "0.000000000001" } }
+    },
+    {
+      "name": "selected wallets contribute starting at their opening balance",
+      "historyOf": { "wallets": ["cash", "cash2"], "assets": [] },
+      "entries": [
+        { "id": "opening-a", "data": { "walletId": "cash", "at": "2026-11-01T00:00:00Z", "mode": "set", "quantity": "10000" } },
+        { "id": "opening-b", "data": { "walletId": "cash2", "at": "2026-12-01T00:00:00Z", "mode": "set", "quantity": "2000" } }
+      ],
+      "expected": { "opening-a": [null, null, "10000"], "opening-b": [null, null, "2000"] },
+      "history": [
+        { "at": "2026-11-01T00:00:00Z", "valueMinor": "1000000" },
+        { "at": "2026-12-01T00:00:00Z", "valueMinor": "1200000" }
+      ]
+    },
+    {
+      "name": "selected asset with no holdings leaves history intact; missing price on active holdings leaves a gap",
+      "historyOf": { "wallets": ["cash"], "assets": ["btc", "eth"] },
+      "entries": [
+        { "id": "opening", "data": { "walletId": "cash", "at": "2026-11-01T00:00:00Z", "mode": "set", "quantity": "10000" } },
+        { "id": "buy", "data": { "walletId": "tg", "assetId": "btc", "at": "2026-11-10T00:00:00Z", "mode": "set", "quantity": "0.01" } },
+        { "id": "other-wallet", "data": { "walletId": "cash2", "at": "2026-11-11T00:00:00Z", "mode": "set", "quantity": "2000" } },
+        { "id": "unpriced-asset", "data": { "walletId": "ok", "assetId": "eth", "at": "2026-11-13T00:00:00Z", "mode": "set", "quantity": "1" } },
+        { "id": "close-asset", "data": { "walletId": "ok", "assetId": "eth", "at": "2026-11-14T00:00:00Z", "mode": "set", "quantity": "0" } }
+      ],
+      "prices": [
+        { "id": "price", "data": { "assetId": "btc", "at": "2026-11-12T00:00:00Z", "price": "200000" } }
+      ],
+      "expected": {
+        "opening": [null, null, "10000"],
+        "buy": [null, null, "0.01"],
+        "other-wallet": [null, null, "2000"],
+        "unpriced-asset": [null, null, "1"],
+        "close-asset": ["1", "-1", "0"]
+      },
+      "history": [
+        { "at": "2026-11-01T00:00:00Z", "valueMinor": "1000000" },
+        { "at": "2026-11-10T00:00:00Z", "valueMinor": null },
+        { "at": "2026-11-11T00:00:00Z", "valueMinor": null },
+        { "at": "2026-11-12T00:00:00Z", "valueMinor": "1200000" },
+        { "at": "2026-11-13T00:00:00Z", "valueMinor": null },
+        { "at": "2026-11-14T00:00:00Z", "valueMinor": "1200000" }
+      ]
+    },
+    {
+      "name": "selected wallet stays unknown after opening until it has both a price and an exchange rate",
+      "historyOf": { "wallets": ["cash", "foreign"], "assets": [] },
+      "entries": [
+        { "id": "opening-cash", "data": { "walletId": "cash", "at": "2026-11-01T00:00:00Z", "mode": "set", "quantity": "0" } },
+        { "id": "opening-foreign", "data": { "walletId": "foreign", "at": "2026-11-02T00:00:00Z", "mode": "set", "quantity": "2" } },
+        { "id": "price", "data": { "walletId": "foreign", "at": "2026-11-03T00:00:00Z", "mode": "set", "quantity": "2", "unitPrice": "5" } },
+        { "id": "rate", "data": { "walletId": "foreign", "at": "2026-11-04T00:00:00Z", "mode": "set", "quantity": "2", "exchangeRate": "7" } }
+      ],
+      "expected": {
+        "opening-cash": [null, null, "0"],
+        "opening-foreign": [null, null, "2"],
+        "price": ["2", "0", "2"],
+        "rate": ["2", "0", "2"]
+      },
+      "history": [
+        { "at": "2026-11-01T00:00:00Z", "valueMinor": "0" },
+        { "at": "2026-11-02T00:00:00Z", "valueMinor": null },
+        { "at": "2026-11-03T00:00:00Z", "valueMinor": null },
+        { "at": "2026-11-04T00:00:00Z", "valueMinor": "7000" }
+      ]
     },
     {
       "name": "empty replay",

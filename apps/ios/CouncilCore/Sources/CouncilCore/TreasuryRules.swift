@@ -53,7 +53,7 @@ public struct TreasuryValuation: Sendable {
 
 public struct TreasuryHistoryPoint: Sendable {
   public let at: Date
-  /// Value in yuan, or nil when the selected assets cannot yet be valued.
+  /// Value in yuan when at least one selected item is active and all active selected items can be valued.
   public let value: Decimal?
 }
 
@@ -151,7 +151,8 @@ public enum TreasuryRules {
       return TreasuryEntryChange(delta: quantity, previous: previous, after: (previous ?? 0) + quantity)
     }
     var activeWallets = Set<String>()
-    var projection = TreasuryValuation(unknown: historyOf.map { $0.wallets.count + $0.assets.count } ?? 0)
+    // A replay only counts holdings and balances from their first valid entry.
+    var projection = TreasuryValuation()
     func replace(_ old: Decimal?, _ next: Decimal?) {
       projection.value += (next ?? 0) - (old ?? 0)
       let increment = (next == nil ? 0 : 1) - (old == nil ? 0 : 1)
@@ -178,15 +179,17 @@ public enum TreasuryRules {
             recorded[assetId] = price * rate
           }
         }
-        if historyOf == nil && previousQuantity == nil && quantities[assetId] != nil { projection.unknown += 1 }
         if historyOf?.assets.contains(assetId) ?? true {
-          replace(old, assetValue(quantities[assetId], recordedPrice(assetId)))
+          let quantity = quantities[assetId]
+          if previousQuantity == nil && quantity != nil { projection.unknown += 1 }
+          replace(old, assetValue(quantity, recordedPrice(assetId)))
         }
       } else {
         var state = plain[wallet]!
         let old = state.value
+        let included = historyOf?.wallets.contains(wallet) ?? true
         if let quantity = entryQuantity(row) {
-          if historyOf == nil && activeWallets.insert(wallet).inserted { projection.unknown += 1 }
+          if activeWallets.insert(wallet).inserted && included { projection.unknown += 1 }
           let result = change(row, state.quantity, quantity)
           entryChanges[row.id] = result
           state.quantity = result.after
@@ -194,7 +197,7 @@ public enum TreasuryRules {
         if let price = Decimal(string: row.text("unitPrice")) { state.price = price }
         if let rate = Decimal(string: row.text("exchangeRate")) { state.exchange = rate }
         plain[wallet] = state
-        if historyOf?.wallets.contains(wallet) ?? true { replace(old, state.value) }
+        if included { replace(old, state.value) }
       }
       if historyOf != nil {
         let value = projection.known > 0 && projection.unknown == 0 ? projection.value : nil
@@ -210,6 +213,7 @@ public enum TreasuryRules {
     var total = Decimal.zero
     var known = 0
     var activeUnknown = 0
+    // The current selection also reports items with no recorded balance or holdings.
     var selected = historyOf.map { TreasuryValuation(unknown: $0.wallets.count + $0.assets.count) }
     func addSelection(_ value: Decimal?) {
       guard let value else { return }

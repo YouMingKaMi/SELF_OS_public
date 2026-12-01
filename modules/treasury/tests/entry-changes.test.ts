@@ -16,6 +16,7 @@ type Vector = {
   expected: Record<string, [string | null, string | null, string]>;
   balances?: Record<string, string>;
   holdings?: Record<string, Record<string, string>>;
+  history?: { at: string; valueMinor: string | null }[];
 };
 const vectors: { wallets: Row[]; assets: Row[]; cases: Vector[] } = JSON.parse(
   readFileSync(new URL("./entry-changes-vectors.json", import.meta.url), "utf8"),
@@ -39,6 +40,11 @@ for (const vector of vectors.cases) {
     assert.deepEqual(Object.fromEntries(Object.entries(result.entryChanges).map(
       ([id, change]) => [id, tuple(change)],
     )), vector.expected);
+    if (vector.history) {
+      assert.deepEqual(result.history.map(({ at, value }) => ({
+        at, valueMinor: value?.toString() ?? null,
+      })), vector.history);
+    }
     for (const [id, quantity] of Object.entries(vector.balances ?? {})) {
       assert.equal(exact(result.wallets[id].quantity), quantity, `wallet ${id}`);
     }

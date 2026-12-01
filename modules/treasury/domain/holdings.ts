@@ -136,11 +136,8 @@ export function treasury(input: {
     return price === undefined ? null : quantity * price;
   };
   const activeWallets = new Set<string>();
-  const projection: Valuation = {
-    value: 0n,
-    known: 0,
-    unknown: selection ? selection.wallets.size + selection.assets.size : 0,
-  };
+  // A replay only counts holdings and balances from their first valid entry.
+  const projection: Valuation = { value: 0n, known: 0, unknown: 0 };
   const replace = (old: bigint | null, next: bigint | null) => {
     projection.value += (next ?? 0n) - (old ?? 0n);
     const increment = Number(next !== null) - Number(old !== null);
@@ -200,16 +197,20 @@ export function treasury(input: {
         const rate = parseDecimal(text(row, "exchangeRate"));
         if (price !== null) recorded.set(assetId, price * (rate ?? SCALE));
       }
-      if (!selection && oldQuantity === undefined && quantities.has(assetId)) projection.unknown++;
-      if (selectedAsset(assetId)) replace(old, assetValue(quantities.get(assetId), recordedPrice(assetId)));
+      if (selectedAsset(assetId)) {
+        const quantity = quantities.get(assetId);
+        if (oldQuantity === undefined && quantity !== undefined) projection.unknown++;
+        replace(old, assetValue(quantity, recordedPrice(assetId)));
+      }
     } else {
       const state = plain.get(walletId)!;
       const old = plainValue(state);
+      const included = selectedPlain(walletId);
       const quantity = parseDecimal(text(row, "quantity"));
       if (quantity !== null) {
-        if (!selection && !activeWallets.has(walletId)) {
+        if (!activeWallets.has(walletId)) {
           activeWallets.add(walletId);
-          projection.unknown++;
+          if (included) projection.unknown++;
         }
         const result = change(row, state.quantity, quantity);
         entryChanges[row.id] = result;
@@ -219,7 +220,7 @@ export function treasury(input: {
       const rate = parseDecimal(text(row, "exchangeRate"));
       if (price !== null) state.price = price;
       if (rate !== null) state.rate = rate;
-      if (selectedPlain(walletId)) replace(old, plainValue(state));
+      if (included) replace(old, plainValue(state));
     }
     const at = text(row, "at");
     if (selection) {
@@ -240,6 +241,7 @@ export function treasury(input: {
   let total = 0n;
   let unknown = 0;
   let known = 0;
+  // The current selection also reports items with no recorded balance or holdings.
   const selected: SelectedValuation | undefined = selection
     ? { value: 0n, known: 0, unknown: selection.wallets.size + selection.assets.size }
     : undefined;

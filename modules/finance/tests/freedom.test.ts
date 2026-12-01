@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { bookkeepingStart, businessDayEnd, dailyCost, expenseKnownAt, freedom, freedomTrend, whatIf } from "../index.ts";
 import { treasury } from "../../treasury/index.ts";
 
+const row = (id: string, data: Record<string, unknown>) => ({ id, data, updatedAt: "" });
 const spend = (day: string, yuan: number, more = {}) => ({ data: { day, amountMinor: String(yuan * 100), mode: "immediate", ...more } });
 const item = (startDay: string, endDay: string, yuan: number, more = {}) => ({
   data: { day: startDay, startDay, endDay, amountMinor: String(yuan * 100), mode: "estimated", ...more },
 });
 
 test("trend values use dated balances and cumulative costs, with gaps and a current endpoint", () => {
-  const row = (id: string, data: Record<string, unknown>) => ({ id, data, updatedAt: "" });
   const history = treasury({
     wallets: [row("stable", { category: "cny" }), row("off", { category: "external" })],
     assets: [],
@@ -30,6 +30,26 @@ test("trend values use dated balances and cumulative costs, with gaps and a curr
     { day: "2026-01-03", average: 4000, usageCost: 2000, days: 5 },
     { day: "2026-01-04", average: 2500, usageCost: 0, days: 10 },
   ]);
+});
+
+test("freedom trend keeps earlier days when a second stable wallet opens", () => {
+  const report = treasury({
+    wallets: [row("a", { category: "cny" }), row("b", { category: "cny" })],
+    assets: [],
+    entries: [
+      row("opening-a", { walletId: "a", at: "2026-11-01T00:00:00Z", mode: "set", quantity: "10000" }),
+      row("opening-b", { walletId: "b", at: "2026-12-01T00:00:00Z", mode: "set", quantity: "2000" }),
+    ],
+    historyOf: { wallets: new Set(["a", "b"]), assets: new Set() },
+  });
+  const points = freedomTrend([
+    item("2026-11-01", "2026-12-01", 3100, { mode: "fixed" }),
+  ], report.history, {
+    since: "2026-11-01", from: "2026-11-01", to: "2026-12-01", today: "2026-12-02",
+    assetsToday: null, basis: "term",
+  });
+  assert.equal(points.length, 31);
+  assert.deepEqual(points.map((point) => point.days), [...Array(30).fill(100), 120]);
 });
 
 test("daily cost averages ordinary spending over every day since bookkeeping began", () => {

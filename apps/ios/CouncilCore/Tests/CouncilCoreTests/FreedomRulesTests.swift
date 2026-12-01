@@ -1,10 +1,11 @@
 import XCTest
 @testable import CouncilCore
 final class FreedomRulesTests: XCTestCase {
+  private func row(_ id: String, _ type: String, _ fields: [String: String]) -> Record {
+    Record(id: id, type: type, version: 1, data: fields.mapValues(JSONValue.string), deleted: false, updatedAt: "")
+  }
+
   func testTrendKeepsHistoricalGapsAndUsesTheBusinessDay() {
-    func row(_ id: String, _ type: String, _ fields: [String: String]) -> Record {
-      Record(id: id, type: type, version: 1, data: fields.mapValues(JSONValue.string), deleted: false, updatedAt: "")
-    }
     let wallet = row("stable", "wallet", ["category": "cny"])
     let entry = row("balance", "walletEntry", [
       "walletId": "stable", "at": "2026-01-02T16:00:00Z", "mode": "set", "quantity": "200",
@@ -20,6 +21,22 @@ final class FreedomRulesTests: XCTestCase {
     XCTAssertEqual(points.map(\.average), [5000, 4000, 2500])
     XCTAssertEqual(points.map(\.usageCost), [0, 2000, 0])
     XCTAssertEqual(points.map(\.days), [nil, 5, 10])
+  }
+
+  func testTrendKeepsEarlierDaysWhenSecondStableWalletOpens() {
+    let wallets = ["a", "b"].map { row($0, "wallet", ["category": "cny"]) }
+    let entries = [("a", "2026-11-01", "10000"), ("b", "2026-12-01", "2000")].map { id, day, quantity in
+      row("opening-" + id, "walletEntry", [
+        "walletId": id, "at": day + "T00:00:00Z", "mode": "set", "quantity": quantity,
+      ])
+    }
+    let report = TreasuryRules.report(
+      wallets: wallets, entries: entries, historyOf: TreasurySelection(wallets: ["a", "b"], assets: []))
+    let points = FreedomRules.trend([
+      expense(["mode": "fixed", "startDay": "2026-11-01", "endDay": "2026-12-01", "amountMinor": "310000"]),
+    ], history: report.history, from: "2026-11-01", to: "2026-12-01", today: "2026-12-02",
+       assetsToday: nil, since: "2026-11-01", basis: .term)
+    XCTAssertEqual(points.map(\.days), Array(repeating: 100, count: 30) + [120])
   }
 
   func expense(_ fields: [String: String]) -> Record {

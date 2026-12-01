@@ -84,15 +84,16 @@ test("treasury: unknown valuations leave gaps, while an explicit zero remains a 
     prices: [row("c", { at: "2026-01-02T00:00:00+08:00", assetId: "btc", price: "0" })],
     historyOf: { wallets: new Set(["cash"]), assets: new Set(["btc"]) },
   });
-  assert.deepEqual(result.history.map((point) => point.value), [null, null, 200n]);
+  assert.deepEqual(result.history.map((point) => point.value), [200n, null, 200n]);
   assert.deepEqual(result.selected, { value: 200n, known: 2, unknown: 0 });
   const partial = treasury({
-    wallets,
+    wallets: [...wallets, row("empty", { category: "cny" })],
     assets,
     entries,
-    historyOf: { wallets: new Set(["cash", "absent"]), assets: new Set() },
+    historyOf: { wallets: new Set(["cash", "empty", "absent"]), assets: new Set() },
   });
-  assert.deepEqual(partial.selected, { value: 100_000n, known: 1, unknown: 1 });
+  assert.deepEqual(partial.history.map((point) => point.value), Array(4).fill(100_000n));
+  assert.deepEqual(partial.selected, { value: 100_000n, known: 1, unknown: 2 });
 });
 
 test("treasury: chart sampling retains the opening, extremes, missing intervals and latest value", () => {
