@@ -172,22 +172,12 @@ struct DepartmentsScreen: View {
     let all = studio.departments
     let shown = scope == "common" ? all.filter(isPinned) : all
     Page {
-      HStack {
-        ChipBar(
-          options: [
-            ("all", "全部文件夹 \(all.count)"),
-            ("common", "常用 \(all.filter(isPinned).count)"),
-          ],
-          selection: $scope)
-        if !studio.missingBuiltinDepartments.isEmpty {
-          Button("恢复默认") {
-            Task { await studio.restoreDefaultDepartmentFolders() }
-          }
-          .font(Ink.meta)
-          .foregroundStyle(Ink.text3)
-          .buttonStyle(.plain)
-        }
-      }
+      ChipBar(
+        options: [
+          ("all", "全部文件夹 \(all.count)"),
+          ("common", "常用 \(all.filter(isPinned).count)"),
+        ],
+        selection: $scope)
       IconGrid {
         ForEach(shown) { department in
           NavigationLink(value: DepartmentRoute(id: department.id)) {
@@ -218,6 +208,20 @@ struct DepartmentsScreen: View {
       }
     }
     .navigationTitle("部门").toolbarBackground(Ink.bg, for: .navigationBar)
+    .toolbar {
+      if !studio.missingBuiltinDepartments.isEmpty {
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu {
+            Button("恢复默认文件夹", systemImage: "arrow.counterclockwise") {
+              Task { await studio.restoreDefaultDepartmentFolders() }
+            }
+          } label: {
+            Image(systemName: "ellipsis")
+          }
+          .accessibilityLabel("更多操作")
+        }
+      }
+    }
     .navigationDestination(for: DepartmentRoute.self) { route in DepartmentDetail(id: route.id) }
     .sheet(isPresented: $creatingFolder) {
       DepartmentFolderEditorSheet(folder: nil)
@@ -261,7 +265,7 @@ struct DepartmentDetail: View {
         }
       }.padding(.top, 8)
       if (department?.features ?? []).isEmpty {
-        Text("这个文件夹里还没有功能，点右上角「编辑」勾选添加。")
+        Text("这个文件夹里还没有功能，点右上角图标添加。")
           .font(Ink.meta).foregroundStyle(Ink.text3)
           .frame(maxWidth: .infinity).padding(.top, 20)
       }
@@ -286,14 +290,18 @@ struct DepartmentDetail: View {
     .toolbarBackground(Ink.bg, for: .navigationBar)
     .toolbar {
       if department != nil {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          Button("编辑") { editing = true }
-          Button(role: .destructive) {
-            confirmingDelete = true
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu {
+            Button("编辑文件夹", systemImage: "pencil") {
+              editing = true
+            }
+            Button("删除文件夹", systemImage: "trash", role: .destructive) {
+              confirmingDelete = true
+            }
           } label: {
-            Image(systemName: "trash")
+            Image(systemName: "ellipsis")
           }
-          .accessibilityLabel("删除文件夹")
+          .accessibilityLabel("管理文件夹")
         }
       }
     }

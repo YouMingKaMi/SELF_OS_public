@@ -525,6 +525,16 @@ button.department-card {
 .folder-modal {
   width: min(560px, 92vw);
 }
+.dept-toolbar-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  color: var(--text-3);
+}
+.dept-toolbar-icon:hover {
+  color: var(--text);
+}
 .folder-form {
   display: flex;
   flex-direction: column;

@@ -41,14 +41,14 @@ settings = ('PRODUCT_BUNDLE_IDENTIFIER = org.personalcouncil.next.studio; PRODUC
             'SWIFT_VERSION = 6.0; IPHONEOS_DEPLOYMENT_TARGET = 18.0; GENERATE_INFOPLIST_FILE = YES; '
             'INFOPLIST_FILE = CouncilStudio/Info.plist; TARGETED_DEVICE_FAMILY = 1; '
             'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = CouncilStudio/CouncilStudio.entitlements; '
-            'MARKETING_VERSION = 0.3.21; CURRENT_PROJECT_VERSION = 27; CODE_SIGN_STYLE = Automatic;')
+            'MARKETING_VERSION = 0.3.22; CURRENT_PROJECT_VERSION = 28; CODE_SIGN_STYLE = Automatic;')
 widget_settings = ('PRODUCT_BUNDLE_IDENTIFIER = org.personalcouncil.next.studio.widgets; PRODUCT_NAME = CouncilWidgets; '
                    'SWIFT_VERSION = 6.0; IPHONEOS_DEPLOYMENT_TARGET = 18.0; GENERATE_INFOPLIST_FILE = YES; '
                    'INFOPLIST_FILE = CouncilWidgets/Info.plist; TARGETED_DEVICE_FAMILY = 1; '
                    'CODE_SIGN_ENTITLEMENTS = CouncilWidgets/CouncilWidgets.entitlements; '
                    'APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; '
                    'SWIFT_ACTIVE_COMPILATION_CONDITIONS = COUNCIL_WIDGET; '
-                   'MARKETING_VERSION = 0.3.21; CURRENT_PROJECT_VERSION = 27; CODE_SIGN_STYLE = Automatic;')
+                   'MARKETING_VERSION = 0.3.22; CURRENT_PROJECT_VERSION = 28; CODE_SIGN_STYLE = Automatic;')
 configs, pconfigs, widget_configs = [], [], []
 for name in ['Debug', 'Release']:
     configs.append(obj('target' + name, f'isa = XCBuildConfiguration; name = {name}; buildSettings = {{ {settings} }};'))

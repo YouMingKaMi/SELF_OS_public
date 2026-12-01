@@ -36,7 +36,12 @@ import { useTasks, enqueue, taskBlockers, type Task } from "../data/tasks.ts";
 import { features, type FeatureKey, type Navigate } from "../navigation.ts";
 import { scheduleLabel } from "../scheduling.ts";
 import { MobileHabitLine, MobileHabits } from "./mobile/MobileHabits.tsx";
-import { MobileNavProvider, useMobileNavState } from "./mobile/MobileKit.tsx";
+import {
+  InkNavIcon,
+  MobileNavProvider,
+  MobileToolbar,
+  useMobileNavState,
+} from "./mobile/MobileKit.tsx";
 import {
   habitRule,
   habitScheduled,
@@ -2491,31 +2496,13 @@ function MobileDepartmentDetail({
   return (
     <>
       {folder && (
-        <div className="ms-chip-bar" style={{ marginBottom: 8 }}>
-          <button
-            type="button"
-            className="ms-chip"
+        <MobileToolbar>
+          <InkNavIcon
+            icon="ellipsis"
+            label="编辑文件夹"
             onClick={() => setEditing(true)}
-          >
-            编辑文件夹（改名 / 选功能）
-          </button>
-          <button
-            type="button"
-            className="ms-chip"
-            style={{ color: "var(--danger, #ff6b6b)" }}
-            onClick={() => {
-              if (
-                window.confirm(
-                  `确定删除文件夹「${folder.name}」吗？\n不会删除里面任何功能的真实数据。`,
-                )
-              ) {
-                void perform(deleteFolder(folder).then(onDeleted));
-              }
-            }}
-          >
-            删除文件夹
-          </button>
-        </div>
+          />
+        </MobileToolbar>
       )}
       <div className="ms-icon-grid">
         {featureKeys.map((key) => (
@@ -2534,7 +2521,7 @@ function MobileDepartmentDetail({
       </div>
       {featureKeys.length === 0 && (
         <div className="ms-empty-note">
-          这个文件夹里还没有功能，点上方「编辑文件夹」勾选添加。
+          这个文件夹里还没有功能，点右上角图标添加。
         </div>
       )}
       {folder?.builtinKey === "中科院" && domains.length > 0 && (

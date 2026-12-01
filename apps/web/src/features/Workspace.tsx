@@ -257,6 +257,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
     "d0000000-0000-4000-8000-000000000004",
   ]);
   const [editor, setEditor] = useState<ResolvedFolder | "new" | null>(null);
+  const [managing, setManaging] = useState(false);
   const ws = useWorkspaceConfig();
   const current = folders.find((f) => f.id === selected);
 
@@ -298,25 +299,36 @@ export function Departments({ navigate }: { navigate: Navigate }) {
       >
         {current ? (
           <>
-            <button onClick={() => setEditor(current)}>编辑文件夹</button>
             <button
-              className="danger"
-              onClick={() => void confirmAndDelete(current)}
+              type="button"
+              className="dept-toolbar-icon"
+              title="编辑或删除文件夹"
+              aria-label="编辑或删除文件夹"
+              onClick={() => setEditor(current)}
             >
-              删除文件夹
+              <Icon name="edit" size={14} />
             </button>
-            <button onClick={() => setSelected("")}>返回全部</button>
+            <button onClick={() => setSelected("")}>返回</button>
           </>
         ) : (
           <>
-            {missingBuiltins.length > 0 && (
+            {managing && missingBuiltins.length > 0 && (
               <button
                 className="muted"
                 onClick={() => perform(restoreDefaultFolders())}
               >
-                恢复默认文件夹
+                恢复默认
               </button>
             )}
+            <button
+              type="button"
+              className={managing ? "primary" : "dept-toolbar-icon"}
+              title={managing ? "完成管理" : "管理文件夹（改名 / 换图标 / 删除）"}
+              aria-label={managing ? "完成管理" : "管理文件夹"}
+              onClick={() => setManaging((v) => !v)}
+            >
+              {managing ? "完成" : <Icon name="edit" size={14} />}
+            </button>
             <button className="primary" onClick={() => setEditor("new")}>
               ＋ 新建文件夹
             </button>
@@ -450,30 +462,35 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                       </span>
                     </button>
                     <span className="dept-actions">
-                      <button
-                        className={"dept-pin" + (isPinned(d) ? " on" : "")}
-                        title={isPinned(d) ? "移出常用" : "加入常用"}
-                        aria-label={isPinned(d) ? "移出常用" : "加入常用"}
-                        onClick={() => togglePin(d)}
-                      >
-                        {isPinned(d) ? "★" : "☆"}
-                      </button>
-                      <button
-                        className="dept-pin"
-                        title="改名或调整功能"
-                        aria-label="编辑文件夹"
-                        onClick={() => setEditor(d)}
-                      >
-                        ✎
-                      </button>
-                      <button
-                        className="dept-pin"
-                        title="删除文件夹"
-                        aria-label="删除文件夹"
-                        onClick={() => void confirmAndDelete(d)}
-                      >
-                        ×
-                      </button>
+                      {managing ? (
+                        <>
+                          <button
+                            className="dept-pin"
+                            title="编辑文件夹"
+                            aria-label="编辑文件夹"
+                            onClick={() => setEditor(d)}
+                          >
+                            <Icon name="edit" size={13} />
+                          </button>
+                          <button
+                            className="dept-pin"
+                            title="删除文件夹"
+                            aria-label="删除文件夹"
+                            onClick={() => void confirmAndDelete(d)}
+                          >
+                            ×
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className={"dept-pin" + (isPinned(d) ? " on" : "")}
+                          title={isPinned(d) ? "移出常用" : "加入常用"}
+                          aria-label={isPinned(d) ? "移出常用" : "加入常用"}
+                          onClick={() => togglePin(d)}
+                        >
+                          {isPinned(d) ? "★" : "☆"}
+                        </button>
+                      )}
                     </span>
                   </header>
                   <div className="dept-features">
