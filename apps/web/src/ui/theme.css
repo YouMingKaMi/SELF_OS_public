@@ -719,7 +719,11 @@ input[type="datetime-local"] {
   min-height: 0;
   min-width: 0;
 }
+.workspace-pane > .panel,
 .stack > .panel {
+  flex: none;
+}
+.columns.settings {
   flex: none;
 }
 .stack > .panel.grow {
