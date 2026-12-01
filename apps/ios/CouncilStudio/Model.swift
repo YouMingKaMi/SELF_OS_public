@@ -26,6 +26,15 @@ import WidgetKit
   private let demoMode: Bool
   var endpoint: String { didSet { if !demoMode { UserDefaults.standard.set(endpoint, forKey: "studio-endpoint") } } }
   var token: String { didSet { if !demoMode { Keychain.save(token) } } }
+  var releaseChannel: String = UserDefaults.standard.string(forKey: "studio-release-channel") ?? "stable" {
+    didSet {
+      let clean = releaseChannel == "beta" ? "beta" : "stable"
+      if releaseChannel != clean { releaseChannel = clean; return }
+      UserDefaults.standard.set(clean, forKey: "studio-release-channel")
+    }
+  }
+  var isBetaMode: Bool { releaseChannel == "beta" }
+  static let betaFeatures: Set<String> = ["focus", "schedule"]
 
   enum SyncState: Equatable {
     case idle, syncing, synced, offline, unauthorized, unreachable, attention, upgradeRequired, local

@@ -131,8 +131,8 @@ struct TodayScreen: View {
     HStack(alignment: .lastTextBaseline) {
       VStack(alignment: .leading, spacing: 2) {
         Text(Day.short(Day.today)).font(Ink.display).foregroundStyle(Ink.text)
-        Text("周" + Day.weekday(Day.today) + " · 今天，也在慢慢向前").font(Ink.meta)
-          .foregroundStyle(Ink.text3)
+        Text("周" + Day.weekday(Day.today) + (studio.isBetaMode ? " · 测试版" : " · 今天，也在慢慢向前")).font(Ink.meta)
+          .foregroundStyle(studio.isBetaMode ? Ink.amber : Ink.text3)
       }
       Spacer()
       SyncBadge()

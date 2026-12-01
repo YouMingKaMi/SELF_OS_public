@@ -611,6 +611,33 @@ export function Settings({
     <>
       <Heading eyebrow="PREFERENCES" title="设置" />
       <Panel
+        title="版本模式（正式版 / 测试版）"
+        aside={
+          <div className="segmented">
+            <button
+              type="button"
+              className={!ws.isBeta ? "active" : ""}
+              onClick={() => ws.setChannel("stable")}
+            >
+              正式版
+            </button>
+            <button
+              type="button"
+              className={ws.isBeta ? "active" : ""}
+              onClick={() => ws.setChannel("beta")}
+            >
+              测试版
+            </button>
+          </div>
+        }
+      >
+        <p className="muted-note">
+          {ws.isBeta
+            ? "当前为测试版模式：已开放「当下焦点」「日程与时间线」等实验功能。随时可切回正式版，已有数据完整保留。"
+            : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」等实验功能。"}
+        </p>
+      </Panel>
+      <Panel
         title="工作区与模块定制（跨端自动同步）"
         aside={
           <div className="ws-config-actions">
@@ -669,6 +696,8 @@ export function Settings({
               <div className="ws-module-grid">
                 {TOGGLEABLE_FEATURES.map((key) => {
                   const f = feature(key);
+                  const isBetaMod = ws.isBetaFeature(key);
+                  const lockedByStable = isBetaMod && !ws.isBeta;
                   const on = ws.isEnabled(key);
                   const draft =
                     key in aliasDrafts
@@ -683,13 +712,23 @@ export function Settings({
                         type="button"
                         role="switch"
                         aria-checked={on}
+                        disabled={lockedByStable}
                         className={"ws-switch" + (on ? " on" : "")}
                         onClick={() => perform(ws.toggleFeature(key))}
-                        title={on ? "点击隐藏此模块" : "点击启用此模块"}
+                        title={
+                          lockedByStable
+                            ? "此模块目前位于测试版，切换到测试版后可启用"
+                            : on
+                              ? "点击隐藏此模块"
+                              : "点击启用此模块"
+                        }
                       >
                         <Icon name={key} size={14} />
-                        <span>{f.name}</span>
-                        <small>{on ? "开" : "关"}</small>
+                        <span>
+                          {f.name}
+                          {isBetaMod ? " · 测试版" : ""}
+                        </span>
+                        <small>{lockedByStable ? "测试" : on ? "开" : "关"}</small>
                       </button>
                       <input
                         className="ws-alias-input"

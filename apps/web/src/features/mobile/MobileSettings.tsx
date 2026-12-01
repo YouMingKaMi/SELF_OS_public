@@ -340,6 +340,33 @@ export function MobileSettings({
 
   return (
     <InkScreen>
+      {/* 0. 正式版 / 测试版模式切换 */}
+      <InkSectionLabel title="版本模式" />
+      <InkCard variant="compact">
+        <div className="mk-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <div className="mk-row-main">
+              <div className="mk-row-title">
+                {ws.isBeta ? "测试版模式（Beta）" : "正式版模式"}
+              </div>
+              <div className="mk-row-sub">
+                {ws.isBeta
+                  ? "已开放实验功能：当下焦点、日程与时间线"
+                  : "仅展示稳定模块 · 切至测试版可体验当下焦点、日程"}
+              </div>
+            </div>
+          </div>
+          <InkSegmented
+            options={[
+              { value: "stable", label: "正式版" },
+              { value: "beta", label: "测试版" },
+            ]}
+            value={ws.channel}
+            onChange={(v) => ws.setChannel(v === "beta" ? "beta" : "stable")}
+          />
+        </div>
+      </InkCard>
+
       {/* 1. 运行模式与同步 */}
       <InkSectionLabel title={localMode ? "运行模式" : "同步与连接"} />
       <InkCard variant="compact">

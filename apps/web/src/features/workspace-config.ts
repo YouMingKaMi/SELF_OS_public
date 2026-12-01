@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import {
   ALIASABLE_FEATURES,
   BUILTIN_DEPARTMENTS,
@@ -19,6 +19,54 @@ import {
   type Entity,
 } from "../data/entities.ts";
 import { feature, type FeatureKey } from "../navigation.ts";
+
+export type ReleaseChannel = "stable" | "beta";
+export const BETA_FEATURES = ["focus", "schedule"] as const;
+const BETA_SET: ReadonlySet<string> = new Set(BETA_FEATURES);
+const CHANNEL_STORAGE_KEY = "pc-next-release-channel";
+const channelListeners = new Set<() => void>();
+
+export function isBetaFeature(key: string): boolean {
+  return BETA_SET.has(key);
+}
+
+export function getReleaseChannel(): ReleaseChannel {
+  try {
+    return localStorage.getItem(CHANNEL_STORAGE_KEY) === "beta" ? "beta" : "stable";
+  } catch {
+    return "stable";
+  }
+}
+
+export function setReleaseChannel(next: ReleaseChannel) {
+  try {
+    localStorage.setItem(CHANNEL_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
+  for (const listener of channelListeners) listener();
+}
+
+function subscribeReleaseChannel(listener: () => void) {
+  channelListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === CHANNEL_STORAGE_KEY) listener();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  return () => {
+    channelListeners.delete(listener);
+    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function useReleaseChannel(): [ReleaseChannel, (next: ReleaseChannel) => void] {
+  const channel = useSyncExternalStore(
+    subscribeReleaseChannel,
+    getReleaseChannel,
+    () => "stable" as ReleaseChannel,
+  );
+  return [channel, setReleaseChannel];
+}
 
 export {
   ALIASABLE_FEATURES,
@@ -59,6 +107,8 @@ export const PRESET_LIST: readonly PresetMeta[] = [
 
 export function useWorkspaceConfig() {
   const { entities } = useEntities("workspaceConfig");
+  const [channel, setChannel] = useReleaseChannel();
+  const isBeta = channel === "beta";
   const record: Entity<"workspaceConfig"> | undefined = useMemo(
     () =>
       entities.find((e) => e.id === WORKSPACE_CONFIG_ID) ?? entities[0],
@@ -267,11 +317,16 @@ export function useWorkspaceConfig() {
   return {
     record,
     preset,
+    channel,
+    isBeta,
+    setChannel,
+    isBetaFeature,
     disabledFeatures,
     hiddenDepartments,
     featureAliases,
     departmentAliases,
-    isEnabled: (key: string) => isFeatureEnabled(key, disabledFeatures),
+    isEnabled: (key: string) =>
+      (isBeta || !isBetaFeature(key)) && isFeatureEnabled(key, disabledFeatures),
     labelOf: (key: FeatureKey) => featureAliases[key] || feature(key).name,
     departmentLabel: (id: string) => departmentAliases[id] || id,
     isDepartmentVisible: (id: string) => !hiddenDepartments.includes(id),

@@ -473,6 +473,18 @@ struct SettingsSheet: View {
     NavigationStack {
       Form {
         Section {
+          Picker("运行模式", selection: $studio.releaseChannel) {
+            Text("正式版").tag("stable")
+            Text("测试版 (Beta)").tag("beta")
+          }.pickerStyle(.segmented)
+        } header: {
+          Text("版本模式")
+        } footer: {
+          Text(studio.isBetaMode
+            ? "当前为测试版：已开启「当下焦点」「日程与时间线」等实验功能，随时可切回正式版，数据完整保留。"
+            : "当前为正式版：仅展示已稳定模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」。")
+        }.listRowBackground(Ink.raised)
+        Section {
           NavigationLink {
             WorkspaceConfigScreen()
           } label: {

@@ -1806,6 +1806,10 @@ textarea:focus {
 .studio-sidebar-bottom {
   border-top-color: color-mix(in srgb, var(--text) 8%, transparent);
 }
+.studio-sidebar-bottom button.channel-toggle.beta,
+.studio-sidebar-bottom button.channel-toggle.beta .icon {
+  color: var(--warn);
+}
 .panel,
 .day-card,
 .dept-card,

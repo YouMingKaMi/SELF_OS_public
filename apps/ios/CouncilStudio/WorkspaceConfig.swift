@@ -61,7 +61,8 @@ extension Studio {
   }
 
   func isFeatureEnabled(_ key: String) -> Bool {
-    WorkspaceRules.isFeatureEnabled(key, disabledFeatures)
+    if !isBetaMode && Studio.betaFeatures.contains(key) { return false }
+    return WorkspaceRules.isFeatureEnabled(key, disabledFeatures)
   }
 
   func isFeatureEnabled(_ feature: Feature) -> Bool {
@@ -253,6 +254,8 @@ struct WorkspaceConfigScreen: View {
 
       Section("功能模块开关（已启用 \(studio.enabledFeatureCount)/\(Feature.allCases.count)）") {
         ForEach(Feature.allCases) { f in
+          let isBetaMod = Studio.betaFeatures.contains(f.rawValue)
+          let lockedByStable = isBetaMod && !studio.isBetaMode
           Toggle(isOn: Binding(
             get: { studio.isFeatureEnabled(f) },
             set: { _ in Task { await studio.toggleWorkspaceFeature(f.rawValue) } }
@@ -264,9 +267,23 @@ struct WorkspaceConfigScreen: View {
                 .foregroundStyle(studio.isFeatureEnabled(f) ? Ink.text2 : Ink.text3)
                 .frame(width: 22)
               VStack(alignment: .leading, spacing: 1) {
-                Text(shown)
-                  .foregroundStyle(studio.isFeatureEnabled(f) ? Ink.text : Ink.text3)
-                if shown != f.name {
+                HStack(spacing: 6) {
+                  Text(shown)
+                    .foregroundStyle(studio.isFeatureEnabled(f) ? Ink.text : Ink.text3)
+                  if isBetaMod {
+                    Text("测试版")
+                      .font(.system(size: 10, weight: .semibold))
+                      .foregroundStyle(Ink.amber)
+                      .padding(.horizontal, 6)
+                      .padding(.vertical, 1)
+                      .background(Ink.amber.opacity(0.14), in: Capsule())
+                  }
+                }
+                if lockedByStable {
+                  Text("切至「测试版」模式后可启用")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.text3)
+                } else if shown != f.name {
                   Text("原名：\(f.name)")
                     .font(.system(size: 11))
                     .foregroundStyle(Ink.text3)
@@ -274,6 +291,7 @@ struct WorkspaceConfigScreen: View {
               }
             }
           }
+          .disabled(lockedByStable)
           .listRowBackground(Ink.raised)
         }
       }

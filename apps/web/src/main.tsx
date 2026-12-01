@@ -172,8 +172,20 @@ function App() {
       // Ignore storage failures in restricted contexts.
     }
   }, []);
+  useEffect(() => {
+    if (ws.isBeta) return;
+    const nextTabs = tabs.filter((k) => ws.isEnabled(k));
+    if (nextTabs.length !== tabs.length) {
+      setTabs(nextTabs.length ? nextTabs : ["home"]);
+    }
+    if (right && !ws.isEnabled(right)) setRight(null);
+    if (!ws.isEnabled(active)) {
+      setActive("home");
+      historyReplace("home");
+    }
+  }, [ws.isBeta, active, right, tabs]);
   function navigate(key: FeatureKey, pane: "left" | "right" = "left") {
-    if (!features.some((f) => f.key === key)) return;
+    if (!features.some((f) => f.key === key) || !ws.isEnabled(key)) return;
     if (pane === "right") {
       if (key === active) return;
       setRight(key);
@@ -531,6 +543,19 @@ function App() {
           {!editingNav && <small className="nav-hint">拖动排序；拖到右侧可分屏</small>}
         </nav>
         <div className="studio-sidebar-bottom">
+          <button
+            type="button"
+            className={"channel-toggle" + (ws.isBeta ? " beta" : "")}
+            title={
+              ws.isBeta
+                ? "当前为测试版（已开启当下焦点、日程），点击切回正式版"
+                : "当前为正式版，点击切换至测试版体验实验功能（当下焦点、日程）"
+            }
+            onClick={() => ws.setChannel(ws.isBeta ? "stable" : "beta")}
+          >
+            <Icon name="sparkles" />
+            <span>{ws.isBeta ? "测试版 · Beta" : "正式版"}</span>
+          </button>
           <button onClick={() => navigate("settings")}>
             <Icon name="settings" />
             设置
