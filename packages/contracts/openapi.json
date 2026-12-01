@@ -816,6 +816,64 @@
         }
       }
     },
+    "/v1/trash/purge": {
+      "post": {
+        "operationId": "purgeTrash",
+        "summary": "Permanently remove selected tombstones or empty the trash.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeTrashRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted targets, skipped targets, and the new sync state when a record was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeTrashResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid trash selection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session requires a same-site write request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/recovery-matches": {
       "post": {
         "security": [
@@ -1472,6 +1530,270 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "PurgeTrashRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "required": [
+                "entityType",
+                "entityId"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "entityType": {
+                  "type": "string",
+                  "enum": [
+                    "department",
+                    "workspaceConfig",
+                    "domain",
+                    "activity",
+                    "problem",
+                    "solution",
+                    "practiceEvent",
+                    "session",
+                    "progress",
+                    "taskList",
+                    "task",
+                    "checklist",
+                    "checklistRun",
+                    "achievement",
+                    "focus",
+                    "habit",
+                    "habitRule",
+                    "habitLog",
+                    "budget",
+                    "category",
+                    "expense",
+                    "recurringExpense",
+                    "wallet",
+                    "asset",
+                    "assetPrice",
+                    "walletEntry",
+                    "document",
+                    "journal",
+                    "idea",
+                    "memoir",
+                    "readingItem",
+                    "excerpt",
+                    "metric",
+                    "metricLog",
+                    "calendarEvent",
+                    "importantDay",
+                    "storageBox",
+                    "storageItem"
+                  ]
+                },
+                "entityId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "all"
+            ],
+            "properties": {
+              "all": {
+                "const": true
+              }
+            },
+            "not": {
+              "required": [
+                "items"
+              ]
+            }
+          },
+          {
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "all": {
+                "const": false
+              }
+            }
+          }
+        ]
+      },
+      "PurgeTrashResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purged",
+          "skipped",
+          "purgedItems"
+        ],
+        "properties": {
+          "purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "entityType",
+                "entityId",
+                "reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "entityType": {
+                  "type": "string",
+                  "enum": [
+                    "department",
+                    "workspaceConfig",
+                    "domain",
+                    "activity",
+                    "problem",
+                    "solution",
+                    "practiceEvent",
+                    "session",
+                    "progress",
+                    "taskList",
+                    "task",
+                    "checklist",
+                    "checklistRun",
+                    "achievement",
+                    "focus",
+                    "habit",
+                    "habitRule",
+                    "habitLog",
+                    "budget",
+                    "category",
+                    "expense",
+                    "recurringExpense",
+                    "wallet",
+                    "asset",
+                    "assetPrice",
+                    "walletEntry",
+                    "document",
+                    "journal",
+                    "idea",
+                    "memoir",
+                    "readingItem",
+                    "excerpt",
+                    "metric",
+                    "metricLog",
+                    "calendarEvent",
+                    "importantDay",
+                    "storageBox",
+                    "storageItem"
+                  ]
+                },
+                "entityId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "purgedItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "entityType",
+                "entityId"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "entityType": {
+                  "type": "string",
+                  "enum": [
+                    "department",
+                    "workspaceConfig",
+                    "domain",
+                    "activity",
+                    "problem",
+                    "solution",
+                    "practiceEvent",
+                    "session",
+                    "progress",
+                    "taskList",
+                    "task",
+                    "checklist",
+                    "checklistRun",
+                    "achievement",
+                    "focus",
+                    "habit",
+                    "habitRule",
+                    "habitLog",
+                    "budget",
+                    "category",
+                    "expense",
+                    "recurringExpense",
+                    "wallet",
+                    "asset",
+                    "assetPrice",
+                    "walletEntry",
+                    "document",
+                    "journal",
+                    "idea",
+                    "memoir",
+                    "readingItem",
+                    "excerpt",
+                    "metric",
+                    "metricLog",
+                    "calendarEvent",
+                    "importantDay",
+                    "storageBox",
+                    "storageItem"
+                  ]
+                },
+                "entityId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            }
+          },
+          "state": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "datasetId",
+              "generation",
+              "watermark",
+              "scopeRequired"
+            ],
+            "properties": {
+              "datasetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "generation": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "watermark": {
+                "type": "string",
+                "pattern": "^[0-9]{1,18}$"
+              },
+              "scopeRequired": {
+                "type": "boolean"
+              }
+            }
           }
         }
       },

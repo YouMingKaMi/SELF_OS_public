@@ -16,6 +16,7 @@ const scopeErrors = new Set([
   "GENERATION_MISMATCH",
   "CURSOR_AHEAD",
   "SYNC_UPGRADE_REQUIRED",
+  "SNAPSHOT_EXPIRED",
 ]);
 
 export const recoveryReview = "服务器已从备份恢复，请核对恢复前的本机修改";

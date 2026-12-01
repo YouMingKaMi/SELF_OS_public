@@ -48,9 +48,10 @@ import { money, net, minor } from "./finance-model.ts";
 import { nextOccurrence } from "./calendar-model.ts";
 import { Timer, controlSession } from "./PracticeTimer.tsx";
 import {
-  BUILTIN_DEPARTMENTS,
-  PRESET_LIST,
+  FOLDER_FEATURE_KEYS,
+  useDepartmentFolders,
   useWorkspaceConfig,
+  type ResolvedFolder,
 } from "./workspace-config.ts";
 import {
   monthNow,
@@ -320,6 +321,7 @@ function MobileStudioInner({
   setToolbarEl: (el: HTMLDivElement | null) => void;
 }) {
   const ws = useWorkspaceConfig();
+  const { folders: allFolders } = useDepartmentFolders();
   const navCtx = useMobileNavState();
   const { state: syncState } = useSyncStatus(true);
   const conflicts = usePending().filter(
@@ -425,9 +427,7 @@ function MobileStudioInner({
       : top?.kind === "feature"
         ? ws.labelOf(top.key)
         : top?.kind === "dept"
-          ? BUILTIN_DEPARTMENTS.includes(top.id as (typeof BUILTIN_DEPARTMENTS)[number])
-            ? ws.departmentLabel(top.id)
-            : top.id
+          ? allFolders.find((f) => f.id === top.id)?.name ?? "文件夹"
           : "";
 
   const backLabel =
@@ -607,6 +607,7 @@ function MobileStudioInner({
             <MobileDepartmentDetail
               deptId={top.id}
               onOpenFeature={(key) => setStack((prev) => [...prev, { kind: "feature", key }])}
+              onDeleted={() => pop()}
             />
           ) : (
             <div className="ms-pushed-body" key={top.kind === "settings" ? "settings" : top.key}>
@@ -1020,9 +1021,6 @@ function MobileTodayScreen({
     [daily],
   );
 
-  const isFreshEmpty =
-    !ws.record && ref.length === 0 && tasks.length === 0 && monthExpenses.length === 0;
-
   async function startSession() {
     if (!domain || running) return;
     const act = activities.find((a) => a.id === activityId);
@@ -1167,27 +1165,6 @@ function MobileTodayScreen({
           <span>{syncLabel}</span>
         </button>
       </div>
-
-      {isFreshEmpty && (
-        <section className="ms-card">
-          <div className="ms-card-head">
-            <span className="ms-card-title">选择起点模式</span>
-            <span className="ms-card-meta">随时可在设置调整</span>
-          </div>
-          <div className="ms-chip-bar">
-            {PRESET_LIST.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="ms-chip"
-                onClick={() => perform(ws.applyPreset(p.id))}
-              >
-                {p.title} · {p.badge}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
       {visibleCards.map((card) => {
         if (card === "focus") {
@@ -2235,6 +2212,105 @@ function MobileShortcutsScreen({
 
 /* ─────────────────────────── 3. DepartmentsScreen & Detail (Hub.swift 1:1) ─────────────────────────── */
 
+function MobileFolderEditorSheet({
+  title,
+  initialName,
+  initialFeatures,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  title: string;
+  initialName: string;
+  initialFeatures: string[];
+  onClose: () => void;
+  onSave: (next: { name: string; features: string[] }) => Promise<void>;
+  onDelete?: () => Promise<void>;
+}) {
+  const ws = useWorkspaceConfig();
+  const [name, setName] = useState(initialName);
+  const [selected, setSelected] = useState<string[]>(initialFeatures);
+  const available = useMemo(
+    () => FOLDER_FEATURE_KEYS.filter((k) => ws.isEnabled(k)),
+    [ws.isBeta],
+  );
+
+  function toggle(key: string) {
+    setSelected((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  }
+
+  return (
+    <div className="ms-sheet-backdrop" onClick={onClose}>
+      <div className="ms-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="ms-sheet-head">
+          <strong>{title}</strong>
+          <button type="button" className="ms-sheet-done" onClick={onClose}>
+            取消
+          </button>
+        </div>
+        <div className="ms-sheet-form">
+          <input
+            placeholder="文件夹名称"
+            value={name}
+            maxLength={40}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <div style={{ fontSize: 12, opacity: 0.65 }}>
+            选择要放进来的功能（已选 {selected.length} 项）
+          </div>
+          <div className="ms-chip-bar" style={{ flexWrap: "wrap", maxHeight: 220, overflowY: "auto" }}>
+            {available.map((key) => {
+              const active = selected.includes(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={"ms-chip" + (active ? " active" : "")}
+                  onClick={() => toggle(key)}
+                >
+                  {ws.labelOf(key)}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="ms-sheet-primary"
+            disabled={!name.trim()}
+            onClick={() =>
+              perform(
+                onSave({ name: name.trim(), features: selected }).then(onClose),
+              )
+            }
+          >
+            保存
+          </button>
+          {onDelete && (
+            <button
+              type="button"
+              className="ms-chip"
+              style={{ color: "var(--danger, #ff6b6b)", alignSelf: "center" }}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `确定删除文件夹「${initialName}」吗？\n不会删除里面任何功能的真实数据。`,
+                  )
+                ) {
+                  void perform(onDelete().then(onClose));
+                }
+              }}
+            >
+              删除文件夹
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MobileDepartmentsScreen({
   onOpenDept,
   creating,
@@ -2244,44 +2320,38 @@ function MobileDepartmentsScreen({
   creating: boolean;
   setCreating: (v: boolean) => void;
 }) {
-  const ws = useWorkspaceConfig();
-  const { entities } = useEntities("department");
-  const [scope, setScope] = useState<"common" | "all">("common");
+  const {
+    folders,
+    missingBuiltins,
+    createFolder,
+    restoreDefaultFolders,
+  } = useDepartmentFolders();
+  const [scope, setScope] = useState<"all" | "common">("all");
   const [common, setCommon] = usePreference<string[]>("common-departments", [
-    "执行部",
-    "财政部",
-    "档案库",
-    "中科院",
+    "d0000000-0000-4000-8000-000000000001",
+    "d0000000-0000-4000-8000-000000000002",
+    "d0000000-0000-4000-8000-000000000003",
+    "d0000000-0000-4000-8000-000000000004",
   ]);
-  const [newName, setNewName] = useState("");
 
-  const custom = entities.filter((e) => e.type === "department");
-  const all = [
-    ...BUILTIN_DEPARTMENTS.filter((name) => ws.isDepartmentVisible(name)).map(
-      (name) => ({
-        id: name,
-        rawName: name,
-        name: ws.departmentLabel(name),
-      }),
-    ),
-    ...custom.map((e) => ({
-      id: e.id,
-      rawName: str(e, "name"),
-      name: str(e, "name"),
-    })),
-  ];
-
-  const commonCount = common.filter((id) => all.some((d) => d.id === id)).length;
-  const shown =
-    scope === "common" ? all.filter((d) => common.includes(d.id)) : all;
-
-  async function saveNewDept() {
-    const trimmed = newName.trim();
-    if (!trimmed) return;
-    await put("department", { name: trimmed, features: [] });
-    setNewName("");
-    setCreating(false);
+  function isPinned(folder: ResolvedFolder) {
+    return (
+      common.includes(folder.id) ||
+      (folder.builtinKey ? common.includes(folder.builtinKey) : false)
+    );
   }
+
+  function togglePin(folder: ResolvedFolder) {
+    const keys = [folder.id, ...(folder.builtinKey ? [folder.builtinKey] : [])];
+    if (isPinned(folder)) {
+      setCommon(common.filter((x) => !keys.includes(x)));
+    } else {
+      setCommon([...common.filter((x) => !keys.includes(x)), folder.id]);
+    }
+  }
+
+  const commonCount = folders.filter(isPinned).length;
+  const shown = scope === "common" ? folders.filter(isPinned) : folders;
 
   return (
     <>
@@ -2291,23 +2361,32 @@ function MobileDepartmentsScreen({
       <div className="ms-chip-bar">
         <button
           type="button"
-          className={"ms-chip" + (scope === "common" ? " active" : "")}
-          onClick={() => setScope("common")}
-        >
-          常用部门 {commonCount}
-        </button>
-        <button
-          type="button"
           className={"ms-chip" + (scope === "all" ? " active" : "")}
           onClick={() => setScope("all")}
         >
-          所有部门 {all.length}
+          全部文件夹 {folders.length}
         </button>
+        <button
+          type="button"
+          className={"ms-chip" + (scope === "common" ? " active" : "")}
+          onClick={() => setScope("common")}
+        >
+          常用 {commonCount}
+        </button>
+        {missingBuiltins.length > 0 && (
+          <button
+            type="button"
+            className="ms-chip"
+            onClick={() => perform(restoreDefaultFolders())}
+          >
+            恢复默认
+          </button>
+        )}
       </div>
 
       <div className="ms-icon-grid">
         {shown.map((dept) => {
-          const mark = DEPT_MARKS[dept.rawName];
+          const mark = dept.builtinKey ? DEPT_MARKS[dept.builtinKey] : undefined;
           return (
             <button
               key={dept.id}
@@ -2316,11 +2395,7 @@ function MobileDepartmentsScreen({
               onClick={() => onOpenDept(dept.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                setCommon(
-                  common.includes(dept.id)
-                    ? common.filter((x) => x !== dept.id)
-                    : [...common, dept.id],
-                );
+                togglePin(dept);
               }}
             >
               <span className="ms-squircle dept">
@@ -2334,50 +2409,28 @@ function MobileDepartmentsScreen({
             </button>
           );
         })}
-        {scope === "all" && (
-          <button
-            type="button"
-            className="ms-icon-item"
-            onClick={() => setCreating(true)}
-          >
-            <span className="ms-squircle ghost">
-              <Icon name="plus" size={24} />
-            </span>
-            <span className="ms-icon-label ghost">新部门</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className="ms-icon-item"
+          onClick={() => setCreating(true)}
+        >
+          <span className="ms-squircle ghost">
+            <Icon name="plus" size={24} />
+          </span>
+          <span className="ms-icon-label ghost">新建文件夹</span>
+        </button>
       </div>
 
       {creating && (
-        <div className="ms-sheet-backdrop" onClick={() => setCreating(false)}>
-          <div className="ms-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="ms-sheet-head">
-              <strong>新部门</strong>
-              <button
-                type="button"
-                className="ms-sheet-done"
-                onClick={() => setCreating(false)}
-              >
-                取消
-              </button>
-            </div>
-            <div className="ms-sheet-form">
-              <input
-                placeholder="部门名称"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-              />
-              <button
-                type="button"
-                className="ms-sheet-primary"
-                disabled={!newName.trim()}
-                onClick={() => perform(saveNewDept())}
-              >
-                保存
-              </button>
-            </div>
-          </div>
-        </div>
+        <MobileFolderEditorSheet
+          title="新建文件夹"
+          initialName=""
+          initialFeatures={[]}
+          onClose={() => setCreating(false)}
+          onSave={async (next) => {
+            await createFolder(next.name, next.features);
+          }}
+        />
       )}
     </>
   );
@@ -2386,22 +2439,49 @@ function MobileDepartmentsScreen({
 function MobileDepartmentDetail({
   deptId,
   onOpenFeature,
+  onDeleted,
 }: {
   deptId: string;
   onOpenFeature: (key: FeatureKey) => void;
+  onDeleted: () => void;
 }) {
   const ws = useWorkspaceConfig();
-  const { entities } = useEntities("department", "domain", "activity", "document");
-  const custom = entities.find((e) => e.type === "department" && e.id === deptId);
-  const featureKeys: FeatureKey[] = custom
-    ? (arr(custom, "features") as FeatureKey[]).filter((k) => ws.isEnabled(k))
-    : features
-        .filter((f) => f.department === deptId && ws.isEnabled(f.key))
-        .map((f) => f.key);
+  const { folders, saveFolder, deleteFolder } = useDepartmentFolders();
+  const { entities } = useEntities("domain", "activity", "document");
+  const [editing, setEditing] = useState(false);
+  const folder = folders.find((f) => f.id === deptId);
+  const featureKeys: FeatureKey[] = folder?.visibleKeys ?? [];
   const domains = entities.filter((e) => e.type === "domain");
 
   return (
     <>
+      {folder && (
+        <div className="ms-chip-bar" style={{ marginBottom: 8 }}>
+          <button
+            type="button"
+            className="ms-chip"
+            onClick={() => setEditing(true)}
+          >
+            编辑文件夹（改名 / 选功能）
+          </button>
+          <button
+            type="button"
+            className="ms-chip"
+            style={{ color: "var(--danger, #ff6b6b)" }}
+            onClick={() => {
+              if (
+                window.confirm(
+                  `确定删除文件夹「${folder.name}」吗？\n不会删除里面任何功能的真实数据。`,
+                )
+              ) {
+                void perform(deleteFolder(folder).then(onDeleted));
+              }
+            }}
+          >
+            删除文件夹
+          </button>
+        </div>
+      )}
       <div className="ms-icon-grid">
         {featureKeys.map((key) => (
           <button
@@ -2417,7 +2497,12 @@ function MobileDepartmentDetail({
           </button>
         ))}
       </div>
-      {deptId === "中科院" && domains.length > 0 && (
+      {featureKeys.length === 0 && (
+        <div className="ms-empty-note">
+          这个文件夹里还没有功能，点上方「编辑文件夹」勾选添加。
+        </div>
+      )}
+      {folder?.builtinKey === "中科院" && domains.length > 0 && (
         <>
           <div className="ms-section-label">领域</div>
           <section className="ms-card" style={{ gap: 0, padding: "6px 18px" }}>
@@ -2445,6 +2530,21 @@ function MobileDepartmentDetail({
             })}
           </section>
         </>
+      )}
+      {editing && folder && (
+        <MobileFolderEditorSheet
+          title="编辑文件夹"
+          initialName={folder.name}
+          initialFeatures={folder.features}
+          onClose={() => setEditing(false)}
+          onSave={async (next) => {
+            await saveFolder(folder, next);
+          }}
+          onDelete={async () => {
+            await deleteFolder(folder);
+            onDeleted();
+          }}
+        />
       )}
     </>
   );

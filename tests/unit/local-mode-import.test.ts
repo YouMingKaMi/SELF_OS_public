@@ -4,14 +4,18 @@ import test, { after, type TestContext } from "node:test";
 import type { AnyEntity } from "../../packages/contracts/entities.ts";
 import type { Pending } from "../../apps/web/src/data/db.ts";
 import { MemoryStore, SyncService } from "../../modules/kernel/server.ts";
+import { buildApp, developmentAuth } from "../../services/api/app.ts";
+import { client } from "../support.ts";
+import { trashTarget } from "../../packages/contracts/trash-order.ts";
 import { composeRules } from "../../services/api/compose.ts";
 
-type StoreName = "confirmed" | "pending" | "meta";
+type StoreName = "confirmed" | "pending" | "meta" | "snapshot";
 type Row = AnyEntity | Pending | string;
 const stores = {
   confirmed: new Map<string, Row>(),
   pending: new Map<string, Row>(),
   meta: new Map<string, Row>(),
+  snapshot: new Map<string, Row>(),
 };
 let rejectedPut: string | undefined;
 const dbFixture = {
@@ -21,6 +25,9 @@ const dbFixture = {
   async getAll(name: StoreName) {
     return structuredClone([...stores[name].values()]);
   },
+  async count(name: StoreName) { return stores[name].size; },
+  async put(name: StoreName, value: Row, key: string) { stores[name].set(key, structuredClone(value)); },
+  async clear(name: StoreName) { stores[name].clear(); },
   async getAllFromIndex(name: "confirmed" | "pending", index: "type" | "entityId", value: string) {
     assert.equal(index, name === "confirmed" ? "type" : "entityId");
     return (await this.getAll(name)).filter((row) =>
@@ -37,24 +44,42 @@ const dbFixture = {
         assert.equal(mode, "readwrite");
         assert.equal(aborted, false);
       }
+      function openRows(values: Row[]) {
+        const at = (index: number): unknown => index < values.length
+          ? { value: structuredClone(values[index]), continue: async () => at(index + 1) } : null;
+        return at(0);
+      }
       return {
         async get(key: string) { return structuredClone(rows.get(key)); },
         async getKey(key: string) { return rows.has(key) ? key : undefined; },
         async getAll() { return structuredClone([...rows.values()]); },
+        async count() { return rows.size; },
+        async openCursor() { return openRows([...rows.values()]); },
         async put(row: Row, key?: string) {
           canWrite();
-          const id = key ?? (name === "confirmed" ? (row as AnyEntity).id : (row as Pending).operationId);
+          const id = key ?? (name !== "pending" ? (row as AnyEntity).id : (row as Pending).operationId);
           if (id === rejectedPut) throw new Error("fixture write failed");
           rows.set(id, structuredClone(row));
         },
         async delete(key: string) { canWrite(); rows.delete(key); },
         async clear() { canWrite(); rows.clear(); },
         index(index: string) {
+          if (name === "confirmed") {
+            assert.equal(index, "type");
+            return { async openCursor(type: string) {
+              return openRows([...rows.values()].filter((row) => (row as AnyEntity).type === type));
+            } };
+          }
           assert.equal(name, "pending");
-          assert.equal(index, "entityId");
+          assert.ok(index === "entityId" || index === "sequence");
           return {
             async getAll(id: string) {
+              assert.equal(index, "entityId");
               return structuredClone([...rows.values()].filter((row) => (row as Pending).entityId === id));
+            },
+            async openCursor() {
+              assert.equal(index, "sequence");
+              return openRows([...rows.values()].sort((a, b) => (a as Pending).sequence - (b as Pending).sequence));
             },
           };
         },
@@ -98,8 +123,9 @@ const { importWorkspaceBackup, parseWorkspaceImport } = await import("../../apps
 const { enqueue, enqueueTogether, pairDevice, startSync, statusSnapshot, synchronize } = await import("../../apps/web/src/data/sync.ts");
 const { enqueue: enqueueTask, toTask } = await import("../../apps/web/src/data/tasks.ts");
 const { fetchQuotes, searchQuotes } = await import("../../apps/web/src/data/quotes.ts");
-const { ensure, pendingSnapshot, ready, snapshot, subscribe } = await import("../../apps/web/src/data/store.ts");
+const { ensure, pendingSnapshot, ready, readAll, snapshot, subscribe } = await import("../../apps/web/src/data/store.ts");
 const { isAndroidLocalMode } = await import("../../apps/web/src/ui/android-bridge.ts");
+const { purgeTrash } = await import("../../apps/web/src/data/entities.ts");
 const { writeWorkspaceExport } = await import("../../apps/web/src/data/export.ts");
 await ready;
 hooks.deregister();
@@ -549,4 +575,95 @@ test("Web task duration can be set and cleared independently using patches", asy
   ]);
   assert.equal(toTask({ ...before, data: { ...before.data, scheduleDuration: 90 } }).scheduleDuration, 90);
   await synchronize();
+});
+
+test("Web local purge removes only confirmed tombstones, honors references and notifies subscribers", async (t) => {
+  local(t);
+  t.mock.method(globalThis, "fetch", () => assert.fail("local purge must not use the network"));
+  const parent = { ...record("storageBox", "box-parent", { name: "Parent" }), deleted: true };
+  const child = record("storageBox", "box-child", { name: "Child", parentId: parent.id });
+  const trash = { ...task("trash"), deleted: true };
+  for (const row of [parent, child, trash]) stores.confirmed.set(row.id, row);
+  const pending: Pending = {
+    ...trashTarget(trash), operationId: "redundant", action: "delete",
+    baseVersion: 1, occurredAt: later, sequence: 1, state: "queued",
+  };
+  stores.pending.set(pending.operationId, pending);
+  let events = 0;
+  t.after(subscribe(["entities"], () => { events++; }));
+
+  const result = await purgeTrash([parent, child, trash].map(trashTarget));
+  assert.deepEqual(result.purgedItems, [trashTarget(trash)]);
+  assert.deepEqual(result.skipped, [
+    { ...trashTarget(child), reason: "NOT_DELETED" },
+    { ...trashTarget(parent), reason: "REFERENCED_BY_LIVE_RECORD" },
+  ]);
+  assert.ok(!stores.pending.has(pending.operationId));
+  assert.deepEqual(await readAll(), [parent, child]);
+  assert.equal(events, 1);
+  stores.confirmed.set(child.id, { ...child, deleted: true });
+  assert.deepEqual((await purgeTrash()).purgedItems, [child, parent].map(trashTarget));
+  assert.deepEqual(await readAll(), []);
+  assert.equal(events, 2);
+});
+
+test("Web synced purge adopts the rotated snapshot and preserves unrelated and same-record drafts", async (t) => {
+  local(t);
+  setLocalModeOverrideForTest(false);
+  const originalOnLine = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  t.after(() => {
+    if (originalOnLine) Object.defineProperty(navigator, "onLine", originalOnLine);
+    else Reflect.deleteProperty(navigator, "onLine");
+  });
+  const sync = new SyncService(new MemoryStore(), composeRules());
+  const c = client(sync, "web-purge");
+  const token = "web-fixture";
+  const app = buildApp(sync, developmentAuth(token, c.owner));
+  t.after(() => app.close());
+  const gone = await c.remove(await c.create("department", { name: "Gone" }));
+  const edited = await c.remove(await c.create("department", { name: "Old name", features: ["notes"] }));
+  const kept = await c.create("department", { name: "Kept" });
+  const old = await sync.state(c.owner);
+  stores.meta.set("scope", JSON.stringify({ datasetId: old.datasetId, generation: old.generation }));
+  stores.meta.set("cursor", old.watermark);
+  stores.meta.set("device", "web-device");
+  for (const row of [gone, edited, kept]) stores.confirmed.set(row.id, row);
+  for (const [index, row] of [gone, edited, kept].entries()) {
+    const op: Pending = {
+      ...trashTarget(row), operationId: crypto.randomUUID(), action: index === 0 ? "delete" : "patch",
+      data: index === 0 ? undefined : { name: "Draft" }, baseVersion: row.version,
+      occurredAt: later, sequence: index + 1, state: "queued",
+    };
+    stores.pending.set(op.operationId, op);
+  }
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
+    seen.push(path.split("?")[0]);
+    if (path === "/v1/trash/purge") {
+      assert.equal(new Headers(init.headers).get("x-device-id"), "web-device");
+      assert.equal(new Headers(init.headers).get("x-council-request"), "1");
+      assert.deepEqual(JSON.parse(String(init.body)), { items: [gone, edited].map(trashTarget) });
+    }
+    if (path === "/v1/sync-state") assert.equal(stores.confirmed.has(gone.id), false);
+    const headers = new Headers(init.headers);
+    headers.set("authorization", "Bearer " + token);
+    const answer = await app.inject({
+      method: init.method as "GET" | "POST",
+      url: path, headers: Object.fromEntries(headers), payload: init.body as string | undefined,
+    });
+    return new Response(answer.body, { status: answer.statusCode });
+  });
+  let events = 0;
+  t.after(subscribe(["entities"], () => { events++; }));
+  const result = await purgeTrash([gone, edited].map(trashTarget));
+  assert.equal(result.purged, 2);
+  assert.equal(JSON.parse(String(stores.meta.get("scope"))).generation, result.state?.generation);
+  assert.deepEqual(await readAll(), [kept]);
+  assert.deepEqual(queuedWrites().map(({ entityId, state, recoveryDraft }) => [entityId, state, recoveryDraft?.data]), [
+    [edited.id, "error", { name: "Draft", features: ["notes"] }],
+    [kept.id, "error", { name: "Draft" }],
+  ]);
+  assert.ok(seen.includes("/v1/snapshots") && seen.includes("/v1/changes"));
+  assert.ok(events >= 1);
 });

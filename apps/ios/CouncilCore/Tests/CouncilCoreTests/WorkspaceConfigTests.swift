@@ -11,6 +11,13 @@ final class WorkspaceConfigTests: XCTestCase {
       let canonical: String?
     }
 
+    struct Department: Decodable {
+      let id: String
+      let key: String
+      let features: [String]
+    }
+
+    let builtinDepartments: [Department]
     let presetEnabledFeatures: [String: [String]]
     let aliasCases: [AliasCase]
 
@@ -65,6 +72,40 @@ final class WorkspaceConfigTests: XCTestCase {
     XCTAssertEqual(WorkspaceRules.stringifyAliasMap(["home": "  首页\n", "notes": "\t"]),
       #"{"home":"首页"}"#)
     XCTAssertNil(WorkspaceRules.stringifyAliasMap(["home": " "]))
+  }
+
+  func testDepartmentFoldersUseSharedDefaultsAndRespectEditsAndDeletion() throws {
+    let vectors = try Vectors.load().builtinDepartments
+    let specs = WorkspaceRules.builtinDepartmentSpecs
+    XCTAssertEqual(specs.map(\.id), vectors.map(\.id))
+    XCTAssertEqual(specs.map(\.key), vectors.map(\.key))
+    XCTAssertEqual(specs.map(\.features), vectors.map(\.features))
+    let defaults = WorkspaceRules.resolveDepartmentFolders(departments: [], hiddenDepartments: [])
+    XCTAssertEqual(defaults.map(\.features), vectors.map(\.features))
+    XCTAssertEqual(defaults.map(\.name), vectors.map(\.key))
+    XCTAssertTrue(defaults.allSatisfy { $0.record == nil })
+    XCTAssertEqual(WorkspaceRules.builtinDepartmentById(specs[0].id.uppercased()), specs[0])
+    XCTAssertEqual(WorkspaceRules.builtinDepartmentByKey(specs[3].key), specs[3])
+
+    func department(_ id: String, _ name: String, _ deleted: Bool = false, features: [String]? = nil) -> Record {
+      var data: [String: JSONValue] = ["name": .string(name)]
+      if let features { data["features"] = .array(features.map(JSONValue.string)) }
+      return Record(id: id, type: "department", version: 2, data: data, deleted: deleted,
+        updatedAt: "2026-12-01T00:00:00Z")
+    }
+    let edited = department(specs[0].id, "Edited", features: ["focus", "notes"])
+    let deleted = department(specs[1].id, "Trash", true)
+    let customA = department("a0000000-0000-4000-8000-000000000001", specs[0].key)
+    let customB = department("a0000000-0000-4000-8000-000000000002", "A")
+    let folders = WorkspaceRules.resolveDepartmentFolders(
+      departments: [customB, deleted, edited, customA], hiddenDepartments: [specs[0].key, specs[3].key],
+      deletedDepartmentIds: [specs[2].id])
+    XCTAssertEqual(folders.map(\.id), [edited.id, customA.id, customB.id])
+    XCTAssertEqual(folders.map(\.record), [edited, customA, customB].map(Optional.some))
+    XCTAssertEqual(folders.map(\.features), [["focus", "notes"], [], []])
+    XCTAssertEqual(folders.map(\.builtinKey), [specs[0].key, nil, nil])
+    let afterPurge = WorkspaceRules.resolveDepartmentFolders(departments: [], hiddenDepartments: [specs[1].key])
+    XCTAssertEqual(afterPurge.map(\.id), [specs[0].id, specs[2].id, specs[3].id])
   }
 
   func testWorkspaceFieldsStoreRoundTripAndPatchClear() async throws {

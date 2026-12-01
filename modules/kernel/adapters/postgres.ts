@@ -7,6 +7,8 @@ import {
 } from "../../../packages/contracts/entities.ts";
 import type { EntitySpec } from "../../../packages/contracts/fields.ts";
 import type { Snapshot, SnapshotPage, SyncScope, SyncState } from "../../../packages/contracts/snapshot.ts";
+import type { PurgeTrashTarget } from "../../../packages/contracts/trash.ts";
+import { planTrashPurge, referenceFields, type TrashReference } from "../../../packages/contracts/trash-order.ts";
 import { assertScope, requireScope } from "../application/scope.ts";
 import type {
   Filter,
@@ -73,6 +75,7 @@ type SnapshotRow = {
   id: string; dataset_id: string; generation: string;
   watermark: string; total: number; expires_at: Date;
 };
+const snapshotLockKeys = "hashtext('council-snapshot'), hashtext($1)";
 const timestampJson = (column: string) =>
   `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
@@ -160,6 +163,72 @@ class PostgresTransaction implements Transaction {
   }
   async state() {
     return clockState(this.clock);
+  }
+  async purgeTrash(selection?: PurgeTrashTarget[]) {
+    const idsByType = (items: readonly PurgeTrashTarget[]) => {
+      const grouped = new Map<EntityType, string[]>();
+      for (const { entityType, entityId } of items) {
+        const ids = grouped.get(entityType) ?? [];
+        ids.push(entityId);
+        grouped.set(entityType, ids);
+      }
+      return grouped;
+    };
+    const selected = idsByType(selection ?? []);
+    const rows: (PurgeTrashTarget & { deleted: boolean })[] = [];
+    for (const type of Object.keys(schema) as EntityType[]) {
+      const ids = selected.get(type);
+      if (selection && !ids) continue;
+      const result = await this.db.query<{ id: string; deleted: boolean }>(
+        `SELECT id,deleted FROM ${specOf(type).table} WHERE owner_id=$1 AND ${ids ? "id=ANY($2::uuid[])" : "deleted=true"} ORDER BY id`,
+        ids ? [this.owner, ids] : [this.owner],
+      );
+      for (const row of result.rows) rows.push({ entityType: type, entityId: row.id, deleted: row.deleted });
+    }
+    const candidates = idsByType(rows.filter((row) => row.deleted));
+    const references: TrashReference[] = [];
+    for (const { source, field, target } of referenceFields) {
+      const ids = candidates.get(target);
+      if (!ids) continue;
+      const column = columnName(field);
+      const result = await this.db.query<{ id: string; deleted: boolean; target_id: string }>(
+        `SELECT id,deleted,${column} AS target_id FROM ${specOf(source).table} WHERE owner_id=$1 AND ${column}=ANY($2::uuid[])`,
+        [this.owner, ids],
+      );
+      for (const row of result.rows) references.push({
+        source: { entityType: source, entityId: row.id, deleted: row.deleted },
+        target: { entityType: target, entityId: row.target_id },
+      });
+    }
+    const result = planTrashPurge(selection, rows, references);
+    if (!result.purged) return result;
+
+    // Wait out any old-generation snapshot writer before deleting snapshots.
+    await this.db.query(`SELECT pg_advisory_xact_lock(${snapshotLockKeys})`, [this.owner]);
+
+    // Keep topological order across tables. PostgreSQL checks same-table FKs after each statement.
+    const runs: { type: EntityType; ids: string[] }[] = [];
+    for (const { entityType, entityId } of result.purgedItems) {
+      const last = runs.at(-1);
+      if (last?.type === entityType) last.ids.push(entityId);
+      else runs.push({ type: entityType, ids: [entityId] });
+    }
+    for (const { type, ids } of runs) {
+      const deleted = await this.db.query(
+        `DELETE FROM ${specOf(type).table} WHERE owner_id=$1 AND deleted=true AND id=ANY($2::uuid[])`,
+        [this.owner, ids],
+      );
+      if (deleted.rowCount !== ids.length) throw new Error("Trash changed within its transaction");
+    }
+    await this.db.query("DELETE FROM sync_heads WHERE owner_id=$1 AND entity_id=ANY($2::uuid[])",
+      [this.owner, result.purgedItems.map(({ entityId }) => entityId)]);
+    await this.db.query("DELETE FROM sync_snapshots WHERE owner_id=$1", [this.owner]);
+    const clock = await this.db.query<ClockRow>(
+      `UPDATE sync_clock SET generation=gen_random_uuid(),scope_required=true WHERE owner_id=$1 RETURNING ${clockFields}`,
+      [this.owner],
+    );
+    this.clock = clock.rows[0];
+    return { ...result, state: await this.state() };
   }
   async get(type: EntityType, id: string) {
     const row = (
@@ -358,6 +427,10 @@ export class PostgresStore implements Store {
       db.release();
     }
   }
+  purgeTrash(owner: string, selection?: PurgeTrashTarget[]) {
+    return this.transaction(owner, (tx) => tx.purgeTrash(selection));
+  }
+
   async changes(owner: string, cursor: string, limit: number, scope?: SyncScope) {
     const db = await this.pool.connect();
     try {
@@ -415,7 +488,7 @@ export class PostgresStore implements Store {
       await db.query("SET LOCAL statement_timeout='30s'");
       // Never wait for another snapshot while holding an old repeatable-read view.
       const guard = await db.query<{ locked: boolean }>(
-        "SELECT pg_try_advisory_xact_lock(hashtext('council-snapshot'), hashtext($1)) AS locked", [owner],
+        `SELECT pg_try_advisory_xact_lock(${snapshotLockKeys}) AS locked`, [owner],
       );
       if (!guard.rows[0].locked) throw new Error("SNAPSHOT_BUSY");
       const state = await readClock(db, owner);

@@ -392,6 +392,20 @@ import WidgetKit
       requestSync()
     } catch { self.error = error.localizedDescription }
   }
+  func loadTrashRecords() async -> [Record] {
+    do {
+      return try await store.deletedRecords(includePending: !canSync)
+    } catch {
+      return []
+    }
+  }
+  func purgeTrash(targets: [(entityType: String, entityId: String)]? = nil) async throws -> PurgeTrashResponse {
+    if canSync, let url = URL(string: endpoint) {
+      let res = try await coordinator.purgeTrash(baseURL: url, token: token, targets: targets)
+      return res
+    }
+    return try await store.purgeLocalTrash(targets: targets)
+  }
   enum JournalTransferFailure: Error {
     case changed(String)
     case invalid(String)

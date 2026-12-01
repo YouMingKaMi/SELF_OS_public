@@ -1,68 +1,19 @@
 import CouncilCore
 import SwiftUI
 
-extension WorkspaceRules.Preset {
-  var title: String {
-    switch self {
-    case .council: "个人内阁"
-    case .standard: "常规生活"
-    case .minimal: "极简起步"
-    case .custom: "自定义"
-    }
-  }
-
-  var badge: String {
-    switch self {
-    case .council: "全部 21 模块"
-    case .standard: "精选 11 模块"
-    case .minimal: "核心 5 模块"
-    case .custom: "已自定义"
-    }
-  }
-
-  var subtitle: String {
-    switch self {
-    case .council: "作者完整配置：开启全部模块与四大部门，零删减。"
-    case .standard: "保留当下焦点、日程、任务、习惯、花销、编年史、想法、资料笔记、重要日子、储物箱、成就。"
-    case .minimal: "只留任务、习惯、花销、编年史、资料笔记，开箱最轻盈。"
-    case .custom: "按个人偏好单独勾选模块与部门。"
-    }
-  }
-}
-
 extension Studio {
   var workspaceConfigRecord: Record? {
     let rows = all("workspaceConfig")
     return rows.first { $0.id == WorkspaceRules.workspaceConfigID } ?? rows.first
   }
 
-  var disabledFeatures: [String] {
-    workspaceConfigRecord?.data["disabledFeatures"]?.strings ?? []
-  }
-
   var hiddenDepartments: [String] {
     workspaceConfigRecord?.data["hiddenDepartments"]?.strings ?? []
   }
 
-  var featureAliases: [String: String] {
-    WorkspaceRules.parseAliasMap(workspaceConfigRecord?.data["featureAliases"]?.text)
-  }
-
-  var departmentAliases: [String: String] {
-    WorkspaceRules.parseAliasMap(workspaceConfigRecord?.data["departmentAliases"]?.text)
-  }
-
-  var workspacePreset: WorkspaceRules.Preset {
-    WorkspaceRules.detectWorkspacePreset(disabledFeatures, hiddenDepartments)
-  }
-
-  var enabledFeatureCount: Int {
-    WorkspaceRules.toggleableFeatures.filter { isFeatureEnabled($0) }.count
-  }
-
   func isFeatureEnabled(_ key: String) -> Bool {
     if !isBetaMode && Studio.betaFeatures.contains(key) { return false }
-    return WorkspaceRules.isFeatureEnabled(key, disabledFeatures)
+    return true
   }
 
   func isFeatureEnabled(_ feature: Feature) -> Bool {
@@ -70,330 +21,434 @@ extension Studio {
   }
 
   func featureName(_ feature: Feature) -> String {
-    featureAliases[feature.rawValue] ?? feature.name
+    feature.name
   }
 
-  func departmentName(_ rawName: String) -> String {
-    departmentAliases[rawName] ?? rawName
+  var departmentFolders: [WorkspaceRules.DepartmentFolder] {
+    WorkspaceRules.resolveDepartmentFolders(
+      departments: all("department"),
+      hiddenDepartments: hiddenDepartments
+    )
   }
 
-  func isDepartmentVisible(_ rawName: String) -> Bool {
-    !hiddenDepartments.contains(rawName)
+  var missingBuiltinDepartments: [WorkspaceRules.BuiltinDepartmentSpec] {
+    let activeIds = Set(departmentFolders.map { $0.id.lowercased() })
+    return WorkspaceRules.builtinDepartmentSpecs.filter { !activeIds.contains($0.id.lowercased()) }
   }
 
-  private func saveWorkspaceConfig(_ nextData: [String: JSONValue]) async {
+  private func saveHiddenDepartments(_ nextHidden: [String]) async {
+    var data = workspaceConfigRecord?.data ?? [:]
+    let unique = Array(NSOrderedSet(array: nextHidden).compactMap { $0 as? String })
+    data["hiddenDepartments"] = .array(unique.map(JSONValue.string))
     if let existing = workspaceConfigRecord {
-      _ = await save("workspaceConfig", nextData, id: existing.id, editBase: existing)
+      _ = await save("workspaceConfig", data, id: existing.id, editBase: existing)
     } else {
-      _ = await save("workspaceConfig", nextData, id: WorkspaceRules.workspaceConfigID)
+      _ = await save("workspaceConfig", data, id: WorkspaceRules.workspaceConfigID)
     }
   }
 
-  func applyWorkspacePreset(_ preset: WorkspaceRules.Preset) async {
-    guard let def = WorkspaceRules.presets[preset] else { return }
-    var data = workspaceConfigRecord?.data ?? [:]
-    data["preset"] = .string(preset.rawValue)
-    data["disabledFeatures"] = .array(def.disabledFeatures.map(JSONValue.string))
-    data["hiddenDepartments"] = .array(def.hiddenDepartments.map(JSONValue.string))
-    await saveWorkspaceConfig(data)
+  func createDepartmentFolder(name: String, features: [String]) async {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return }
+    let unique = Array(NSOrderedSet(array: features).compactMap { $0 as? String })
+    _ = await save("department", [
+      "name": .string(clean),
+      "features": .array(unique.map(JSONValue.string)),
+    ])
   }
 
-  func toggleWorkspaceFeature(_ key: String) async {
-    guard WorkspaceRules.toggleableFeatures.contains(key) else { return }
-    var next = Set(disabledFeatures)
-    if next.contains(key) { next.remove(key) } else { next.insert(key) }
-    let list = WorkspaceRules.toggleableFeatures.filter { next.contains($0) }
-    let preset = WorkspaceRules.detectWorkspacePreset(list, hiddenDepartments)
-    var data = workspaceConfigRecord?.data ?? [:]
-    data["preset"] = .string(preset.rawValue)
-    data["disabledFeatures"] = .array(list.map(JSONValue.string))
-    await saveWorkspaceConfig(data)
+  func saveDepartmentFolder(_ folder: WorkspaceRules.DepartmentFolder, name: String, features: [String]) async {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return }
+    let unique = Array(NSOrderedSet(array: features).compactMap { $0 as? String })
+    let payload: [String: JSONValue] = [
+      "name": .string(clean),
+      "features": .array(unique.map(JSONValue.string)),
+    ]
+    if let existing = folder.record {
+      _ = await save("department", payload, id: existing.id, editBase: existing)
+    } else {
+      _ = await save("department", payload, id: folder.id)
+    }
   }
 
-  func toggleWorkspaceDepartment(_ name: String) async {
-    guard WorkspaceRules.builtinDepartments.contains(name) else { return }
-    var next = Set(hiddenDepartments)
-    if next.contains(name) { next.remove(name) } else { next.insert(name) }
-    let list = WorkspaceRules.builtinDepartments.filter { next.contains($0) }
-    let preset = WorkspaceRules.detectWorkspacePreset(disabledFeatures, list)
-    var data = workspaceConfigRecord?.data ?? [:]
-    data["preset"] = .string(preset.rawValue)
-    data["hiddenDepartments"] = .array(list.map(JSONValue.string))
-    await saveWorkspaceConfig(data)
-  }
-
-  func setWorkspaceAliases(features: [String: String], departments: [String: String]) async {
-    var cleanFeatures: [String: String] = [:]
-    for f in Feature.allCases {
-      let raw = (features[f.rawValue] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let clamped = String(raw.prefix(40))
-      if !clamped.isEmpty && clamped != f.name {
-        cleanFeatures[f.rawValue] = clamped
+  func deleteDepartmentFolder(_ folder: WorkspaceRules.DepartmentFolder) async {
+    if let builtinKey = folder.builtinKey {
+      let nextHidden = Array(NSOrderedSet(array: hiddenDepartments + [builtinKey]).compactMap { $0 as? String })
+      if let existing = folder.record {
+        var configData = workspaceConfigRecord?.data ?? [:]
+        configData["hiddenDepartments"] = .array(nextHidden.map(JSONValue.string))
+        let writes: [BatchWrite] = [
+          BatchWrite(
+            type: "workspaceConfig",
+            id: workspaceConfigRecord?.id ?? WorkspaceRules.workspaceConfigID,
+            baseVersion: workspaceConfigRecord?.version ?? 0,
+            action: .put,
+            data: configData
+          ),
+          BatchWrite(
+            type: "department",
+            id: existing.id,
+            baseVersion: existing.version,
+            action: .delete
+          ),
+        ]
+        _ = await commitTogether(writes)
+      } else {
+        await saveHiddenDepartments(nextHidden)
       }
+      return
     }
-    var cleanDepts: [String: String] = [:]
-    for name in WorkspaceRules.builtinDepartments {
-      let raw = (departments[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let clamped = String(raw.prefix(40))
-      if !clamped.isEmpty && clamped != name {
-        cleanDepts[name] = clamped
-      }
+    if let record = folder.record {
+      await remove(record)
     }
-    var data = workspaceConfigRecord?.data ?? [:]
-    if let encoded = WorkspaceRules.stringifyAliasMap(cleanFeatures) {
-      data["featureAliases"] = .string(encoded)
-    } else {
-      data.removeValue(forKey: "featureAliases")
-    }
-    if let encoded = WorkspaceRules.stringifyAliasMap(cleanDepts) {
-      data["departmentAliases"] = .string(encoded)
-    } else {
-      data.removeValue(forKey: "departmentAliases")
-    }
-    await saveWorkspaceConfig(data)
   }
 
-  func resetWorkspaceAliases() async {
-    var data = workspaceConfigRecord?.data ?? [:]
-    data.removeValue(forKey: "featureAliases")
-    data.removeValue(forKey: "departmentAliases")
-    await saveWorkspaceConfig(data)
+  func restoreDefaultDepartmentFolders() async {
+    if !hiddenDepartments.isEmpty {
+      await saveHiddenDepartments([])
+    }
+    for spec in missingBuiltinDepartments {
+      _ = await save(
+        "department",
+        [
+          "name": .string(spec.key),
+          "features": .array(spec.features.map(JSONValue.string)),
+        ],
+        id: spec.id
+      )
+    }
+  }
+
+  func unhideBuiltinDepartmentIfNeeded(_ entityId: String) async {
+    guard let spec = WorkspaceRules.builtinDepartmentById(entityId) else { return }
+    if hiddenDepartments.contains(spec.key) {
+      await saveHiddenDepartments(hiddenDepartments.filter { $0 != spec.key })
+    }
   }
 }
 
-struct WorkspaceConfigScreen: View {
-  @Environment(Studio.self) private var studio
-  private let presets: [WorkspaceRules.Preset] = [.council, .standard, .minimal]
+// MARK: - Department Folder Editor
 
-  var body: some View {
-    let activePreset = studio.workspacePreset
-    let aliasCount = studio.featureAliases.count + studio.departmentAliases.count
-
-    Form {
-      Section {
-        ForEach(presets, id: \.self) { preset in
-          Button {
-            Task { await studio.applyWorkspacePreset(preset) }
-          } label: {
-            HStack(alignment: .top, spacing: 10) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                  Text(preset.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Ink.text)
-                  Text(preset.badge)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Ink.text3)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Ink.card, in: Capsule())
-                }
-                Text(preset.subtitle)
-                  .font(.system(size: 12))
-                  .foregroundStyle(Ink.text3)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-              Spacer(minLength: 8)
-              if activePreset == preset {
-                Image(systemName: "checkmark.circle.fill")
-                  .foregroundStyle(Ink.text)
-                  .font(.system(size: 18))
-              } else {
-                Image(systemName: "circle")
-                  .foregroundStyle(Ink.text3)
-                  .font(.system(size: 18))
-              }
-            }
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .listRowBackground(Ink.raised)
-        }
-      } header: {
-        Text("一键预设（跨端自动同步）")
-      } footer: {
-        Text("关闭模块只会隐藏入口，不会删除任何历史数据，随时可重新打开。")
-      }
-
-      Section {
-        NavigationLink {
-          WorkspaceAliasesScreen()
-        } label: {
-          HStack {
-            Label("自定义模块与部门名称", systemImage: "textformat")
-              .foregroundStyle(Ink.text)
-            Spacer()
-            Text(aliasCount > 0 ? "已自定义 \(aliasCount) 项" : "默认原名")
-              .font(.system(size: 13))
-              .foregroundStyle(Ink.text3)
-          }
-        }
-        .listRowBackground(Ink.raised)
-      } header: {
-        Text("命名定制")
-      }
-
-      Section("内置部门显示") {
-        ForEach(WorkspaceRules.builtinDepartments, id: \.self) { dept in
-          Toggle(isOn: Binding(
-            get: { studio.isDepartmentVisible(dept) },
-            set: { _ in Task { await studio.toggleWorkspaceDepartment(dept) } }
-          )) {
-            let shown = studio.departmentName(dept)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(shown).foregroundStyle(Ink.text)
-              if shown != dept {
-                Text("原名：\(dept)").font(.system(size: 11)).foregroundStyle(Ink.text3)
-              }
-            }
-          }
-          .listRowBackground(Ink.raised)
-        }
-      }
-
-      Section("功能模块开关（已启用 \(studio.enabledFeatureCount)/\(Feature.allCases.count)）") {
-        ForEach(Feature.allCases) { f in
-          let isBetaMod = Studio.betaFeatures.contains(f.rawValue)
-          let lockedByStable = isBetaMod && !studio.isBetaMode
-          Toggle(isOn: Binding(
-            get: { studio.isFeatureEnabled(f) },
-            set: { _ in Task { await studio.toggleWorkspaceFeature(f.rawValue) } }
-          )) {
-            let shown = studio.featureName(f)
-            HStack(spacing: 10) {
-              Image(systemName: f.symbol)
-                .font(.system(size: 15))
-                .foregroundStyle(studio.isFeatureEnabled(f) ? Ink.text2 : Ink.text3)
-                .frame(width: 22)
-              VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                  Text(shown)
-                    .foregroundStyle(studio.isFeatureEnabled(f) ? Ink.text : Ink.text3)
-                  if isBetaMod {
-                    Text("测试版")
-                      .font(.system(size: 10, weight: .semibold))
-                      .foregroundStyle(Ink.amber)
-                      .padding(.horizontal, 6)
-                      .padding(.vertical, 1)
-                      .background(Ink.amber.opacity(0.14), in: Capsule())
-                  }
-                }
-                if lockedByStable {
-                  Text("切至「测试版」模式后可启用")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Ink.text3)
-                } else if shown != f.name {
-                  Text("原名：\(f.name)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Ink.text3)
-                }
-              }
-            }
-          }
-          .disabled(lockedByStable)
-          .listRowBackground(Ink.raised)
-        }
-      }
-    }
-    .scrollContentBackground(.hidden)
-    .background(Ink.card)
-    .navigationTitle("工作区定制")
-    .navigationBarTitleDisplayMode(.inline)
-  }
-}
-
-struct WorkspaceAliasesScreen: View {
+struct DepartmentFolderEditorSheet: View {
   @Environment(Studio.self) private var studio
   @Environment(\.dismiss) private var dismiss
-  @State private var featureDrafts: [String: String] = [:]
-  @State private var deptDrafts: [String: String] = [:]
-  @State private var loaded = false
+
+  let folder: WorkspaceRules.DepartmentFolder?
+  var onDeleted: (() -> Void)? = nil
+
+  @State private var name = ""
+  @State private var selectedKeys: [String] = []
   @State private var saving = false
+  @State private var confirmingDelete = false
+
+  private var availableFeatures: [Feature] {
+    Feature.allCases.filter { studio.isFeatureEnabled($0) }
+  }
 
   var body: some View {
-    Form {
-      Section {
-        ForEach(WorkspaceRules.builtinDepartments, id: \.self) { dept in
-          HStack(spacing: 10) {
-            Text(dept)
-              .font(.system(size: 14))
-              .foregroundStyle(Ink.text2)
-              .frame(width: 72, alignment: .leading)
-            TextField("留空使用原名", text: Binding(
-              get: { deptDrafts[dept] ?? "" },
-              set: { deptDrafts[dept] = $0 }
-            ))
-            .multilineTextAlignment(.trailing)
-          }
-          .listRowBackground(Ink.raised)
+    NavigationStack {
+      Form {
+        Section("文件夹名称") {
+          TextField("例如：读书思考、效率工具…", text: $name)
         }
-      } header: {
-        Text("内置部门名称")
-      }
+        .listRowBackground(Ink.raised)
 
-      Section {
-        ForEach(Feature.allCases) { f in
-          HStack(spacing: 10) {
-            Image(systemName: f.symbol)
-              .font(.system(size: 14))
-              .foregroundStyle(Ink.text3)
-              .frame(width: 20)
-            Text(f.name)
-              .font(.system(size: 14))
-              .foregroundStyle(Ink.text2)
-              .lineLimit(1)
-            TextField("留空用原名", text: Binding(
-              get: { featureDrafts[f.rawValue] ?? "" },
-              set: { featureDrafts[f.rawValue] = $0 }
-            ))
-            .multilineTextAlignment(.trailing)
-          }
-          .listRowBackground(Ink.raised)
-        }
-      } header: {
-        Text("功能模块名称")
-      } footer: {
-        Text("自定义名称会同步到 Mac、Web 与 iPhone；清空任意一项即可恢复默认原名。")
-      }
-
-      if !studio.featureAliases.isEmpty || !studio.departmentAliases.isEmpty {
         Section {
-          Button("恢复全部默认原名", role: .destructive) {
-            Task {
-              await studio.resetWorkspaceAliases()
-              featureDrafts = [:]
-              deptDrafts = [:]
+          ForEach(availableFeatures) { feature in
+            let on = selectedKeys.contains(feature.rawValue)
+            Button {
+              if on {
+                selectedKeys.removeAll { $0 == feature.rawValue }
+              } else {
+                selectedKeys.append(feature.rawValue)
+              }
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: feature.symbol)
+                  .font(.system(size: 15))
+                  .foregroundStyle(on ? Ink.text : Ink.text3)
+                  .frame(width: 22)
+                Text(feature.name)
+                  .foregroundStyle(Ink.text)
+                if Studio.betaFeatures.contains(feature.rawValue) {
+                  Text("测试版")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Ink.amber)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Ink.amber.opacity(0.16)))
+                }
+                Spacer()
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                  .foregroundStyle(on ? Ink.text : Ink.text3)
+              }
             }
+            .buttonStyle(.plain)
+          }
+        } header: {
+          Text("包含的功能（已选 \(selectedKeys.count) 项）")
+        }
+        .listRowBackground(Ink.raised)
+
+        if let folder {
+          Section {
+            Button(role: .destructive) {
+              confirmingDelete = true
+            } label: {
+              HStack {
+                Spacer()
+                Text("删除文件夹")
+                Spacer()
+              }
+            }
+          } footer: {
+            Text("删除文件夹不会删除里面任何功能中的真实数据。")
           }
           .listRowBackground(Ink.raised)
+          .confirmationDialog(
+            "确定删除文件夹「\(folder.name)」吗？",
+            isPresented: $confirmingDelete,
+            titleVisibility: .visible
+          ) {
+            Button("删除文件夹（保留应用数据）", role: .destructive) {
+              Task {
+                await studio.deleteDepartmentFolder(folder)
+                dismiss()
+                onDeleted?()
+              }
+            }
+            Button("取消", role: .cancel) {}
+          }
+        }
+      }
+      .scrollContentBackground(.hidden)
+      .background(Ink.card)
+      .navigationTitle(folder == nil ? "新建文件夹" : "编辑文件夹")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("保存") {
+            Task { await save() }
+          }
+          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
+        }
+      }
+      .onAppear {
+        if let folder {
+          name = folder.name
+          selectedKeys = folder.features
+        }
+      }
+    }
+  }
+
+  private func save() async {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return }
+    saving = true
+    defer { saving = false }
+    if let folder {
+      await studio.saveDepartmentFolder(folder, name: clean, features: selectedKeys)
+    } else {
+      await studio.createDepartmentFolder(name: clean, features: selectedKeys)
+    }
+    dismiss()
+  }
+}
+
+// MARK: - Trash Screen (Restore & Permanent Purge)
+
+struct TrashScreen: View {
+  @Environment(Studio.self) private var studio
+  @State private var records: [Record] = []
+  @State private var query = ""
+  @State private var busy = false
+  @State private var notice = ""
+  @State private var confirmingEmpty = false
+  @State private var purgeTarget: Record?
+
+  private static let kindLabels: [String: String] = [
+    "department": "文件夹", "workspaceConfig": "工作区配置", "domain": "领域", "activity": "子领域",
+    "problem": "问题", "solution": "方案", "practiceEvent": "推进事件", "session": "计时",
+    "progress": "进展", "taskList": "清单", "task": "任务", "checklist": "准备清单",
+    "checklistRun": "清单勾选", "focus": "当下焦点", "achievement": "成就", "habit": "习惯",
+    "habitRule": "习惯规则", "habitLog": "习惯打卡", "budget": "月度预算", "category": "消费分类",
+    "expense": "消费", "recurringExpense": "固定支出", "wallet": "国库账户", "asset": "资产",
+    "assetPrice": "资产行情", "walletEntry": "国库记录", "document": "文章", "journal": "记录",
+    "idea": "想法", "memoir": "回忆录", "excerpt": "书摘金句", "readingItem": "收藏",
+    "metric": "指标", "metricLog": "指标记录", "importantDay": "重要日子", "calendarEvent": "日程",
+    "storageBox": "储物箱", "storageItem": "储物物品",
+  ]
+
+  private var filtered: [Record] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return records }
+    return records.filter { row in
+      displayTitle(row).localizedCaseInsensitiveContains(q)
+        || (Self.kindLabels[row.type] ?? row.type).localizedCaseInsensitiveContains(q)
+    }
+  }
+
+  var body: some View {
+    List {
+      if !notice.isEmpty {
+        Section {
+          Text(notice)
+            .font(Ink.meta)
+            .foregroundStyle(Ink.text2)
+            .listRowBackground(Ink.raised)
+        }
+      }
+
+      if filtered.isEmpty {
+        Section {
+          Text(records.isEmpty ? "回收站是空的" : "没有匹配的已删除记录")
+            .font(Ink.meta)
+            .foregroundStyle(Ink.text3)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 12)
+            .listRowBackground(Ink.raised)
+        }
+      } else {
+        Section("已删除记录 · \(filtered.count)") {
+          ForEach(filtered) { row in
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(displayTitle(row))
+                  .font(Ink.row)
+                  .foregroundStyle(Ink.text)
+                  .lineLimit(2)
+                Text("\(Self.kindLabels[row.type] ?? row.type) · \(String(row.updatedAt.prefix(10)))")
+                  .font(.system(size: 12))
+                  .foregroundStyle(Ink.text3)
+              }
+              Spacer()
+              Button("恢复") {
+                Task { await restore(row) }
+              }
+              .font(Ink.meta)
+              .buttonStyle(.chip)
+              .disabled(busy)
+              Button("彻底删") {
+                purgeTarget = row
+              }
+              .font(Ink.meta)
+              .foregroundStyle(Ink.danger)
+              .buttonStyle(.plain)
+              .disabled(busy)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              Button("彻底删除", role: .destructive) {
+                purgeTarget = row
+              }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+              Button("恢复") {
+                Task { await restore(row) }
+              }
+              .tint(Ink.live)
+            }
+            .listRowBackground(Ink.raised)
+          }
         }
       }
     }
     .scrollContentBackground(.hidden)
     .background(Ink.card)
-    .navigationTitle("自定义名称")
+    .navigationTitle("回收站")
     .navigationBarTitleDisplayMode(.inline)
+    .searchable(text: $query, prompt: "搜索已删除记录…")
     .toolbar {
-      ToolbarItem(placement: .confirmationAction) {
-        Button("保存") {
-          guard !saving else { return }
-          saving = true
-          Task {
-            defer { saving = false }
-            await studio.setWorkspaceAliases(features: featureDrafts, departments: deptDrafts)
-            dismiss()
+      if !records.isEmpty {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(busy ? "清空中…" : "清空", role: .destructive) {
+            confirmingEmpty = true
           }
+          .disabled(busy)
         }
-        .fontWeight(.semibold)
-        .disabled(saving)
       }
     }
-    .onAppear {
-      guard !loaded else { return }
-      loaded = true
-      featureDrafts = studio.featureAliases
-      deptDrafts = studio.departmentAliases
+    .task {
+      await reload()
+    }
+    .confirmationDialog(
+      "确定彻底清空全部 \(records.count) 条回收站记录吗？删除后无法恢复，并会同步从所有设备移除。",
+      isPresented: $confirmingEmpty,
+      titleVisibility: .visible
+    ) {
+      Button("确认清空回收站", role: .destructive) {
+        Task { await purge(targets: nil) }
+      }
+      Button("取消", role: .cancel) {}
+    }
+    .confirmationDialog(
+      purgeTarget.map { "确定彻底删除「\(displayTitle($0))」吗？删除后无法恢复。" } ?? "",
+      isPresented: Binding(
+        get: { purgeTarget != nil },
+        set: { if !$0 { purgeTarget = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      if let target = purgeTarget {
+        Button("彻底删除", role: .destructive) {
+          purgeTarget = nil
+          Task { await purge(targets: [(entityType: target.type, entityId: target.id)]) }
+        }
+      }
+      Button("取消", role: .cancel) { purgeTarget = nil }
+    }
+  }
+
+  private func displayTitle(_ row: Record) -> String {
+    let primary = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !primary.isEmpty { return primary }
+    let text = row.text("text").trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty { return String(text.prefix(60)) }
+    let day = row.text("day").trimmingCharacters(in: .whitespacesAndNewlines)
+    if !day.isEmpty { return "\(Self.kindLabels[row.type] ?? row.type) · \(day)" }
+    return String(row.id.prefix(8))
+  }
+
+  private func reload() async {
+    records = await studio.loadTrashRecords()
+  }
+
+  private func restore(_ row: Record) async {
+    busy = true
+    defer { busy = false }
+    notice = ""
+    _ = await studio.save(row.type, row.data, id: row.id)
+    if row.type == "department" {
+      await studio.unhideBuiltinDepartmentIfNeeded(row.id)
+    }
+    await reload()
+    notice = "已恢复「\(displayTitle(row))」"
+  }
+
+  private func purge(targets: [(entityType: String, entityId: String)]?) async {
+    busy = true
+    defer { busy = false }
+    notice = ""
+    do {
+      let res = try await studio.purgeTrash(targets: targets)
+      if res.purged > 0 && res.skipped.isEmpty {
+        notice = "已彻底删除 \(res.purged) 条记录。"
+      } else if res.purged > 0 {
+        notice = "已彻底删除 \(res.purged) 条，\(res.skipped.count) 条因仍被有效记录引用或存在待同步编辑而保留。"
+      } else if !res.skipped.isEmpty {
+        notice = res.skipped.contains(where: { $0.reason == "REFERENCED_BY_LIVE_RECORD" })
+          ? "无法彻底删除：该记录仍被其他有效记录引用。"
+          : "未能删除（跳过 \(res.skipped.count) 条）。"
+      } else {
+        notice = "回收站已空。"
+      }
+      await reload()
+    } catch {
+      notice = error.localizedDescription
     }
   }
 }

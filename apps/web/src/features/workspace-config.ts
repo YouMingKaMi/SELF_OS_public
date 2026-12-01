@@ -1,18 +1,18 @@
 import { useMemo, useSyncExternalStore } from "react";
 import {
-  ALIASABLE_FEATURES,
   BUILTIN_DEPARTMENTS,
+  BUILTIN_DEPARTMENT_SPECS,
   TOGGLEABLE_FEATURES as CONFIGURABLE_FEATURES,
   WORKSPACE_CONFIG_ID,
-  WORKSPACE_PRESETS,
-  detectWorkspacePreset,
-  isFeatureEnabled,
-  parseAliasMap,
-  stringifyAliasMap,
-  type WorkspacePreset,
+  builtinDepartmentById,
+  builtinDepartmentByKey,
+  resolveDepartmentFolders,
+  type DepartmentFolder,
 } from "../../../../modules/workspace/index.ts";
 import {
+  enqueueTogether,
   put,
+  remove,
   saveEdit,
   useEntities,
   type Data,
@@ -68,280 +68,168 @@ export function useReleaseChannel(): [ReleaseChannel, (next: ReleaseChannel) => 
   return [channel, setReleaseChannel];
 }
 
-// Synced configuration can support a feature before this client has a route for it.
 const registeredFeatureKeys: ReadonlySet<string> = new Set(features.map(({ key }) => key));
-export const TOGGLEABLE_FEATURES = CONFIGURABLE_FEATURES.filter(
+export const FOLDER_FEATURE_KEYS = CONFIGURABLE_FEATURES.filter(
   (key): key is Extract<typeof key, FeatureKey> => registeredFeatureKeys.has(key),
 );
 
 export {
-  ALIASABLE_FEATURES,
   BUILTIN_DEPARTMENTS,
+  BUILTIN_DEPARTMENT_SPECS,
   WORKSPACE_CONFIG_ID,
-  WORKSPACE_PRESETS,
-  type WorkspacePreset,
+  builtinDepartmentById,
+  builtinDepartmentByKey,
+  type DepartmentFolder,
 };
-
-export interface PresetMeta {
-  id: Exclude<WorkspacePreset, "custom">;
-  title: string;
-  badge: string;
-  description: string;
-}
-
-export const PRESET_LIST: readonly PresetMeta[] = [
-  {
-    id: "council",
-    title: "个人内阁",
-    badge: "全部 22 模块",
-    description: "作者完整配置：开启全部模块与四大部门，零删减。",
-  },
-  {
-    id: "standard",
-    title: "常规生活",
-    badge: "精选 11 模块",
-    description: "当下焦点、日程、任务、习惯、花销、编年史、想法、资料笔记、重要日子、储物箱、成就。",
-  },
-  {
-    id: "minimal",
-    title: "极简起步",
-    badge: "核心 5 模块",
-    description: "只留任务、习惯、花销、编年史、资料笔记，开箱最轻盈。",
-  },
-];
 
 export function useWorkspaceConfig() {
   const { entities } = useEntities("workspaceConfig");
   const [channel, setChannel] = useReleaseChannel();
   const isBeta = channel === "beta";
   const record: Entity<"workspaceConfig"> | undefined = useMemo(
-    () =>
-      entities.find((e) => e.id === WORKSPACE_CONFIG_ID) ?? entities[0],
+    () => entities.find((e) => e.id === WORKSPACE_CONFIG_ID) ?? entities[0],
     [entities],
-  );
-
-  const disabledFeatures = useMemo(
-    () => (record?.data.disabledFeatures ?? []) as string[],
-    [record],
   );
   const hiddenDepartments = useMemo(
     () => (record?.data.hiddenDepartments ?? []) as string[],
     [record],
   );
-  const featureAliases = useMemo(
-    () => parseAliasMap(record?.data.featureAliases),
-    [record],
-  );
-  const departmentAliases = useMemo(
-    () => parseAliasMap(record?.data.departmentAliases),
-    [record],
-  );
-  const preset: WorkspacePreset = useMemo(
-    () => detectWorkspacePreset(disabledFeatures, hiddenDepartments),
-    [disabledFeatures, hiddenDepartments],
-  );
-
-  async function commit(nextData: Data) {
-    if (!record) {
-      await put("workspaceConfig", nextData, { id: WORKSPACE_CONFIG_ID });
-    } else {
-      await saveEdit("workspaceConfig", record.id, record.data, nextData);
-    }
-  }
-
-  function currentBase(): Data {
-    return record ? { ...record.data } : {};
-  }
-
-  async function applyPreset(nextPreset: Exclude<WorkspacePreset, "custom">) {
-    const def = WORKSPACE_PRESETS[nextPreset];
-    const next: Data = {
-      ...currentBase(),
-      preset: nextPreset,
-      disabledFeatures: [...def.disabledFeatures],
-      hiddenDepartments: [...def.hiddenDepartments],
-    };
-    await commit(next);
-  }
-
-  async function toggleFeature(key: string) {
-    const set = new Set(disabledFeatures);
-    if (set.has(key)) set.delete(key);
-    else set.add(key);
-    const nextDisabled = [...set];
-    const nextPreset = detectWorkspacePreset(nextDisabled, hiddenDepartments);
-    await commit({
-      ...currentBase(),
-      preset: nextPreset,
-      disabledFeatures: nextDisabled,
-    });
-  }
-
-  async function setFeatureAlias(key: string, rawAlias: string) {
-    const nextMap = { ...featureAliases };
-    const clean = rawAlias.trim().slice(0, 40);
-    if (!clean || clean === feature(key).name) {
-      delete nextMap[key];
-    } else {
-      nextMap[key] = clean;
-    }
-    const serialized = stringifyAliasMap(nextMap);
-    const next: Data = { ...currentBase() };
-    if (serialized) next.featureAliases = serialized;
-    else next.featureAliases = null;
-    await commit(next);
-  }
-
-  async function toggleDepartment(name: string) {
-    const set = new Set(hiddenDepartments);
-    if (set.has(name)) set.delete(name);
-    else set.add(name);
-    const nextHidden = [...set];
-    const nextPreset = detectWorkspacePreset(disabledFeatures, nextHidden);
-    await commit({
-      ...currentBase(),
-      preset: nextPreset,
-      hiddenDepartments: nextHidden,
-    });
-  }
-
-  async function setDepartmentAlias(name: string, rawAlias: string) {
-    const nextMap = { ...departmentAliases };
-    const clean = rawAlias.trim().slice(0, 40);
-    if (!clean || clean === name) {
-      delete nextMap[name];
-    } else {
-      nextMap[name] = clean;
-    }
-    const serialized = stringifyAliasMap(nextMap);
-    const next: Data = { ...currentBase() };
-    if (serialized) next.departmentAliases = serialized;
-    else next.departmentAliases = null;
-    await commit(next);
-  }
-
-  async function resetAllAliases() {
-    await commit({
-      ...currentBase(),
-      featureAliases: null,
-      departmentAliases: null,
-    });
-  }
-
-  function exportConfigJson(): string {
-    return JSON.stringify(
-      {
-        preset,
-        disabledFeatures,
-        featureAliases,
-        hiddenDepartments,
-        departmentAliases,
-      },
-      null,
-      2,
-    );
-  }
-
-  async function importConfigJson(
-    raw: string,
-  ): Promise<{ ok: boolean; error?: string }> {
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { ok: false, error: "配置格式必须是 JSON 对象。" };
-      }
-      const nextDisabled = Array.isArray(parsed.disabledFeatures)
-        ? parsed.disabledFeatures.filter(
-            (v): v is string =>
-              typeof v === "string" &&
-              (CONFIGURABLE_FEATURES as readonly string[]).includes(v),
-          )
-        : disabledFeatures;
-      const nextHidden = Array.isArray(parsed.hiddenDepartments)
-        ? parsed.hiddenDepartments.filter(
-            (v): v is string =>
-              typeof v === "string" &&
-              (BUILTIN_DEPARTMENTS as readonly string[]).includes(v),
-          )
-        : hiddenDepartments;
-      const rawFA =
-        parsed.featureAliases &&
-        typeof parsed.featureAliases === "object" &&
-        !Array.isArray(parsed.featureAliases)
-          ? (parsed.featureAliases as Record<string, unknown>)
-          : null;
-      const rawDA =
-        parsed.departmentAliases &&
-        typeof parsed.departmentAliases === "object" &&
-        !Array.isArray(parsed.departmentAliases)
-          ? (parsed.departmentAliases as Record<string, unknown>)
-          : null;
-
-      const cleanFA: Record<string, string> = {};
-      if (rawFA) {
-        for (const [k, v] of Object.entries(rawFA)) {
-          if (
-            (ALIASABLE_FEATURES as readonly string[]).includes(k) &&
-            typeof v === "string" &&
-            v.trim()
-          ) {
-            cleanFA[k] = v.trim().slice(0, 40);
-          }
-        }
-      }
-      const cleanDA: Record<string, string> = {};
-      if (rawDA) {
-        for (const [k, v] of Object.entries(rawDA)) {
-          if (
-            (BUILTIN_DEPARTMENTS as readonly string[]).includes(k) &&
-            typeof v === "string" &&
-            v.trim()
-          ) {
-            cleanDA[k] = v.trim().slice(0, 40);
-          }
-        }
-      }
-
-      const faStr = rawFA ? stringifyAliasMap(cleanFA) : record?.data.featureAliases ?? null;
-      const daStr = rawDA ? stringifyAliasMap(cleanDA) : record?.data.departmentAliases ?? null;
-      const nextPreset = detectWorkspacePreset(nextDisabled, nextHidden);
-      await commit({
-        ...currentBase(),
-        preset: nextPreset,
-        disabledFeatures: [...new Set(nextDisabled)],
-        hiddenDepartments: [...new Set(nextHidden)],
-        featureAliases: faStr,
-        departmentAliases: daStr,
-      });
-      return { ok: true };
-    } catch {
-      return { ok: false, error: "JSON 解析失败，请检查粘贴内容。" };
-    }
-  }
 
   return {
     record,
-    preset,
     channel,
     isBeta,
     setChannel,
     isBetaFeature,
-    disabledFeatures,
     hiddenDepartments,
-    featureAliases,
-    departmentAliases,
-    isEnabled: (key: string) =>
-      (isBeta || !isBetaFeature(key)) && isFeatureEnabled(key, disabledFeatures),
-    labelOf: (key: FeatureKey) => featureAliases[key] || feature(key).name,
-    departmentLabel: (id: string) => departmentAliases[id] || id,
-    isDepartmentVisible: (id: string) => !hiddenDepartments.includes(id),
-    applyPreset,
-    toggleFeature,
-    setFeatureAlias,
-    toggleDepartment,
-    setDepartmentAlias,
-    resetAllAliases,
-    exportConfigJson,
-    importConfigJson,
+    isEnabled: (key: string) => isBeta || !isBetaFeature(key),
+    labelOf: (key: FeatureKey) => feature(key).name,
+  };
+}
+
+export interface ResolvedFolder extends DepartmentFolder {
+  visibleKeys: FeatureKey[];
+}
+
+export function useDepartmentFolders() {
+  const { entities: departments } = useEntities("department");
+  const ws = useWorkspaceConfig();
+
+  const folders = useMemo<ResolvedFolder[]>(() => {
+    const resolved = resolveDepartmentFolders(departments, ws.hiddenDepartments);
+    return resolved.map((folder) => ({
+      ...folder,
+      visibleKeys: folder.features.filter(
+        (key): key is FeatureKey =>
+          registeredFeatureKeys.has(key) && ws.isEnabled(key),
+      ),
+    }));
+  }, [departments, ws.hiddenDepartments, ws.isBeta]);
+
+  const missingBuiltins = useMemo(
+    () =>
+      BUILTIN_DEPARTMENT_SPECS.filter(
+        (spec) => !folders.some((f) => f.id === spec.id),
+      ),
+    [folders],
+  );
+
+  async function saveHiddenDepartments(nextHidden: string[]) {
+    const base: Data = ws.record ? { ...ws.record.data } : {};
+    const nextData: Data = { ...base, hiddenDepartments: [...new Set(nextHidden)] };
+    if (!ws.record) {
+      await put("workspaceConfig", nextData, { id: WORKSPACE_CONFIG_ID });
+    } else {
+      await saveEdit("workspaceConfig", ws.record.id, ws.record.data, nextData);
+    }
+  }
+
+  async function createFolder(name: string, featureKeys: string[]) {
+    const clean = name.trim();
+    if (!clean) return;
+    await put("department", {
+      name: clean,
+      features: [...new Set(featureKeys)],
+    });
+  }
+
+  async function saveFolder(
+    folder: DepartmentFolder,
+    next: { name: string; features: string[] },
+  ) {
+    const clean = next.name.trim();
+    if (!clean) return;
+    const payload = { name: clean, features: [...new Set(next.features)] };
+    if (folder.record) {
+      await saveEdit("department", folder.id, folder.record.data, payload);
+    } else {
+      // Materialize built-in default folder under its deterministic UUID so edits sync everywhere.
+      await put("department", payload, { id: folder.id });
+    }
+  }
+
+  async function deleteFolder(folder: DepartmentFolder) {
+    if (folder.builtinKey) {
+      const nextHidden = [...new Set([...ws.hiddenDepartments, folder.builtinKey])];
+      if (folder.record) {
+        const nextConfig: Data = {
+          ...(ws.record ? ws.record.data : {}),
+          hiddenDepartments: nextHidden,
+        };
+        await enqueueTogether([
+          {
+            type: "workspaceConfig",
+            id: ws.record?.id ?? WORKSPACE_CONFIG_ID,
+            action: "put",
+            data: nextConfig,
+          },
+          {
+            type: "department",
+            id: folder.record.id,
+            action: "delete",
+          },
+        ]);
+      } else {
+        await saveHiddenDepartments(nextHidden);
+      }
+      return;
+    }
+    if (folder.record) {
+      await remove(folder.record);
+    }
+  }
+
+  async function restoreDefaultFolders() {
+    if (ws.hiddenDepartments.length > 0) {
+      await saveHiddenDepartments([]);
+    }
+    // Re-materialize any built-in folder whose tombstone would otherwise keep it hidden.
+    for (const spec of missingBuiltins) {
+      await put(
+        "department",
+        { name: spec.key, features: [...spec.features] },
+        { id: spec.id },
+      );
+    }
+  }
+
+  async function unhideBuiltinIfNeeded(entityId: string) {
+    const spec = builtinDepartmentById(entityId);
+    if (!spec) return;
+    if (ws.hiddenDepartments.includes(spec.key)) {
+      await saveHiddenDepartments(
+        ws.hiddenDepartments.filter((k) => k !== spec.key),
+      );
+    }
+  }
+
+  return {
+    folders,
+    missingBuiltins,
+    createFolder,
+    saveFolder,
+    deleteFolder,
+    restoreDefaultFolders,
+    unhideBuiltinIfNeeded,
   };
 }

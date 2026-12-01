@@ -3,8 +3,10 @@ import type {
   AnyEntity,
   EntityType,
 } from "../../../packages/contracts/entities.ts";
+import type { PurgeTrashTarget } from "../../../packages/contracts/trash.ts";
 import type { Snapshot, SyncScope } from "../../../packages/contracts/snapshot.ts";
-import { assertScope } from "../application/scope.ts";
+import { planTrashPurge, trashReferences, trashTarget } from "../../../packages/contracts/trash-order.ts";
+import { assertScope, requireScope } from "../application/scope.ts";
 import type {
   Filter,
   Store,
@@ -14,6 +16,7 @@ import type {
 
 type OwnerState = {
   revision: number;
+  scopeRequired: boolean;
   scope: SyncScope;
   entities: Map<string, AnyEntity>;
   heads: Map<string, number>;
@@ -42,6 +45,7 @@ export class MemoryStore implements Store {
         owner,
         (state = {
           revision: 0,
+          scopeRequired: false,
           scope: { datasetId: randomUUID(), generation: randomUUID() },
           entities: new Map(),
           heads: new Map(),
@@ -55,6 +59,7 @@ export class MemoryStore implements Store {
       const live = this.state(owner);
       const draft: OwnerState = {
         revision: live.revision,
+        scopeRequired: live.scopeRequired,
         scope: live.scope,
         entities: new Map(live.entities),
         heads: new Map(live.heads),
@@ -62,7 +67,21 @@ export class MemoryStore implements Store {
       };
       const tx: Transaction = {
         async state() {
-          return { ...draft.scope, watermark: String(draft.revision), scopeRequired: false };
+          return { ...draft.scope, watermark: String(draft.revision), scopeRequired: draft.scopeRequired };
+        },
+        async purgeTrash(selection) {
+          const rows = [...draft.entities.values()];
+          const result = planTrashPurge(selection, rows.map((row) => ({
+            ...trashTarget(row), deleted: row.deleted,
+          })), trashReferences(rows));
+          for (const { entityId } of result.purgedItems) {
+            draft.entities.delete(entityId);
+            draft.heads.delete(entityId);
+          }
+          if (!result.purged) return result;
+          draft.scope = { ...draft.scope, generation: randomUUID() };
+          draft.scopeRequired = true;
+          return { ...result, state: await tx.state() };
         },
         async get(type: EntityType, id: string) {
           const entity = draft.entities.get(id);
@@ -101,6 +120,7 @@ export class MemoryStore implements Store {
         },
       };
       const result = await work(tx);
+      if (live.scope.generation !== draft.scope.generation) this.snapshots.delete(owner);
       this.owners.set(owner, draft);
       return result;
     };
@@ -108,10 +128,13 @@ export class MemoryStore implements Store {
     this.queue = next.catch(() => {});
     return next;
   }
+  purgeTrash(owner: string, selection?: PurgeTrashTarget[]) {
+    return this.transaction(owner, (tx) => tx.purgeTrash(selection));
+  }
   async changes(owner: string, cursor: string, limit: number, scope?: SyncScope) {
     const state = this.state(owner);
+    requireScope({ ...state.scope, scopeRequired: state.scopeRequired, watermark: String(state.revision) }, scope);
     if (scope) {
-      assertScope(state.scope, scope);
       if (BigInt(cursor) > BigInt(state.revision)) throw new Error("CURSOR_AHEAD");
     }
     return [...state.heads]

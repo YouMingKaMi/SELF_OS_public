@@ -30,7 +30,7 @@ const ImportantSummary = React.lazy(() => import("./ImportantSummary.tsx"));
 
 import { money, net } from "./finance-model.ts";
 import type { Navigate, FeatureKey } from "../navigation.ts";
-import { useWorkspaceConfig, PRESET_LIST } from "./workspace-config.ts";
+import { useWorkspaceConfig } from "./workspace-config.ts";
 const cards = [
   ["focus", "当下焦点"],
   ["schedule", "今日时间线"],
@@ -195,8 +195,6 @@ export function Home({
     setLayout(copy);
   }
   const visibleLayout = layout.filter((c) => ws.isEnabled(route(c.key)));
-  const isFreshEmpty =
-    !ws.record && entities.length === 0 && tasks.length === 0;
   return (
     <>
       <Heading
@@ -214,20 +212,6 @@ export function Home({
           {editing ? "完成排版" : "调整布局"}
         </button>
       </Heading>
-      {isFreshEmpty && (
-        <div className="widget-catalog" aria-label="选择工作区起点模式">
-          <span>首次使用 · 选一套起点模式（随时可在设置中自定义与改名）</span>
-          {PRESET_LIST.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => perform(ws.applyPreset(p.id))}
-            >
-              {p.title}（{p.badge}）
-            </button>
-          ))}
-        </div>
-      )}
       {(ws.isEnabled("chronicle") ||
         ws.isEnabled("expenses") ||
         ws.isEnabled("raw") ||

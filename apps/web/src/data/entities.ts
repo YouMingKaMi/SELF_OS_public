@@ -13,6 +13,7 @@ import { enqueue, statusSnapshot, type SyncState as WorkspaceSyncState, type Syn
 import { fieldPatch } from "../../../../packages/contracts/edit.ts";
 import { useDatedEntities } from "./dated-entities.ts";
 
+export type { PurgeTrashTarget, PurgeTrashResponse } from "../../../../packages/contracts/trash.ts";
 export type { AnyEntity, Data, Entity, EntityData, EntityType, Pending };
 export { useDatedEntities };
 export { isLocalMode } from "./local-mode.ts";
@@ -26,6 +27,7 @@ export {
   startSync,
   synchronize,
   pairDevice,
+  purgeTrash,
 } from "./sync.ts";
 export type { WorkspaceSyncState, WorkspaceSyncStatus };
 export type SyncState = Exclude<WorkspaceSyncState, "local">;

@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { stringifyAliasMap } from "../../../../../modules/workspace/index.ts";
 import {
   importWorkspaceBackup,
   isLocalMode,
   parseWorkspaceImport,
+  purgeTrash,
   put,
-  saveEdit,
   settle,
   synchronize,
   undoPending,
@@ -13,10 +12,10 @@ import {
   usePending,
   useSyncStatus,
   type AnyEntity as Entity,
-  type Data,
   type ImportStrategy,
   type ParsedWorkspaceBackup,
   type Pending,
+  type PurgeTrashResponse,
   type WorkspaceSyncState,
 } from "../../data/entities.ts";
 import {
@@ -25,7 +24,6 @@ import {
   writeWorkspaceExport,
   type WorkspaceOverview,
 } from "../../data/export.ts";
-import { feature } from "../../navigation.ts";
 import {
   isAndroidApp,
   openAndroidEndpointSettings,
@@ -34,16 +32,12 @@ import { downloadFile } from "../../ui/download.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { perform, str, today } from "../../ui/shared.tsx";
 import {
-  BUILTIN_DEPARTMENTS,
-  PRESET_LIST,
-  TOGGLEABLE_FEATURES,
-  WORKSPACE_CONFIG_ID,
+  useDepartmentFolders,
   useWorkspaceConfig,
 } from "../workspace-config.ts";
 import {
   InkActionSheet,
   InkCard,
-  InkChipBar,
   InkEmpty,
   InkHairline,
   InkNavText,
@@ -52,12 +46,11 @@ import {
   InkSectionLabel,
   InkSegmented,
   InkSheet,
-  InkSwitch,
   MobileSubPage,
 } from "./MobileKit.tsx";
 import "./mobile-screens.css";
 
-type SubPage = null | "workspace" | "aliases" | "conflicts" | "trash";
+type SubPage = null | "conflicts" | "trash";
 
 const KIND_LABELS: Record<string, string> = {
   department: "部门",
@@ -98,13 +91,6 @@ const KIND_LABELS: Record<string, string> = {
   calendarEvent: "日程",
   storageBox: "储物箱",
   storageItem: "储物物品",
-};
-
-const PRESET_TITLES: Record<string, string> = {
-  council: "个人内阁",
-  standard: "常规生活",
-  minimal: "极简起步",
-  custom: "自定义",
 };
 
 function syncPresentation(state: WorkspaceSyncState, message: string): {
@@ -226,7 +212,6 @@ export function MobileSettings({
     [pending],
   );
 
-  const enabledCount = TOGGLEABLE_FEATURES.filter((k) => ws.isEnabled(k)).length;
   const normalizedTheme: "dark" | "light" | "system" =
     theme === "dark" || theme === "light" || theme === "system"
       ? theme
@@ -305,25 +290,6 @@ export function MobileSettings({
     } finally {
       setImportingNow(false);
     }
-  }
-
-  if (subPage === "workspace") {
-    return (
-      <WorkspaceSubPage
-        ws={ws}
-        onBack={() => setSubPage(null)}
-        onOpenAliases={() => setSubPage("aliases")}
-      />
-    );
-  }
-
-  if (subPage === "aliases") {
-    return (
-      <WorkspaceAliasesSubPage
-        ws={ws}
-        onBack={() => setSubPage("workspace")}
-      />
-    );
   }
 
   if (subPage === "conflicts") {
@@ -501,33 +467,7 @@ export function MobileSettings({
         />
       </InkCard>
 
-      {/* 3. 工作区与模块 */}
-      <InkSectionLabel title="工作区与模块" />
-      <InkCard variant="compact">
-        <button
-          type="button"
-          className="mk-row"
-          onClick={() => setSubPage("workspace")}
-        >
-          <div className="mk-row-main">
-            <div className="mk-row-title">工作区设置</div>
-            <div className="mk-row-sub">
-              预设、模块开关与自定义名称（跨端同步）
-            </div>
-          </div>
-          <div className="mk-row-right">
-            <span>
-              {PRESET_TITLES[ws.preset] ?? "自定义"} · {enabledCount}/
-              {TOGGLEABLE_FEATURES.length}
-            </span>
-            <span className="mk-row-chevron">
-              <Icon name="chevron-right" size={16} />
-            </span>
-          </div>
-        </button>
-      </InkCard>
-
-      {/* 4. 数据 */}
+      {/* 3. 数据 */}
       <InkSectionLabel title="数据与备份" />
       <InkCard variant="compact">
         <button
@@ -609,7 +549,7 @@ export function MobileSettings({
       <p className="mfx-footnote">
         {localMode
           ? "当前为仅本机模式，所有数据均保存在这台设备中；卸载软件或更换手机前请先导出 JSON 备份。"
-          : "模块开关与名称定制会自动同步到 Mac、Web 与手机；外观主题保存在当前设备。"}
+          : "所有记录与部门文件夹会自动同步到 Mac、Web 与手机；外观主题保存在当前设备。"}
       </p>
 
       <InkSheet
@@ -720,407 +660,6 @@ export function MobileSettings({
         ]}
       />
     </InkScreen>
-  );
-}
-
-/* ─────────────────────────── SubPage: Workspace Settings ─────────────────────────── */
-
-function WorkspaceSubPage({
-  ws,
-  onBack,
-  onOpenAliases,
-}: {
-  ws: ReturnType<typeof useWorkspaceConfig>;
-  onBack: () => void;
-  onOpenAliases: () => void;
-}) {
-  const [renaming, setRenaming] = useState<
-    | { kind: "feature"; key: string; original: string; current: string }
-    | { kind: "department"; key: string; original: string; current: string }
-    | null
-  >(null);
-  const [aliasInput, setAliasInput] = useState("");
-
-  const enabledCount = TOGGLEABLE_FEATURES.filter((k) => ws.isEnabled(k)).length;
-  const aliasCount =
-    Object.keys(ws.featureAliases).length +
-    Object.keys(ws.departmentAliases).length;
-
-  const activePresetMeta = PRESET_LIST.find((p) => p.id === ws.preset);
-
-  function openRename(
-    kind: "feature" | "department",
-    key: string,
-    original: string,
-    current: string,
-  ) {
-    setRenaming({ kind, key, original, current });
-    setAliasInput(current === original ? "" : current);
-  }
-
-  function commitRename() {
-    if (!renaming) return;
-    if (renaming.kind === "feature") {
-      perform(ws.setFeatureAlias(renaming.key, aliasInput));
-    } else {
-      perform(ws.setDepartmentAlias(renaming.key, aliasInput));
-    }
-    setRenaming(null);
-  }
-
-  return (
-    <MobileSubPage title="工作区设置" onBack={onBack}>
-      <InkScreen>
-        <InkSectionLabel title="一键预设" aside="跨端自动同步" />
-        <InkChipBar
-          value={ws.preset}
-          onChange={(val) => {
-            if (val === "council" || val === "standard" || val === "minimal") {
-              perform(ws.applyPreset(val));
-            }
-          }}
-          items={[
-            ...PRESET_LIST.map((p) => ({
-              value: p.id as string,
-              label: p.title,
-            })),
-            ...(ws.preset === "custom"
-              ? [{ value: "custom", label: "自定义" }]
-              : []),
-          ]}
-        />
-
-        <div className="mfx-preset-desc">
-          <div className="mfx-preset-desc-head">
-            <strong>{activePresetMeta?.title ?? "自定义配置"}</strong>
-            <small>
-              {activePresetMeta?.badge ??
-                `已启用 ${enabledCount}/${TOGGLEABLE_FEATURES.length} 模块`}
-            </small>
-          </div>
-          <p>
-            {activePresetMeta?.description ??
-              "按个人偏好单独开关模块与部门。关闭模块只会隐藏入口，不会删除任何历史数据。"}
-          </p>
-        </div>
-
-        <InkSectionLabel title="命名定制" />
-        <InkCard variant="compact">
-          <button type="button" className="mk-row" onClick={onOpenAliases}>
-            <div className="mk-row-main">
-              <div className="mk-row-title">自定义模块与部门名称</div>
-              <div className="mk-row-sub">批量编辑别名或恢复默认原名</div>
-            </div>
-            <div className="mk-row-right">
-              <span>{aliasCount > 0 ? `已改 ${aliasCount} 项` : "默认原名"}</span>
-              <span className="mk-row-chevron">
-                <Icon name="chevron-right" size={16} />
-              </span>
-            </div>
-          </button>
-        </InkCard>
-
-        <InkSectionLabel title="内置部门显示" />
-        <InkCard variant="compact">
-          {BUILTIN_DEPARTMENTS.map((dept, index) => {
-            const visible = ws.isDepartmentVisible(dept);
-            const shown = ws.departmentLabel(dept);
-            return (
-              <React.Fragment key={dept}>
-                {index > 0 && <InkHairline />}
-                <div className="mfx-ws-row">
-                  <button
-                    type="button"
-                    className="mfx-ws-leading"
-                    onClick={() => openRename("department", dept, dept, shown)}
-                  >
-                    <div className="mk-row-main">
-                      <div className="mk-row-title clamp-1">{shown}</div>
-                      {shown !== dept && (
-                        <div className="mk-row-sub">原名：{dept}</div>
-                      )}
-                    </div>
-                  </button>
-                  <div className="mfx-ws-actions">
-                    <button
-                      type="button"
-                      className="mfx-icon-btn"
-                      aria-label={`重命名 ${shown}`}
-                      onClick={() => openRename("department", dept, dept, shown)}
-                    >
-                      <Icon name="edit" size={13} />
-                    </button>
-                    <InkSwitch
-                      checked={visible}
-                      label={`显示 ${shown}`}
-                      onChange={() => perform(ws.toggleDepartment(dept))}
-                    />
-                  </div>
-                </div>
-              </React.Fragment>
-            );
-          })}
-        </InkCard>
-
-        <InkSectionLabel
-          title="功能模块开关"
-          aside={`已启用 ${enabledCount}/${TOGGLEABLE_FEATURES.length}`}
-        />
-        <InkCard variant="compact">
-          {TOGGLEABLE_FEATURES.map((key, index) => {
-            const f = feature(key);
-            const on = ws.isEnabled(key);
-            const shown = ws.labelOf(key);
-            return (
-              <React.Fragment key={key}>
-                {index > 0 && <InkHairline />}
-                <div className="mfx-ws-row">
-                  <button
-                    type="button"
-                    className="mfx-ws-leading"
-                    onClick={() => openRename("feature", key, f.name, shown)}
-                  >
-                    <span className={"mfx-ws-icon" + (on ? "" : " off")}>
-                      <Icon name={key} size={17} />
-                    </span>
-                    <div className="mk-row-main">
-                      <div
-                        className="mk-row-title clamp-1"
-                        style={{ color: on ? "var(--text)" : "var(--text-3)" }}
-                      >
-                        {shown}
-                      </div>
-                      {shown !== f.name && (
-                        <div className="mk-row-sub">原名：{f.name}</div>
-                      )}
-                    </div>
-                  </button>
-                  <div className="mfx-ws-actions">
-                    <button
-                      type="button"
-                      className="mfx-icon-btn"
-                      aria-label={`重命名 ${shown}`}
-                      onClick={() => openRename("feature", key, f.name, shown)}
-                    >
-                      <Icon name="edit" size={13} />
-                    </button>
-                    <InkSwitch
-                      checked={on}
-                      label={`启用 ${shown}`}
-                      onChange={() => perform(ws.toggleFeature(key))}
-                    />
-                  </div>
-                </div>
-              </React.Fragment>
-            );
-          })}
-        </InkCard>
-
-        <p className="mfx-footnote">
-          关闭模块只会隐藏入口，不会删除任何历史数据，随时可重新打开。
-        </p>
-
-        <InkSheet
-          open={Boolean(renaming)}
-          title={renaming ? `重命名「${renaming.original}」` : "重命名"}
-          onClose={() => setRenaming(null)}
-          rightLabel="保存"
-          onRight={commitRename}
-        >
-          <div className="mk-form-group">
-            <div className="mk-form-row">
-              <span className="mk-form-label">原名</span>
-              <span className="mk-row-sub">{renaming?.original}</span>
-            </div>
-            <div className="mk-form-row">
-              <span className="mk-form-label">显示名</span>
-              <input
-                className="mk-form-input right"
-                maxLength={40}
-                placeholder="留空恢复默认原名"
-                value={aliasInput}
-                onChange={(e) => setAliasInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitRename();
-                }}
-              />
-            </div>
-          </div>
-          {aliasInput.trim() !== "" && (
-            <button
-              type="button"
-              className="mk-pill full"
-              onClick={() => setAliasInput("")}
-            >
-              清空并恢复原名
-            </button>
-          )}
-        </InkSheet>
-      </InkScreen>
-    </MobileSubPage>
-  );
-}
-
-/* ─────────────────────────── SubPage: Workspace Aliases ─────────────────────────── */
-
-function WorkspaceAliasesSubPage({
-  ws,
-  onBack,
-}: {
-  ws: ReturnType<typeof useWorkspaceConfig>;
-  onBack: () => void;
-}) {
-  const [deptDrafts, setDeptDrafts] = useState<Record<string, string>>(
-    () => ({ ...ws.departmentAliases }),
-  );
-  const [featureDrafts, setFeatureDrafts] = useState<Record<string, string>>(
-    () => ({ ...ws.featureAliases }),
-  );
-  const [saving, setSaving] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
-
-  const hasAnyAlias =
-    Object.keys(ws.featureAliases).length > 0 ||
-    Object.keys(ws.departmentAliases).length > 0;
-
-  async function saveAllAliases() {
-    if (saving) return;
-    setSaving(true);
-    try {
-      const cleanDepts: Record<string, string> = {};
-      for (const name of BUILTIN_DEPARTMENTS) {
-        const clean = (deptDrafts[name] ?? "").trim().slice(0, 40);
-        if (clean && clean !== name) cleanDepts[name] = clean;
-      }
-      const cleanFeatures: Record<string, string> = {};
-      for (const key of TOGGLEABLE_FEATURES) {
-        const clean = (featureDrafts[key] ?? "").trim().slice(0, 40);
-        if (clean && clean !== feature(key).name) cleanFeatures[key] = clean;
-      }
-      const base: Data = ws.record ? { ...ws.record.data } : {};
-      const next: Data = {
-        ...base,
-        departmentAliases: stringifyAliasMap(cleanDepts),
-        featureAliases: stringifyAliasMap(cleanFeatures),
-      };
-      if (!ws.record) {
-        await put("workspaceConfig", next, { id: WORKSPACE_CONFIG_ID });
-      } else {
-        await saveEdit("workspaceConfig", ws.record.id, ws.record.data, next);
-      }
-      onBack();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <>
-      <MobileSubPage
-        title="自定义名称"
-        onBack={onBack}
-        right={
-          <InkNavText
-            label={saving ? "保存中" : "保存"}
-            solid
-            disabled={saving}
-            onClick={() => perform(saveAllAliases())}
-          />
-        }
-      >
-        <InkScreen>
-          <InkSectionLabel title="内置部门名称" />
-          <div className="mk-form-group">
-            {BUILTIN_DEPARTMENTS.map((dept) => (
-              <div className="mk-form-row" key={dept}>
-                <span className="mk-form-label">{dept}</span>
-                <input
-                  className="mk-form-input right"
-                  maxLength={40}
-                  placeholder="留空使用原名"
-                  value={deptDrafts[dept] ?? ""}
-                  onChange={(e) =>
-                    setDeptDrafts((prev) => ({
-                      ...prev,
-                      [dept]: e.target.value,
-                    }))
-                  }
-                />
-              </div>
-            ))}
-          </div>
-
-          <InkSectionLabel title="功能模块名称" />
-          <div className="mk-form-group">
-            {TOGGLEABLE_FEATURES.map((key) => {
-              const f = feature(key);
-              return (
-                <div className="mk-form-row" key={key}>
-                  <span
-                    className="mk-form-label"
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <Icon name={key} size={15} />
-                    <span>{f.name}</span>
-                  </span>
-                  <input
-                    className="mk-form-input right"
-                    maxLength={40}
-                    placeholder="留空用原名"
-                    value={featureDrafts[key] ?? ""}
-                    onChange={(e) =>
-                      setFeatureDrafts((prev) => ({
-                        ...prev,
-                        [key]: e.target.value,
-                      }))
-                    }
-                  />
-                </div>
-              );
-            })}
-          </div>
-
-          <p className="mfx-footnote">
-            自定义名称会同步到 Mac、Web 与手机；清空任意一项即可恢复默认原名。
-          </p>
-
-          {hasAnyAlias && (
-            <button
-              type="button"
-              className="mk-pill danger lg full"
-              onClick={() => setConfirmReset(true)}
-            >
-              恢复全部默认原名
-            </button>
-          )}
-        </InkScreen>
-      </MobileSubPage>
-
-      <InkActionSheet
-        open={confirmReset}
-        title="恢复所有部门与模块的默认原名？"
-        onClose={() => setConfirmReset(false)}
-        items={[
-          {
-            label: "恢复全部默认原名",
-            icon: "undo",
-            danger: true,
-            onClick: () => {
-              perform(
-                ws.resetAllAliases().then(() => {
-                  setDeptDrafts({});
-                  setFeatureDrafts({});
-                }),
-              );
-            },
-          },
-        ]}
-      />
-    </>
   );
 }
 
@@ -1283,9 +822,28 @@ function ConflictsSubPage({
 
 /* ─────────────────────────── SubPage: Recycle Bin ─────────────────────────── */
 
+function formatMobilePurge(res: PurgeTrashResponse): string {
+  if (res.purged > 0 && res.skipped.length === 0) {
+    return `已彻底删除 ${res.purged} 条记录`;
+  }
+  if (res.purged > 0 && res.skipped.length > 0) {
+    return `已彻底删除 ${res.purged} 条，${res.skipped.length} 条因被有效记录引用或存在待同步编辑而保留`;
+  }
+  if (res.skipped.length > 0) {
+    return res.skipped.some((s) => s.reason === "REFERENCED_BY_LIVE_RECORD")
+      ? "无法彻底删除：该记录仍被其他有效记录引用"
+      : `未能删除（跳过 ${res.skipped.length} 条）`;
+  }
+  return "回收站已空";
+}
+
 function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
   const all = useEverything(true);
+  const { unhideBuiltinIfNeeded } = useDepartmentFolders();
   const [search, setSearch] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [confirmAll, setConfirmAll] = useState(false);
 
   const tombstones = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1302,14 +860,75 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [all, search]);
 
+  const totalDeleted = useMemo(
+    () => all.filter((e) => e.deleted).length,
+    [all],
+  );
+
+  async function restoreOne(e: Entity) {
+    setNotice("");
+    await perform(put(e.type, e.data, e));
+    if (e.type === "department") {
+      await perform(unhideBuiltinIfNeeded(e.id));
+    }
+  }
+
+  async function purgeOne(e: Entity) {
+    if (
+      !window.confirm(
+        `确定彻底删除「${entityTitle(e)}」吗？\n删除后无法恢复，并会同步从所有设备移除。`,
+      )
+    ) {
+      return;
+    }
+    setBusyId(e.id);
+    setNotice("");
+    try {
+      const res = await purgeTrash([{ entityType: e.type, entityId: e.id }]);
+      setNotice(formatMobilePurge(res));
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "彻底删除失败，请稍后重试");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function emptyAll() {
+    setConfirmAll(false);
+    setBusyId("__all__");
+    setNotice("");
+    try {
+      const res = await purgeTrash();
+      setNotice(formatMobilePurge(res));
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "清空回收站失败，请稍后重试");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
-    <MobileSubPage title="回收站" onBack={onBack}>
+    <MobileSubPage
+      title="回收站"
+      onBack={onBack}
+      right={
+        totalDeleted > 0 ? (
+          <InkNavText
+            label={busyId === "__all__" ? "清空中…" : "清空"}
+            disabled={busyId !== null}
+            onClick={() => setConfirmAll(true)}
+          />
+        ) : undefined
+      }
+    >
       <InkScreen>
         <InkSearch
           value={search}
           onChange={setSearch}
           placeholder="搜索已删除记录…"
         />
+
+        {notice && <p className="mfx-footnote">{notice}</p>}
 
         <InkCard variant="compact">
           {tombstones.map((e, index) => (
@@ -1322,13 +941,25 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
                     {KIND_LABELS[e.type] ?? e.type} · {e.updatedAt.slice(0, 10)}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="mk-pill sm"
-                  onClick={() => perform(put(e.type, e.data, e))}
-                >
-                  恢复
-                </button>
+                <div style={{ display: "flex", gap: 6, flex: "none" }}>
+                  <button
+                    type="button"
+                    className="mk-pill sm"
+                    disabled={busyId !== null}
+                    onClick={() => void restoreOne(e)}
+                  >
+                    恢复
+                  </button>
+                  <button
+                    type="button"
+                    className="mk-pill sm"
+                    style={{ color: "var(--danger, #ff6b6b)" }}
+                    disabled={busyId !== null}
+                    onClick={() => void purgeOne(e)}
+                  >
+                    {busyId === e.id ? "删除中" : "彻底删"}
+                  </button>
+                </div>
               </div>
             </React.Fragment>
           ))}
@@ -1339,6 +970,19 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
             />
           )}
         </InkCard>
+
+        <InkActionSheet
+          open={confirmAll}
+          title={`确定彻底清空全部 ${totalDeleted} 条回收站记录吗？删除后无法恢复。`}
+          onClose={() => setConfirmAll(false)}
+          items={[
+            {
+              label: "确认清空回收站",
+              danger: true,
+              onClick: () => void emptyAll(),
+            },
+          ]}
+        />
       </InkScreen>
     </MobileSubPage>
   );

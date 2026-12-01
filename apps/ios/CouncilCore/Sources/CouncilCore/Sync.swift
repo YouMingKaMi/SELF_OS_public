@@ -6,6 +6,7 @@ public actor SyncCoordinator {
   private let store: CouncilStore
   private let send: @Sendable (URLRequest) async throws -> (Data, Int)
   private var running = false
+  private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
   public init(store: CouncilStore) {
     self.init(store: store) { request in
@@ -23,16 +24,55 @@ public actor SyncCoordinator {
   public func synchronize(baseURL: URL, token: String) async throws {
     guard !running else { return }
     running = true
-    defer { running = false }
-    var device = try await store.metadata("device")
-    if device == nil {
-      device = UUID().uuidString.lowercased()
-      try await store.metadata("device", value: device!)
+    defer { finishSync() }
+    let device = try await deviceId()
+    try await synchronizeLocked(baseURL, token: token, device: device)
+  }
+
+  private func deviceId() async throws -> String {
+    if let device = try await store.metadata("device") { return device }
+    let device = UUID().uuidString.lowercased()
+    try await store.metadata("device", value: device)
+    return device
+  }
+
+  private func finishSync() {
+    running = false
+    let waiters = idleWaiters
+    idleWaiters.removeAll()
+    for waiter in waiters { waiter.resume() }
+  }
+
+  /// Permanently remove confirmed server tombstones, then adopt the new snapshot.
+  public func purgeTrash(
+    baseURL: URL, token: String, targets: [(entityType: String, entityId: String)]? = nil
+  ) async throws -> PurgeTrashResponse {
+    let items = try TrashRules.selection(targets)
+    // A prior push or pull may have an older response in flight.
+    while running { await withCheckedContinuation { idleWaiters.append($0) } }
+    try Task.checkCancellation()
+    running = true
+    defer { finishSync() }
+    let device = try await deviceId()
+    let body = try JSONEncoder().encode(PurgeTrashRequest(items: items))
+    let (data, status) = try await request(baseURL, path: "/v1/trash/purge", token: token,
+      device: device, body: body)
+    guard status == 200 else { throw SyncError.response(status) }
+    let result = try JSONDecoder().decode(PurgeTrashResponse.self, from: data)
+    guard result.purged == result.purgedItems.count else { throw SyncError.invalidResponse }
+    if result.purged > 0 {
+      // The server committed. A transient cache or catch-up error can retry on the next sync.
+      try? await store.applyTrashPurge(result.purgedItems)
+      try? await synchronizeLocked(baseURL, token: token, device: device)
     }
+    return result
+  }
+
+  private func synchronizeLocked(_ baseURL: URL, token: String, device: String) async throws {
     for attempt in 0...1 {
       do {
-        let scope = try await prepare(baseURL, token: token, device: device!)
-        try await push(baseURL, token: token, device: device!, scope: scope)
+        let scope = try await prepare(baseURL, token: token, device: device)
+        try await push(baseURL, token: token, device: device, scope: scope)
         try await pull(baseURL, token: token, scope: scope)
         return
       } catch SyncError.scopeChanged where attempt == 0 {
@@ -151,7 +191,7 @@ public actor SyncCoordinator {
     guard status == 409 else { return }
     struct Failure: Decodable { let error: String }
     let code = (try? JSONDecoder().decode(Failure.self, from: data))?.error
-    if let code, ["DATASET_MISMATCH", "GENERATION_MISMATCH", "CURSOR_AHEAD", "SYNC_UPGRADE_REQUIRED"].contains(code) {
+    if let code, ["DATASET_MISMATCH", "GENERATION_MISMATCH", "CURSOR_AHEAD", "SYNC_UPGRADE_REQUIRED", "SNAPSHOT_EXPIRED"].contains(code) {
       throw SyncError.scopeChanged
     }
   }
@@ -344,3 +384,6 @@ public actor SyncCoordinator {
     case response(Int)
   }
 }
+
+/// Client entry point for paired synchronization and trash purge.
+public typealias SyncClient = SyncCoordinator

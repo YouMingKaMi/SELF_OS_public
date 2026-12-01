@@ -1,4 +1,26 @@
 {
+  "builtinDepartments": [
+    {
+      "id": "d0000000-0000-4000-8000-000000000001",
+      "key": "执行部",
+      "features": ["focus", "schedule", "practice", "tasks", "achievements", "ideas", "reading", "checklists"]
+    },
+    {
+      "id": "d0000000-0000-4000-8000-000000000002",
+      "key": "财政部",
+      "features": ["expenses", "treasury", "freedom"]
+    },
+    {
+      "id": "d0000000-0000-4000-8000-000000000003",
+      "key": "档案库",
+      "features": ["chronicle", "memoir", "excerpts", "storage", "raw", "monthly", "metrics", "days", "thoughts", "habits"]
+    },
+    {
+      "id": "d0000000-0000-4000-8000-000000000004",
+      "key": "中科院",
+      "features": ["notes"]
+    }
+  ],
   "presetEnabledFeatures": {
     "council": [
       "focus", "schedule", "practice", "tasks", "achievements", "habits", "ideas", "reading", "checklists",

@@ -8,6 +8,7 @@ import {
   rotateRestoredGeneration,
   storageModel,
 } from "../../modules/kernel/server.ts";
+import { trashTarget } from "../../packages/contracts/trash-order.ts";
 import { client } from "../support.ts";
 
 // Real PostgreSQL (infra/compose.yaml). Each test uses its own owner and removes it afterwards.
@@ -396,4 +397,42 @@ test("research events retain their sessions and notes and enforce their placemen
     rows.find((row) => row.id === event.id)?.data.status,
     "resolved",
   );
+});
+
+test("trash purge deletes actual PostgreSQL rows and heads in FK order without exposing another owner", async () => {
+  const c = client(sync, owner("trash-purge"));
+  const peer = client(sync, owner("trash-purge-peer"));
+  const root = await c.create("storageBox", { name: "Root", zone: "Test" });
+  const child = await c.create("storageBox", { name: "Child", zone: "Test", parentId: root.id });
+  const item = await c.create("storageItem", { name: "Item", status: "in_box", boxId: child.id });
+  const peerRow = await peer.send(peer.command("storageBox", root.id, 0, { name: "Peer", zone: "Test" }));
+  assert.equal(peerRow.outcome, "accepted");
+  await peer.remove(peerRow.entity);
+  // Load a legacy tombstone that retains a live inbound FK.
+  await pool.query("UPDATE storage_boxes SET deleted=true WHERE owner_id=$1 AND id=$2", [c.owner, root.id]);
+  const first = await sync.purgeTrash(c.owner, { all: true });
+  assert.deepEqual(first.skipped, [{ ...trashTarget(root), reason: "REFERENCED_BY_LIVE_RECORD" }]);
+  assert.equal(first.state, undefined);
+  await c.remove(item);
+  await c.remove(child);
+  const excluded = await sync.purgeTrash(c.owner, { items: [trashTarget(root), trashTarget(child)] });
+  assert.equal(excluded.purged, 0);
+  assert.deepEqual(excluded.skipped.map(({ reason }) => reason),
+    ["REFERENCED_BY_TRASHED_RECORD", "REFERENCED_BY_TRASHED_RECORD"]);
+
+  const before = await sync.state(c.owner);
+  const peerBefore = await sync.state(peer.owner);
+  const peerSnapshot = await sync.snapshot(peer.owner, peerBefore);
+  const stale = await sync.snapshot(c.owner, before);
+  const result = await sync.purgeTrash(c.owner, { all: true });
+  assert.deepEqual(result.purgedItems, [item, child, root].map(trashTarget));
+  assert.ok(result.state);
+  assert.equal(result.state.watermark, before.watermark);
+  assert.notEqual(result.state.generation, before.generation);
+  for (const table of ["storage_boxes", "storage_items", "sync_heads", "sync_snapshots"])
+    assert.equal((await pool.query(`SELECT 1 FROM ${table} WHERE owner_id=$1`, [c.owner])).rowCount, 0);
+  assert.equal((await sync.snapshotPage(peer.owner, peerSnapshot.snapshotId)).total, 1);
+  await assert.rejects(sync.snapshotPage(c.owner, stale.snapshotId), /SNAPSHOT_EXPIRED/);
+  await assert.rejects(sync.changes(c.owner, "0", 200, before), /GENERATION_MISMATCH/);
+  assert.deepEqual((await sync.changes(c.owner, "0", 200, result.state)).changes, []);
 });

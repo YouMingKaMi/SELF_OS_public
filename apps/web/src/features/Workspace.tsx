@@ -12,6 +12,7 @@ import {
   importWorkspaceBackup,
   isLocalMode,
   parseWorkspaceImport,
+  purgeTrash,
   useEntities,
   useEverything,
   useDatedEntities,
@@ -19,8 +20,8 @@ import {
   useSyncStatus,
   put,
   settle,
-  remove,
   type AnyEntity as Entity,
+  type PurgeTrashResponse,
 } from "../data/entities.ts";
 import {
   readWorkspaceOverview,
@@ -38,13 +39,11 @@ import {
   Panel,
   Empty,
   Stats,
-  RecordForm,
   Month,
   monthNow,
   today,
   str,
   num,
-  arr,
   perform,
   usePreference,
 } from "../ui/shared.tsx";
@@ -52,10 +51,10 @@ import { useTaskSummary } from "./Home.tsx";
 import { money, net } from "./finance-model.ts";
 import { sessionSeconds, duration } from "./PracticeTimer.tsx";
 import {
-  BUILTIN_DEPARTMENTS,
-  PRESET_LIST,
-  TOGGLEABLE_FEATURES,
+  FOLDER_FEATURE_KEYS,
+  useDepartmentFolders,
   useWorkspaceConfig,
+  type ResolvedFolder,
 } from "./workspace-config.ts";
 const departmentMarks: Record<string, string> = {
   执行部: "dept-exec",
@@ -63,59 +62,247 @@ const departmentMarks: Record<string, string> = {
   档案库: "dept-archive",
   中科院: "dept-academy",
 };
-export function Departments({ navigate }: { navigate: Navigate }) {
-  const { entities } = useEntities(
-    "department",
-    "domain",
-    "activity",
-    "document",
+
+function FolderModal({
+  folder,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  folder: ResolvedFolder | "new";
+  onClose: () => void;
+  onSave: (next: { name: string; features: string[] }) => Promise<void>;
+  onDelete?: () => Promise<void>;
+}) {
+  const ws = useWorkspaceConfig();
+  const [name, setName] = useState(folder === "new" ? "" : folder.name);
+  const [selected, setSelected] = useState<string[]>(
+    folder === "new" ? [] : [...folder.features],
   );
-  const [tab, setTab] = useState("common");
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const availableKeys = useMemo(
+    () => FOLDER_FEATURE_KEYS.filter((key) => ws.isEnabled(key)),
+    [ws.isBeta],
+  );
+
+  function toggleKey(key: string) {
+    setSelected((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = name.trim();
+    if (!clean || saving) return;
+    setSaving(true);
+    try {
+      await onSave({ name: clean, features: selected });
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal folder-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header>
+          <h2>{folder === "new" ? "新建文件夹" : "编辑文件夹"}</h2>
+          <button type="button" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <form className="folder-form" onSubmit={(e) => void submit(e)}>
+          <label className="folder-field">
+            <span>文件夹名称</span>
+            <input
+              autoFocus
+              required
+              maxLength={40}
+              placeholder="例如：读书思考、效率工具、生活档案…"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <div className="folder-field">
+            <div className="folder-field-head">
+              <span>包含的功能（已选 {selected.length} 项）</span>
+              {selected.length > 0 && (
+                <button
+                  type="button"
+                  className="muted"
+                  onClick={() => setSelected([])}
+                >
+                  清空勾选
+                </button>
+              )}
+            </div>
+            <div className="folder-picker-grid">
+              {availableKeys.map((key) => {
+                const active = selected.includes(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={"folder-picker-item" + (active ? " active" : "")}
+                    onClick={() => toggleKey(key)}
+                  >
+                    <Icon name={key} size={14} />
+                    <span>{feature(key).name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="folder-modal-foot">
+            <div>
+              {folder !== "new" && onDelete && (
+                confirmDelete ? (
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={async () => {
+                        await onDelete();
+                        onClose();
+                      }}
+                    >
+                      确认删除（不删应用数据）
+                    </button>
+                    <button
+                      type="button"
+                      className="muted"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    删除文件夹
+                  </button>
+                )
+              )}
+            </div>
+            <div className="form-actions">
+              <button type="button" className="muted" onClick={onClose}>
+                取消
+              </button>
+              <button
+                type="submit"
+                className="primary"
+                disabled={!name.trim() || saving}
+              >
+                {saving ? "保存中…" : "保存"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export function Departments({ navigate }: { navigate: Navigate }) {
+  const { entities } = useEntities("domain", "activity", "document");
+  const {
+    folders,
+    missingBuiltins,
+    createFolder,
+    saveFolder,
+    deleteFolder,
+    restoreDefaultFolders,
+  } = useDepartmentFolders();
+  const [tab, setTab] = useState("all");
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
   const [common, setCommon] = usePreference<string[]>("common-departments", [
-    "中科院",
-    "执行部",
-    "财政部",
-    "档案库",
+    "d0000000-0000-4000-8000-000000000001",
+    "d0000000-0000-4000-8000-000000000002",
+    "d0000000-0000-4000-8000-000000000003",
+    "d0000000-0000-4000-8000-000000000004",
   ]);
-  const [form, setForm] = useState(false);
+  const [editor, setEditor] = useState<ResolvedFolder | "new" | null>(null);
   const ws = useWorkspaceConfig();
-  const defaults = [...BUILTIN_DEPARTMENTS];
-  const custom = entities.filter((e) => e.type === "department");
-  const all = [
-    ...defaults
-      .filter((name) => ws.isDepartmentVisible(name))
-      .map((name) => ({
-        id: name,
-        rawName: name,
-        name: ws.departmentLabel(name),
-        keys: features
-          .filter((f) => f.department === name && ws.isEnabled(f.key))
-          .map((f) => f.key),
-      })),
-    ...custom.map((e) => ({
-      id: e.id,
-      rawName: str(e, "name"),
-      name: str(e, "name"),
-      keys: (arr(e, "features") as FeatureKey[]).filter((k) => ws.isEnabled(k)),
-    })),
-  ];
-  const current = all.find((e) => e.id === selected);
+  const current = folders.find((f) => f.id === selected);
+
+  function isPinned(folder: ResolvedFolder) {
+    return (
+      common.includes(folder.id) ||
+      (folder.builtinKey ? common.includes(folder.builtinKey) : false)
+    );
+  }
+
+  function togglePin(folder: ResolvedFolder) {
+    const keys = [folder.id, ...(folder.builtinKey ? [folder.builtinKey] : [])];
+    if (isPinned(folder)) {
+      setCommon(common.filter((id) => !keys.includes(id)));
+    } else {
+      setCommon([...common.filter((id) => !keys.includes(id)), folder.id]);
+    }
+  }
+
+  async function confirmAndDelete(folder: ResolvedFolder) {
+    if (
+      !window.confirm(
+        `确定删除文件夹「${folder.name}」吗？\n删除文件夹不会删除里面各功能中的任何真实数据。`,
+      )
+    ) {
+      return;
+    }
+    await perform(deleteFolder(folder));
+    if (selected === folder.id) setSelected("");
+  }
+
+  const pinnedCount = folders.filter(isPinned).length;
+
   return (
     <>
       <Heading
         eyebrow="YOUR WORKSPACES"
         title={current ? current.name : ws.labelOf("departments")}
       >
-        <button onClick={() => navigate("settings")}>定制模块</button>
-        <button onClick={() => setForm(true)}>＋ 创建部门</button>
-        {current && <button onClick={() => setSelected("")}>返回部门</button>}
+        {current ? (
+          <>
+            <button onClick={() => setEditor(current)}>编辑文件夹</button>
+            <button
+              className="danger"
+              onClick={() => void confirmAndDelete(current)}
+            >
+              删除文件夹
+            </button>
+            <button onClick={() => setSelected("")}>返回全部</button>
+          </>
+        ) : (
+          <>
+            {missingBuiltins.length > 0 && (
+              <button
+                className="muted"
+                onClick={() => perform(restoreDefaultFolders())}
+              >
+                恢复默认文件夹
+              </button>
+            )}
+            <button className="primary" onClick={() => setEditor("new")}>
+              ＋ 新建文件夹
+            </button>
+          </>
+        )}
       </Heading>
       {current ? (
         <>
           <div className="department-grid">
-            {current.keys.map((key) => (
+            {current.visibleKeys.map((key) => (
               <button
                 className="department-card"
                 key={key}
@@ -128,8 +315,13 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                 <small>进入功能 ↗</small>
               </button>
             ))}
+            {!current.visibleKeys.length && (
+              <Panel>
+                <Empty text="这个文件夹里还没有放功能，点右上角「编辑文件夹」勾选添加。" />
+              </Panel>
+            )}
           </div>
-          {current.rawName === "中科院" && (
+          {current.builtinKey === "中科院" && (
             <Panel title="领域与资料">
               <div className="department-grid">
                 {entities
@@ -182,111 +374,131 @@ export function Departments({ navigate }: { navigate: Navigate }) {
           <div className="section-toolbar">
             <div className="segmented">
               <button
-                className={tab === "common" ? "active" : ""}
-                onClick={() => setTab("common")}
-              >
-                常用部门 {common.length}
-              </button>
-              <button
                 className={tab === "all" ? "active" : ""}
                 onClick={() => setTab("all")}
               >
-                全部部门 {all.length}
+                全部文件夹 {folders.length}
+              </button>
+              <button
+                className={tab === "common" ? "active" : ""}
+                onClick={() => setTab("common")}
+              >
+                常用 {pinnedCount}
               </button>
             </div>
             <input
-              aria-label="搜索部门"
-              placeholder="搜索部门…"
+              aria-label="搜索文件夹"
+              placeholder="搜索文件夹或里面的功能…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
           <div className="department-grid dept-grid">
-            {all
-              .filter(
-                (e) =>
-                  (tab === "all" || common.includes(e.id)) &&
-                  e.name.includes(search),
-              )
+            {folders
+              .filter((f) => {
+                if (tab === "common" && !isPinned(f)) return false;
+                const q = search.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  f.name.toLowerCase().includes(q) ||
+                  f.visibleKeys.some((k) =>
+                    ws.labelOf(k).toLowerCase().includes(q),
+                  )
+                );
+              })
               .map((d) => (
                 <section className="dept-card" key={d.id}>
                   <header>
-                    <button className="dept-head" onClick={() => setSelected(d.id)}>
+                    <button
+                      className="dept-head"
+                      onClick={() => setSelected(d.id)}
+                    >
                       <span className="dept-mark">
-                        {departmentMarks[d.rawName] ? (
-                          <Icon name={departmentMarks[d.rawName]} size={20} />
+                        {d.builtinKey && departmentMarks[d.builtinKey] ? (
+                          <Icon name={departmentMarks[d.builtinKey]} size={20} />
                         ) : (
                           <b>{d.name.slice(0, 1)}</b>
                         )}
                       </span>
                       <span className="dept-title">
                         <strong>{d.name}</strong>
-                        <small>{d.keys.length} 个功能</small>
+                        <small>{d.visibleKeys.length} 个功能</small>
                       </span>
                     </button>
                     <span className="dept-actions">
                       <button
-                        className={"dept-pin" + (common.includes(d.id) ? " on" : "")}
-                        title={common.includes(d.id) ? "移出常用" : "加入常用"}
-                        aria-label={common.includes(d.id) ? "移出常用" : "加入常用"}
-                        onClick={() =>
-                          setCommon(common.includes(d.id) ? common.filter((id) => id !== d.id) : [...common, d.id])
-                        }
+                        className={"dept-pin" + (isPinned(d) ? " on" : "")}
+                        title={isPinned(d) ? "移出常用" : "加入常用"}
+                        aria-label={isPinned(d) ? "移出常用" : "加入常用"}
+                        onClick={() => togglePin(d)}
                       >
-                        {common.includes(d.id) ? "★" : "☆"}
+                        {isPinned(d) ? "★" : "☆"}
                       </button>
-                      {!defaults.includes(d.id as (typeof BUILTIN_DEPARTMENTS)[number]) && (
-                        <button
-                          className="dept-pin"
-                          title="移除部门"
-                          aria-label="移除部门"
-                          onClick={() => {
-                            const entity = custom.find((e) => e.id === d.id);
-                            if (entity) perform(remove(entity));
-                          }}
-                        >
-                          ×
-                        </button>
-                      )}
+                      <button
+                        className="dept-pin"
+                        title="改名或调整功能"
+                        aria-label="编辑文件夹"
+                        onClick={() => setEditor(d)}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        className="dept-pin"
+                        title="删除文件夹"
+                        aria-label="删除文件夹"
+                        onClick={() => void confirmAndDelete(d)}
+                      >
+                        ×
+                      </button>
                     </span>
                   </header>
                   <div className="dept-features">
-                    {d.keys.map((key) => (
+                    {d.visibleKeys.map((key) => (
                       <button key={key} onClick={() => navigate(key)}>
                         <Icon name={key} size={13} />
                         {ws.labelOf(key)}
                       </button>
                     ))}
-                    {!d.keys.length && <small>还没有功能</small>}
+                    {!d.visibleKeys.length && (
+                      <button
+                        type="button"
+                        className="muted"
+                        onClick={() => setEditor(d)}
+                      >
+                        ＋ 添加功能
+                      </button>
+                    )}
                   </div>
                 </section>
               ))}
           </div>
+          {!folders.length && (
+            <Panel>
+              <Empty text="还没有文件夹，点右上角「＋ 新建文件夹」把常用小功能归类装进去。" />
+            </Panel>
+          )}
         </>
       )}
-      {form && (
-        <div className="modal-backdrop">
-          <div className="modal">
-            <header>
-              <h2>新部门</h2>
-              <button onClick={() => setForm(false)}>×</button>
-            </header>
-            <RecordForm
-              type="department"
-              defaults={{ name: "", features: [] }}
-              fields={[
-                { key: "name", label: "名称", required: true },
-                {
-                  key: "features",
-                  label: "功能 key（每行一个，如 notes、practice）",
-                  type: "lines",
-                },
-              ]}
-              onSaved={() => setForm(false)}
-              onCancel={() => setForm(false)}
-            />
-          </div>
-        </div>
+      {editor && (
+        <FolderModal
+          folder={editor}
+          onClose={() => setEditor(null)}
+          onSave={async (next) => {
+            if (editor === "new") {
+              await perform(createFolder(next.name, next.features));
+            } else {
+              await perform(saveFolder(editor, next));
+            }
+          }}
+          onDelete={
+            editor === "new"
+              ? undefined
+              : async () => {
+                  await perform(deleteFolder(editor));
+                  if (selected === editor.id) setSelected("");
+                }
+          }
+        />
       )}
     </>
   );
@@ -528,6 +740,26 @@ export function Discover({ navigate }: { navigate: Navigate }) {
     </>
   );
 }
+function formatPurgeSummary(res: PurgeTrashResponse): string {
+  if (res.purged > 0 && res.skipped.length === 0) {
+    return `已彻底删除 ${res.purged} 条记录。`;
+  }
+  if (res.purged > 0 && res.skipped.length > 0) {
+    return `已彻底删除 ${res.purged} 条，另有 ${res.skipped.length} 条因仍被有效记录引用或存在待同步编辑而保留。`;
+  }
+  if (res.skipped.length > 0) {
+    const reasons = new Set(res.skipped.map((s) => s.reason));
+    if (reasons.has("REFERENCED_BY_LIVE_RECORD")) {
+      return "无法彻底删除：该记录仍被其他有效记录引用，请先解除或删除关联记录。";
+    }
+    if (reasons.has("PENDING_EDITS")) {
+      return "无法彻底删除：该记录还有待发送的本机编辑，请等待同步后再试。";
+    }
+    return `未能删除（跳过 ${res.skipped.length} 条）。`;
+  }
+  return "回收站已空。";
+}
+
 export function Settings({
   theme,
   setTheme,
@@ -536,6 +768,7 @@ export function Settings({
   setTheme: (value: string) => void;
 }) {
   const ws = useWorkspaceConfig();
+  const { unhideBuiltinIfNeeded } = useDepartmentFolders();
   const [overview, setOverview] = useState<WorkspaceOverview>({ live: 0, deleted: 0, trash: [] });
   const pending = usePending();
   const conflicts = pending.filter(
@@ -543,20 +776,12 @@ export function Settings({
   );
   const { message } = useSyncStatus(true);
   const [trash, setTrash] = useState(false);
+  const [purgingId, setPurgingId] = useState<string | null>(null);
+  const [trashMsg, setTrashMsg] = useState("");
   const [exporting, setExporting] = useState(false);
   const [backupImporting, setBackupImporting] = useState(false);
   const [backupMsg, setBackupMsg] = useState("");
   const backupInput = useRef<HTMLInputElement>(null);
-  const [showModules, setShowModules] = useState(true);
-  const [aliasDrafts, setAliasDrafts] = useState<Record<string, string>>({});
-  const [deptDrafts, setDeptDrafts] = useState<Record<string, string>>({});
-  const [importing, setImporting] = useState(false);
-  const [importText, setImportText] = useState("");
-  const [importMsg, setImportMsg] = useState("");
-  const enabledCount = TOGGLEABLE_FEATURES.filter((k) => ws.isEnabled(k)).length;
-  const hasAnyAlias =
-    Object.keys(ws.featureAliases).length > 0 ||
-    Object.keys(ws.departmentAliases).length > 0;
   useEffect(() => {
     let active = true;
     let requested = false;
@@ -589,25 +814,49 @@ export function Settings({
       setExporting(false);
     }
   }
-  async function copyConfig() {
-    const json = ws.exportConfigJson();
-    try {
-      await navigator.clipboard.writeText(json);
-      setImportMsg("已复制工作区配置 JSON。");
-    } catch {
-      setImportText(json);
-      setImporting(true);
-      setImportMsg("已生成配置 JSON，可复制或编辑后导入。");
+  async function handleRestore(e: Entity) {
+    setTrashMsg("");
+    await perform(put(e.type, e.data, e));
+    if (e.type === "department") {
+      await perform(unhideBuiltinIfNeeded(e.id));
     }
   }
-  async function submitImport() {
-    const res = await ws.importConfigJson(importText);
-    if (res.ok) {
-      setImportMsg("配置已导入并开始跨端同步。");
-      setImporting(false);
-      setImportText("");
-    } else {
-      setImportMsg(res.error ?? "导入失败。");
+  async function handlePurgeOne(e: Entity) {
+    const label = str(
+      e,
+      "title",
+      str(e, "name", str(e, "text", str(e, "body")).slice(0, 40)),
+    );
+    if (!window.confirm(`确定彻底删除「${label || kindName[e.type] || e.type}」吗？\n彻底删除后无法恢复，并将同步从所有设备移除。`)) {
+      return;
+    }
+    setPurgingId(e.id);
+    setTrashMsg("");
+    try {
+      const res = await purgeTrash([{ entityType: e.type, entityId: e.id }]);
+      setTrashMsg(formatPurgeSummary(res));
+      setOverview(await readWorkspaceOverview(trash));
+    } catch (err) {
+      setTrashMsg(err instanceof Error ? err.message : "彻底删除失败，请检查网络同步后重试。");
+    } finally {
+      setPurgingId(null);
+    }
+  }
+  async function handleEmptyTrash() {
+    if (overview.deleted === 0) return;
+    if (!window.confirm(`确定清空回收站中的全部 ${overview.deleted} 条记录吗？\n彻底删除后无法恢复，并将同步从所有设备移除。`)) {
+      return;
+    }
+    setPurgingId("__all__");
+    setTrashMsg("");
+    try {
+      const res = await purgeTrash();
+      setTrashMsg(formatPurgeSummary(res));
+      setOverview(await readWorkspaceOverview(trash));
+    } catch (err) {
+      setTrashMsg(err instanceof Error ? err.message : "清空回收站失败，请检查网络同步后重试。");
+    } finally {
+      setPurgingId(null);
     }
   }
   return (
@@ -640,233 +889,6 @@ export function Settings({
             : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」「书摘金句」等实验功能。"}
         </p>
       </Panel>
-      <Panel
-        title="工作区与模块定制（跨端自动同步）"
-        aside={
-          <div className="ws-config-actions">
-            <span className="ws-config-count">
-              已启用 {enabledCount}/{TOGGLEABLE_FEATURES.length} 项
-              {ws.preset === "custom" ? " · 自定义" : ""}
-            </span>
-            <button type="button" onClick={() => setShowModules(!showModules)}>
-              {showModules ? "收起明细" : "展开自定义"}
-            </button>
-          </div>
-        }
-      >
-        <p className="muted-note">
-          切换预设或单独开关模块不会删除任何历史记录；修改后会自动同步到 Mac、Web 与 iPhone。模块默认保持原生命名，也可按习惯自定义别名。
-        </p>
-        <div className="ws-preset-grid">
-          {PRESET_LIST.map((p) => {
-            const active = ws.preset === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                className={"ws-preset-card" + (active ? " active" : "")}
-                onClick={() => perform(ws.applyPreset(p.id))}
-              >
-                <div className="ws-preset-head">
-                  <strong>{p.title}</strong>
-                  <small>{p.badge}</small>
-                </div>
-                <span>{p.description}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {showModules && (
-          <div className="ws-custom-sections">
-            <div className="ws-custom-group">
-              <div className="ws-custom-head">
-                <strong>功能模块开关与自定义名称</strong>
-                {hasAnyAlias && (
-                  <button
-                    type="button"
-                    className="muted"
-                    onClick={() => {
-                      setAliasDrafts({});
-                      setDeptDrafts({});
-                      perform(ws.resetAllAliases());
-                    }}
-                  >
-                    恢复全部原名
-                  </button>
-                )}
-              </div>
-              <div className="ws-module-grid">
-                {TOGGLEABLE_FEATURES.map((key) => {
-                  const f = feature(key);
-                  const isBetaMod = ws.isBetaFeature(key);
-                  const lockedByStable = isBetaMod && !ws.isBeta;
-                  const on = ws.isEnabled(key);
-                  const draft =
-                    key in aliasDrafts
-                      ? aliasDrafts[key]
-                      : ws.featureAliases[key] ?? "";
-                  return (
-                    <div
-                      key={key}
-                      className={"ws-module-row" + (on ? "" : " off")}
-                    >
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={on}
-                        disabled={lockedByStable}
-                        className={"ws-switch" + (on ? " on" : "")}
-                        onClick={() => perform(ws.toggleFeature(key))}
-                        title={
-                          lockedByStable
-                            ? "此模块目前位于测试版，切换到测试版后可启用"
-                            : on
-                              ? "点击隐藏此模块"
-                              : "点击启用此模块"
-                        }
-                      >
-                        <Icon name={key} size={14} />
-                        <span>
-                          {f.name}
-                          {isBetaMod ? " · 测试版" : ""}
-                        </span>
-                        <small>{lockedByStable ? "测试" : on ? "开" : "关"}</small>
-                      </button>
-                      <input
-                        className="ws-alias-input"
-                        maxLength={40}
-                        placeholder={`自定义名（默认：${f.name}）`}
-                        aria-label={`${f.name} 自定义显示名称`}
-                        value={draft}
-                        onChange={(e) =>
-                          setAliasDrafts((prev) => ({
-                            ...prev,
-                            [key]: e.target.value,
-                          }))
-                        }
-                        onBlur={() => {
-                          if (!(key in aliasDrafts)) return;
-                          const val = aliasDrafts[key];
-                          setAliasDrafts((prev) => {
-                            const copy = { ...prev };
-                            delete copy[key];
-                            return copy;
-                          });
-                          if (val.trim() !== (ws.featureAliases[key] ?? "")) {
-                            perform(ws.setFeatureAlias(key, val));
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            (e.currentTarget as HTMLInputElement).blur();
-                          }
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="ws-custom-group">
-              <div className="ws-custom-head">
-                <strong>内置部门显示与自定义名称</strong>
-              </div>
-              <div className="ws-module-grid">
-                {BUILTIN_DEPARTMENTS.map((name) => {
-                  const visible = ws.isDepartmentVisible(name);
-                  const draft =
-                    name in deptDrafts
-                      ? deptDrafts[name]
-                      : ws.departmentAliases[name] ?? "";
-                  return (
-                    <div
-                      key={name}
-                      className={"ws-module-row" + (visible ? "" : " off")}
-                    >
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={visible}
-                        className={"ws-switch" + (visible ? " on" : "")}
-                        onClick={() => perform(ws.toggleDepartment(name))}
-                      >
-                        <span>{name}</span>
-                        <small>{visible ? "显" : "隐"}</small>
-                      </button>
-                      <input
-                        className="ws-alias-input"
-                        maxLength={40}
-                        placeholder={`自定义部门名（默认：${name}）`}
-                        aria-label={`${name} 自定义部门名称`}
-                        value={draft}
-                        onChange={(e) =>
-                          setDeptDrafts((prev) => ({
-                            ...prev,
-                            [name]: e.target.value,
-                          }))
-                        }
-                        onBlur={() => {
-                          if (!(name in deptDrafts)) return;
-                          const val = deptDrafts[name];
-                          setDeptDrafts((prev) => {
-                            const copy = { ...prev };
-                            delete copy[name];
-                            return copy;
-                          });
-                          if (val.trim() !== (ws.departmentAliases[name] ?? "")) {
-                            perform(ws.setDepartmentAlias(name, val));
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            (e.currentTarget as HTMLInputElement).blur();
-                          }
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="ws-io-row">
-              <button type="button" onClick={() => void copyConfig()}>
-                复制工作区配置 JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setImporting(!importing);
-                  setImportMsg("");
-                }}
-              >
-                {importing ? "取消导入" : "导入配置 JSON"}
-              </button>
-              {importMsg && <small className="ws-io-msg">{importMsg}</small>}
-            </div>
-            {importing && (
-              <div className="ws-import-box">
-                <textarea
-                  rows={5}
-                  placeholder="粘贴工作区配置 JSON…"
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={!importText.trim()}
-                  onClick={() => void submitImport()}
-                >
-                  应用导入配置
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </Panel>
       <div className="columns even settings">
         <Panel title="外观与设备">
           <label className="settings-line">
@@ -897,7 +919,7 @@ export function Settings({
             </div>
           )}
           <p className="muted-note">
-            模块开关、别名与部门定制跨端自动同步；首页排版、分屏与主题保存在当前设备。
+            所有记录与部门文件夹跨端自动同步；首页排版、分屏与外观主题保存在当前设备。
           </p>
           <div className="form-actions">
             <button disabled={exporting} onClick={() => perform(download())}>
@@ -953,9 +975,21 @@ export function Settings({
         <Panel
           title="资料与回收站"
           aside={
-            <button onClick={() => setTrash(!trash)}>
-              {trash ? "收起" : "查看回收站"}
-            </button>
+            <div className="form-actions">
+              {overview.deleted > 0 && (
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={purgingId !== null}
+                  onClick={() => void handleEmptyTrash()}
+                >
+                  {purgingId === "__all__" ? "清空中…" : "清空回收站"}
+                </button>
+              )}
+              <button onClick={() => setTrash(!trash)}>
+                {trash ? "收起" : "查看回收站"}
+              </button>
+            </div>
           }
         >
           <Stats
@@ -964,22 +998,44 @@ export function Settings({
               ["已删除", String(overview.deleted)],
             ]}
           />
+          {trashMsg && <p className="muted-note">{trashMsg}</p>}
           {trash && (
             <div className="dense-list">
-              {overview.trash.map((e) => (
-                  <div key={e.id}>
-                    <span>
+              {overview.trash.length === 0 ? (
+                <Empty text="回收站是空的。" />
+              ) : (
+                overview.trash.map((e) => (
+                  <div key={e.id} className="trash-row">
+                    <span className="trash-row-text">
+                      <small className="trash-row-kind">
+                        {kindName[e.type] ?? e.type}
+                      </small>
                       {str(
                         e,
                         "title",
-                        str(e, "name", str(e, "body").slice(0, 50)),
-                      )}
+                        str(e, "name", str(e, "text", str(e, "body")).slice(0, 50)),
+                      ) || e.id.slice(0, 8)}
                     </span>
-                    <button onClick={() => perform(put(e.type, e.data, e))}>
-                      恢复
-                    </button>
+                    <div className="trash-row-actions">
+                      <button
+                        type="button"
+                        disabled={purgingId !== null}
+                        onClick={() => void handleRestore(e)}
+                      >
+                        恢复
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={purgingId !== null}
+                        onClick={() => void handlePurgeOne(e)}
+                      >
+                        {purgingId === e.id ? "删除中…" : "彻底删除"}
+                      </button>
+                    </div>
                   </div>
-                ))}
+                ))
+              )}
             </div>
           )}
         </Panel>

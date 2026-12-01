@@ -1,25 +1,30 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { Data } from "../../../packages/contracts/entities.ts";
+import type { Data, Entity } from "../../../packages/contracts/entities.ts";
 import { composeRules } from "../../../services/api/compose.ts";
 import { client } from "../../../tests/support.ts";
 import { MemoryStore, SyncService } from "../../kernel/server.ts";
 import {
   ALIASABLE_FEATURES,
   BUILTIN_DEPARTMENTS,
+  BUILTIN_DEPARTMENT_SPECS,
   TOGGLEABLE_FEATURES,
   WORKSPACE_CONFIG_ID,
   WORKSPACE_PRESETS,
+  builtinDepartmentById,
+  builtinDepartmentByKey,
   detectWorkspacePreset,
   isFeatureEnabled,
   parseAliasMap,
+  resolveDepartmentFolders,
   stringifyAliasMap,
 } from "../index.ts";
 
 const vectors = JSON.parse(readFileSync(
   new URL("../../../fixtures/workspace-config-vectors.json", import.meta.url), "utf8",
 )) as {
+  builtinDepartments: { id: string; key: string; features: string[] }[];
   presetEnabledFeatures: Record<keyof typeof WORKSPACE_PRESETS, string[]>;
   aliasCases: { raw: string | null; parsed: Record<string, string>; canonical: string | null }[];
 };
@@ -181,4 +186,31 @@ test("workspace config patch nulls clear aliases and restore defaults in the syn
   assert.equal(detectWorkspacePreset(), "council");
   assert.deepEqual((await sync.changes(c.owner, cleared.revision)).changes,
     [{ revision: reset.revision, entity: reset.entity }]);
+});
+
+test("department folders share stable IDs and defaults and resolve edits, tombstones and custom order", () => {
+  assert.deepEqual(BUILTIN_DEPARTMENT_SPECS, vectors.builtinDepartments);
+  const defaults = resolveDepartmentFolders([], []);
+  assert.deepEqual(defaults.map(({ id, name, features }) => ({ id, key: name, features })), vectors.builtinDepartments);
+  defaults[0].features.length = 0;
+  assert.deepEqual(resolveDepartmentFolders([], [])[0].features, vectors.builtinDepartments[0].features);
+
+  const [exec, finance, archive, research] = BUILTIN_DEPARTMENT_SPECS;
+  assert.equal(builtinDepartmentById(exec.id.toUpperCase()), exec);
+  assert.equal(builtinDepartmentByKey(research.key), research);
+  const record = (id: string, name: string, deleted = false, features?: string[]): Entity<"department"> => ({
+    type: "department", id, deleted, version: 2, updatedAt: "2026-12-01T00:00:00Z", data: { name, features },
+  });
+  const edited = record(exec.id, "Edited", false, ["focus", "notes"]);
+  const customA = record("a0000000-0000-4000-8000-000000000001", exec.key);
+  const customB = record("a0000000-0000-4000-8000-000000000002", "A");
+  const folders = resolveDepartmentFolders(
+    [customB, record(finance.id, finance.key, true), edited, customA, archive.id], [exec.key, research.key],
+  );
+  assert.deepEqual(folders, [
+    { id: exec.id, builtinKey: exec.key, name: "Edited", features: ["focus", "notes"], record: edited },
+    { id: customA.id, name: exec.key, features: [], record: customA },
+    { id: customB.id, name: "A", features: [], record: customB },
+  ]);
+  assert.deepEqual(resolveDepartmentFolders([], [finance.key]).map(({ id }) => id), [exec.id, archive.id, research.id]);
 });

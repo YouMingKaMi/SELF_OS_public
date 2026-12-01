@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { MemoryStore, SyncService } from "../../modules/kernel/server.ts";
-import { buildApp, developmentAuth } from "../../services/api/app.ts";
+import { buildApp, ChangeHub, developmentAuth } from "../../services/api/app.ts";
 import { composeRules } from "../../services/api/compose.ts";
 
 const token = "t".repeat(32);
@@ -165,4 +165,34 @@ test("HTTP: malformed envelopes are 400, reused operation ids are 409, cursors p
     400,
   );
   await server.close();
+});
+
+test("HTTP: purge validates the selection, requires auth and publishes only after deletion", async (t) => {
+  const sync = new SyncService(new MemoryStore(), composeRules());
+  const hub = new ChangeHub();
+  const server = buildApp(sync, developmentAuth(token, "owner"), { hub });
+  t.after(() => server.close());
+  const payload = { all: true };
+  const request = { method: "POST", url: "/v1/trash/purge" } as const;
+  assert.equal((await server.inject({ ...request, payload })).statusCode, 401);
+  const target = { entityId: randomUUID(), entityType: "department" };
+  for (const bad of [{}, { all: false }, { all: "true" }, { all: 1 }, { all: [true] }, { items: [] },
+    { items: [target], all: true }, { all: true, ownerId: "someone" },
+    { items: [{ ...target, entityType: "fake" }] }, { items: [{ ...target, entityId: "not a UUID" }] },
+    { items: [{ ...target, reason: "x" }] }, { items: Array(501).fill(target) }]) {
+    assert.equal((await server.inject({ ...request, headers, payload: bad })).statusCode, 400, JSON.stringify(bad).slice(0, 130));
+  }
+  const create = command({ name: "Trash" }, target);
+  const send = (payload: object) => server.inject({ method: "POST", url: "/v1/commands", headers, payload });
+  assert.equal((await send(create)).statusCode, 200);
+  assert.equal((await send({ ...create, data: undefined, operationId: randomUUID(), action: "delete", baseVersion: 1 })).statusCode, 200);
+  const notices: string[] = [];
+  t.after(hub.subscribe("owner", (watermark) => notices.push(watermark)));
+  const response = await server.inject({ ...request, headers, payload: { items: [target] } });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json().purgedItems, [target]);
+  assert.deepEqual(notices, [response.json().state.watermark]);
+  const empty = await server.inject({ ...request, headers, payload });
+  assert.deepEqual(empty.json(), { purged: 0, purgedItems: [], skipped: [] });
+  assert.equal(notices.length, 1);
 });

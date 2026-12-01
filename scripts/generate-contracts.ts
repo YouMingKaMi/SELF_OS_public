@@ -12,6 +12,7 @@ import { commandSchema, schema } from "../packages/contracts/entities.ts";
 import { supportingPaths } from "./api-route-contract.ts";
 import { syncScopeProperties } from "../packages/contracts/snapshot.ts";
 import { snapshotPaths, snapshotSchemas } from "./snapshot-contract.ts";
+import { maxPurgeTrashItems, purgeTrashRequestSchema, purgeTrashResponseSchema } from "../packages/contracts/trash.ts";
 import { recoveryKeys, recoveryPageSize } from "../packages/contracts/recovery.ts";
 import {
   snake,
@@ -199,6 +200,25 @@ const openapi = {
         },
       },
     },
+    "/v1/trash/purge": {
+      post: {
+        operationId: "purgeTrash",
+        summary: "Permanently remove selected tombstones or empty the trash.",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: ref("PurgeTrashRequest") } },
+        },
+        responses: {
+          200: {
+            description: "Deleted targets, skipped targets, and the new sync state when a record was removed.",
+            content: { "application/json": { schema: ref("PurgeTrashResponse") } },
+          },
+          400: error("Invalid trash selection."),
+          401: error("Missing or wrong credential."),
+          403: error("A browser session requires a same-site write request."),
+        },
+      },
+    },
     ...snapshotPaths,
   },
   components: {
@@ -208,6 +228,8 @@ const openapi = {
     },
     schemas: {
       ...snapshotSchemas,
+      PurgeTrashRequest: purgeTrashRequestSchema,
+      PurgeTrashResponse: purgeTrashResponseSchema,
       Command: {
         ...commandSchema,
         properties: {
@@ -594,6 +616,40 @@ public struct SyncSnapshotPage: Codable, Sendable, Equatable {
   public var expiresAt: String
   public var records: [Record]
   public var nextPosition: String?
+}
+
+public struct PurgeTrashTarget: Codable, Sendable, Hashable {
+  public let entityType: String
+  public let entityId: String
+
+  public init(entityType: String, entityId: String) {
+    self.entityType = entityType
+    self.entityId = entityId
+  }
+}
+
+struct PurgeTrashRequest: Encodable, Sendable {
+  static let maxItems = ${maxPurgeTrashItems}
+  let all: Bool?
+  let items: [PurgeTrashTarget]?
+
+  init(items: [PurgeTrashTarget]?) {
+    self.items = items
+    all = items == nil ? true : nil
+  }
+}
+
+public struct PurgeTrashSkipped: Codable, Sendable, Equatable {
+  public let entityType: String
+  public let entityId: String
+  public let reason: String
+}
+
+public struct PurgeTrashResponse: Codable, Sendable, Equatable {
+  public let purged: Int
+  public let skipped: [PurgeTrashSkipped]
+  public let purgedItems: [PurgeTrashTarget]
+  public let state: SyncDatasetState?
 }
 
 struct RecoveryRequest: Encodable, Sendable {

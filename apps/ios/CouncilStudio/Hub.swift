@@ -124,87 +124,132 @@ struct ShortcutEditor: View {
 
 struct DepartmentRoute: Hashable { let id: String }
 
-/// A department: built-in by name, or a custom record.
+/// A department folder: unified built-in or user-created folder.
 struct DepartmentInfo: Identifiable {
   let id: String
+  let builtinKey: String?
   let name: String
   let symbol: String
   let features: [Feature]
-  let record: Record?
+  let folder: WorkspaceRules.DepartmentFolder
 }
 
 extension Studio {
-  static let builtInDepartments = WorkspaceRules.builtinDepartments
   var departments: [DepartmentInfo] {
     let symbols = ["执行部": "bolt.horizontal", "财政部": "yensign", "档案库": "archivebox", "中科院": "atom"]
-    return Studio.builtInDepartments.filter { isDepartmentVisible($0) }.map { name in
+    return departmentFolders.map { folder in
       DepartmentInfo(
-        id: name, name: departmentName(name), symbol: symbols[name] ?? "folder",
-        features: Feature.allCases.filter { $0.department == name && isFeatureEnabled($0) }, record: nil)
+        id: folder.id,
+        builtinKey: folder.builtinKey,
+        name: folder.name,
+        symbol: folder.builtinKey.flatMap { symbols[$0] } ?? "folder",
+        features: folder.features.compactMap(Feature.init(rawValue:)).filter { isFeatureEnabled($0) },
+        folder: folder
+      )
     }
-      + all("department").map { custom in
-        DepartmentInfo(
-          id: custom.id, name: custom.title, symbol: "folder",
-          features: (custom.data["features"]?.strings ?? []).compactMap(Feature.init(rawValue:)).filter { isFeatureEnabled($0) }, record: custom)
-      }
   }
 }
 
 struct DepartmentsScreen: View {
   @Environment(Studio.self) private var studio
-  @AppStorage("studio-common-departments") private var commonStored = "执行部,财政部,档案库,中科院"
-  @State private var scope = "common"
-  @State private var form: EntityForm?
+  @AppStorage("studio-common-departments") private var commonStored =
+    "d0000000-0000-4000-8000-000000000001,d0000000-0000-4000-8000-000000000002,d0000000-0000-4000-8000-000000000003,d0000000-0000-4000-8000-000000000004"
+  @State private var scope = "all"
+  @State private var creatingFolder = false
+  @State private var editingFolder: WorkspaceRules.DepartmentFolder?
+  @State private var deletingFolder: WorkspaceRules.DepartmentFolder?
   var common: [String] { commonStored.split(separator: ",").map(String.init) }
+  func isPinned(_ d: DepartmentInfo) -> Bool {
+    common.contains(d.id) || (d.builtinKey.map { common.contains($0) } ?? false)
+  }
+  func togglePin(_ d: DepartmentInfo) {
+    let keys = Set([d.id] + (d.builtinKey.map { [$0] } ?? []))
+    var list = common.filter { !keys.contains($0) }
+    if !isPinned(d) { list.append(d.id) }
+    commonStored = list.joined(separator: ",")
+  }
   var body: some View {
     let all = studio.departments
-    let shown = scope == "common" ? all.filter { common.contains($0.id) } : all
+    let shown = scope == "common" ? all.filter(isPinned) : all
     Page {
-      ChipBar(
-        options: [("common", "常用部门 \(common.filter { id in all.contains { $0.id == id } }.count)"), ("all", "所有部门 \(all.count)")],
-        selection: $scope)
+      HStack {
+        ChipBar(
+          options: [
+            ("all", "全部文件夹 \(all.count)"),
+            ("common", "常用 \(all.filter(isPinned).count)"),
+          ],
+          selection: $scope)
+        if !studio.missingBuiltinDepartments.isEmpty {
+          Button("恢复默认") {
+            Task { await studio.restoreDefaultDepartmentFolders() }
+          }
+          .font(Ink.meta)
+          .foregroundStyle(Ink.text3)
+          .buttonStyle(.plain)
+        }
+      }
       IconGrid {
         ForEach(shown) { department in
           NavigationLink(value: DepartmentRoute(id: department.id)) {
-            DepartmentIcon(department: department, pinned: scope == "all" && common.contains(department.id))
+            DepartmentIcon(department: department, pinned: scope == "all" && isPinned(department))
           }.buttonStyle(.icon)
             .contextMenu {
-              if common.contains(department.id) {
-                Button("移出常用", systemImage: "star.slash") {
-                  commonStored = common.filter { $0 != department.id }.joined(separator: ",")
-                }
-              } else {
-                Button("加入常用", systemImage: "star") {
-                  commonStored = (common + [department.id]).joined(separator: ",")
-                }
+              Button(isPinned(department) ? "移出常用" : "加入常用", systemImage: isPinned(department) ? "star.slash" : "star") {
+                togglePin(department)
               }
-              if let record = department.record {
-                Button("编辑部门", systemImage: "pencil") { form = EntityForm(type: "department", record: record) }
+              Button("编辑文件夹", systemImage: "pencil") {
+                editingFolder = department.folder
+              }
+              Button("删除文件夹", systemImage: "trash", role: .destructive) {
+                deletingFolder = department.folder
               }
             }
         }
-        if scope == "all" {
-          Button {
-            form = EntityForm(type: "department", fields: ["name", "features"])
-          } label: {
-            AppIcon(symbol: "plus", name: "新部门", ghost: true)
-          }.buttonStyle(.icon)
-        }
+        Button {
+          creatingFolder = true
+        } label: {
+          AppIcon(symbol: "plus", name: "新建文件夹", ghost: true)
+        }.buttonStyle(.icon)
       }.padding(.top, 6)
       if shown.isEmpty {
-        Text("长按“所有部门”里的部门，加入常用。").font(Ink.meta).foregroundStyle(Ink.text3)
+        Text(scope == "common" ? "长按文件夹图标可加入常用。" : "点「新建文件夹」把常用小功能归类装进去。")
+          .font(Ink.meta).foregroundStyle(Ink.text3)
           .frame(maxWidth: .infinity).padding(.top, 24)
       }
     }
     .navigationTitle("部门").toolbarBackground(Ink.bg, for: .navigationBar)
     .navigationDestination(for: DepartmentRoute.self) { route in DepartmentDetail(id: route.id) }
-    .sheet(item: $form) { EntityFormSheet(form: $0) }
+    .sheet(isPresented: $creatingFolder) {
+      DepartmentFolderEditorSheet(folder: nil)
+    }
+    .sheet(item: $editingFolder) { folder in
+      DepartmentFolderEditorSheet(folder: folder)
+    }
+    .confirmationDialog(
+      deletingFolder.map { "确定删除文件夹「\($0.name)」吗？不会删除里面任何应用的数据。" } ?? "",
+      isPresented: Binding(
+        get: { deletingFolder != nil },
+        set: { if !$0 { deletingFolder = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      if let target = deletingFolder {
+        Button("删除文件夹", role: .destructive) {
+          deletingFolder = nil
+          Task { await studio.deleteDepartmentFolder(target) }
+        }
+      }
+      Button("取消", role: .cancel) { deletingFolder = nil }
+    }
   }
 }
 
 struct DepartmentDetail: View {
   @Environment(Studio.self) private var studio
+  @Environment(\.dismiss) private var dismiss
   let id: String
+  @State private var editing = false
+  @State private var confirmingDelete = false
   var body: some View {
     let department = studio.departments.first { $0.id == id }
     Page {
@@ -215,7 +260,12 @@ struct DepartmentDetail: View {
           }.buttonStyle(.icon)
         }
       }.padding(.top, 8)
-      if id == "中科院", !studio.all("domain").isEmpty {
+      if (department?.features ?? []).isEmpty {
+        Text("这个文件夹里还没有功能，点右上角「编辑」勾选添加。")
+          .font(Ink.meta).foregroundStyle(Ink.text3)
+          .frame(maxWidth: .infinity).padding(.top, 20)
+      }
+      if department?.builtinKey == "中科院", !studio.all("domain").isEmpty {
         SectionLabel(text: "领域")
         Card {
           VStack(spacing: 0) {
@@ -232,8 +282,41 @@ struct DepartmentDetail: View {
         }
       }
     }
-    .navigationTitle(department?.name ?? "部门").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(department?.name ?? "文件夹").navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(Ink.bg, for: .navigationBar)
+    .toolbar {
+      if department != nil {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Button("编辑") { editing = true }
+          Button(role: .destructive) {
+            confirmingDelete = true
+          } label: {
+            Image(systemName: "trash")
+          }
+          .accessibilityLabel("删除文件夹")
+        }
+      }
+    }
+    .sheet(isPresented: $editing) {
+      if let folder = department?.folder {
+        DepartmentFolderEditorSheet(folder: folder, onDeleted: { dismiss() })
+      }
+    }
+    .confirmationDialog(
+      department.map { "确定删除文件夹「\($0.name)」吗？不会删除里面任何应用的数据。" } ?? "",
+      isPresented: $confirmingDelete,
+      titleVisibility: .visible
+    ) {
+      if let folder = department?.folder {
+        Button("删除文件夹", role: .destructive) {
+          Task {
+            await studio.deleteDepartmentFolder(folder)
+            dismiss()
+          }
+        }
+      }
+      Button("取消", role: .cancel) {}
+    }
   }
 }
 
@@ -288,7 +371,7 @@ struct DepartmentIcon: View {
         // A soft top sheen, like light on lacquer.
         shape.fill(
           RadialGradient(colors: [Color.white.opacity(0.10), .clear], center: .top, startRadius: 0, endRadius: 46))
-        if let symbol = DepartmentIcon.marks[department.id] {
+        if let key = department.builtinKey, let symbol = DepartmentIcon.marks[key] {
           Image(systemName: symbol).font(.system(size: 26, weight: .light))
             .foregroundStyle(LinearGradient(colors: [.white, Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
         } else {
@@ -489,21 +572,15 @@ struct SettingsSheet: View {
         }.listRowBackground(Ink.raised)
         Section {
           NavigationLink {
-            WorkspaceConfigScreen()
+            TrashScreen()
           } label: {
-            HStack {
-              Label("工作区与模块定制", systemImage: "square.grid.2x2")
-                .foregroundStyle(Ink.text)
-              Spacer()
-              Text("\(studio.workspacePreset.title) · \(studio.enabledFeatureCount)/\(Feature.allCases.count)")
-                .font(.system(size: 13))
-                .foregroundStyle(Ink.text3)
-            }
+            Label("回收站（恢复 / 彻底删除）", systemImage: "trash")
+              .foregroundStyle(Ink.text)
           }
         } header: {
-          Text("工作区定制（跨端同步）")
+          Text("资料与回收站")
         } footer: {
-          Text("切换预设、开关功能模块或自定义名称会自动同步到 Mac、Web 与 iPhone。")
+          Text("在回收站里可恢复误删记录，也可单条彻底删除或一键清空。")
         }.listRowBackground(Ink.raised)
         Section {
           LabeledContent("状态") {

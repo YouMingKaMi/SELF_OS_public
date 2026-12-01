@@ -215,6 +215,183 @@ public actor CouncilStore {
     try database.read { db in try Self.fetchOne(db, type: type, id: id) }
   }
 
+  /// Confirmed tombstones, including rows currently overlaid by pending edits.
+  public func deletedRecords(includePending: Bool = false) throws -> [Record] {
+    try database.read { db in
+      let rows = try Self.trashRows(db, confirmed: !includePending)
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      let wholeSeconds = ISO8601DateFormatter()
+      let dates = rows.map { formatter.date(from: $0.updatedAt) ?? wholeSeconds.date(from: $0.updatedAt) }
+      let order = rows.indices.sorted { a, b in
+        let left = dates[a] ?? .distantPast
+        let right = dates[b] ?? .distantPast
+        return left != right ? left > right : rows[a].id < rows[b].id
+      }
+      return order.map { rows[$0] }
+    }
+  }
+
+  private static func trashRows(_ db: Database, confirmed: Bool) throws -> [Record] {
+    let unshadowed = confirmed ? " AND id NOT IN (SELECT id FROM shadows)" : ""
+    var rows = try EntitySchema.all.flatMap { spec in
+      try Row.fetchAll(db, sql: "SELECT * FROM \"\(spec.table)\" WHERE deleted=1" + unshadowed)
+        .map { record(spec, $0) }
+    }
+    if confirmed {
+      rows += try Data.fetchAll(db, sql: "SELECT payload FROM shadows WHERE payload IS NOT NULL")
+        .map { try decoder.decode(Record.self, from: $0) }.filter(\.deleted)
+    }
+    return rows
+  }
+
+  /// Purge this device's trash while unpaired. A purely local queued create/delete chain can be discarded.
+  public func purgeLocalTrash(
+    targets: [(entityType: String, entityId: String)]? = nil
+  ) throws -> PurgeTrashResponse {
+    let selection = try TrashRules.selection(targets)
+    return try database.write { db in
+      let selectedRows: [Record]
+      if let selection {
+        selectedRows = try selection.compactMap { item in
+          guard let spec = EntitySchema.byType[item.entityType] else { throw StoreError.unknownType }
+          return try Row.fetchOne(db, sql: """
+            SELECT * FROM "\(spec.table)" WHERE id=? COLLATE NOCASE ORDER BY id LIMIT 1
+            """, arguments: [item.entityId]).map { Self.record(spec, $0) }
+        }
+      } else {
+        selectedRows = try Self.trashRows(db, confirmed: false)
+      }
+      let rows = Dictionary(selectedRows.map { (TrashRules.key(TrashRules.target($0)), $0) },
+        uniquingKeysWith: { first, second in first.id < second.id ? first : second })
+      let chosen = selection ?? rows.keys.sorted {
+        ($0.entityType, $0.entityId) < ($1.entityType, $1.entityId)
+      }
+      let candidates = Set(chosen.filter { rows[TrashRules.key($0)]?.deleted == true }.map(TrashRules.key))
+      if candidates.isEmpty { return TrashRules.plan(chosen, rows: rows, protected: [], references: []) }
+      let pending = try Self.operations(db)
+      let operations = Dictionary(grouping: pending, by: \.entityId)
+      let batches = Dictionary(grouping: pending.filter { $0.batchId != nil }, by: { $0.batchId! })
+      let inFlightBatches = Set(batches.filter { $0.value.contains { $0.state != "queued" } }.keys)
+      let shadows = try Data.fetchAll(db, sql: "SELECT payload FROM shadows WHERE payload IS NOT NULL")
+        .map { try Self.decoder.decode(Record.self, from: $0) }
+      let shadowById = Dictionary(uniqueKeysWithValues: shadows.map { ($0.id, $0) })
+      var protected = Set<PurgeTrashTarget>()
+      for item in chosen {
+        guard let row = rows[TrashRules.key(item)], let pending = operations[row.id] else { continue }
+        let shadow = shadowById[row.id]
+        if shadow?.deleted == false || pending.contains(where: {
+          $0.state != "queued" || ($0.batchId.map(inFlightBatches.contains) ?? false)
+        }) {
+          protected.insert(TrashRules.key(item))
+        } else if shadow != nil {
+          let commands = try pending.map { try Self.decoder.decode(Command.self, from: $0.data) }
+          if commands.contains(where: { $0.writeAction != "delete" }) {
+            protected.insert(TrashRules.key(item))
+          }
+        }
+      }
+      let refs = try Self.trashReferences(db, targets: candidates, shadows: shadows, operations: pending)
+      let result = TrashRules.plan(chosen, rows: rows, protected: protected, references: refs)
+      let removedIds = Set(result.purgedItems.map(\.entityId))
+      for members in batches.values where members.contains(where: { removedIds.contains($0.entityId) }) {
+        let remaining = members.filter { !removedIds.contains($0.entityId) }
+        if remaining.count == 1, let op = remaining.first {
+          // An unsent batch can lose a locally purged member. Keep a lone sibling sendable.
+          var command = try Self.decoder.decode(Command.self, from: op.data)
+          command.action = command.writeAction
+          try db.execute(sql: "UPDATE operations SET payload=?,batch_id=NULL WHERE id=?",
+            arguments: [try Self.encoder.encode(command), op.id])
+        }
+      }
+      for item in result.purgedItems {
+        try Self.deleteTrashRow(db, item)
+        try Self.clearTrashOperations(db, item)
+      }
+      return result
+    }
+  }
+
+  private static func trashReferences(
+    _ db: Database, targets: Set<PurgeTrashTarget>, shadows: [Record], operations: [PendingOperation]
+  ) throws -> [TrashRules.Reference] {
+    let types = Set(targets.map(\.entityType))
+    var refs: [TrashRules.Reference] = []
+    for spec in EntitySchema.all {
+      for field in spec.fields {
+        guard let targetType = field.target, types.contains(targetType) else { continue }
+        let column = "\"\(field.column)\""
+        let rows = try Row.fetchCursor(db, sql: """
+          SELECT id,deleted,\(column) AS ref_id FROM "\(spec.table)" WHERE \(column) IS NOT NULL
+          """)
+        func append(_ sourceId: String, _ deleted: Bool, _ targetId: String) {
+          let target = PurgeTrashTarget(entityType: targetType, entityId: targetId)
+          if targets.contains(TrashRules.key(target)) {
+            refs.append(.init(source: .init(entityType: spec.type, entityId: sourceId),
+              target: target, deleted: deleted))
+          }
+        }
+        while let row = try rows.next() { append(row["id"], row["deleted"], row["ref_id"]) }
+        for shadow in shadows where shadow.type == spec.type {
+          if let ref = shadow.data[field.name]?.stringValue { append(shadow.id, shadow.deleted, ref) }
+        }
+      }
+    }
+    for op in operations {
+      let command = try decoder.decode(Command.self, from: op.data)
+      let source = PurgeTrashTarget(entityType: op.entityType, entityId: op.entityId)
+      for field in EntitySchema.byType[op.entityType]?.fields ?? [] {
+        guard let type = field.target, let id = command.data?[field.name]?.stringValue else { continue }
+        let target = PurgeTrashTarget(entityType: type, entityId: id)
+        if targets.contains(TrashRules.key(target)) {
+          let row = try fetchOne(db, type: op.entityType, id: op.entityId)
+          refs.append(.init(source: source, target: target, deleted: row?.deleted == true))
+        }
+      }
+    }
+    return refs
+  }
+
+  private static func deleteTrashRow(_ db: Database, _ item: PurgeTrashTarget) throws {
+    guard let spec = EntitySchema.byType[item.entityType] else { throw StoreError.unknownType }
+    try db.execute(sql: "DELETE FROM \"\(spec.table)\" WHERE id=? AND deleted=1", arguments: [item.entityId])
+  }
+
+  private static func clearTrashOperations(_ db: Database, _ item: PurgeTrashTarget) throws {
+    try db.execute(sql: "DELETE FROM operations WHERE entity_id=? AND entity_type=?",
+      arguments: [item.entityId, item.entityType])
+    try db.execute(sql: "DELETE FROM shadows WHERE id=? AND type=?", arguments: [item.entityId, item.entityType])
+    try db.execute(sql: "DELETE FROM recovery_drafts WHERE id=?", arguments: [item.entityId])
+  }
+
+  /// Apply an authoritative result while the coordinator owns the sync slot.
+  func applyTrashPurge(_ items: [PurgeTrashTarget]) throws {
+    try database.write { db in
+      let operations = Dictionary(grouping: try Self.operations(db), by: \.entityId)
+      for item in items {
+        let pending = operations[item.entityId] ?? []
+        if try pending.allSatisfy({
+          guard $0.batchId == nil, $0.entityType == item.entityType else { return false }
+          return try Self.decoder.decode(Command.self, from: $0.data).writeAction == "delete"
+        }) {
+          try Self.clearTrashOperations(db, item)
+        } else {
+          // Keep later edits intact when their confirmed base is removed.
+          if let row = try Self.fetchOne(db, type: item.entityType, id: item.entityId) {
+            try db.execute(sql: "INSERT OR IGNORE INTO recovery_drafts VALUES(?,?)",
+              arguments: [item.entityId, try Self.encoder.encode(row)])
+          }
+          if let payload = try Data.fetchOne(db, sql: "SELECT payload FROM shadows WHERE id=? AND type=?",
+            arguments: [item.entityId, item.entityType]), try Self.decoder.decode(Record.self, from: payload).deleted {
+            try db.execute(sql: "UPDATE shadows SET payload=NULL WHERE id=? AND type=?",
+              arguments: [item.entityId, item.entityType])
+          }
+        }
+        try Self.deleteTrashRow(db, item)
+      }
+    }
+  }
+
   /// Emits the current result, then again whenever the queried table changes. Other tables are ignored.
   public nonisolated func observe(_ query: Query) -> AsyncThrowingStream<[Record], Error> {
     stream(ValueObservation.tracking { db in try Self.fetch(db, query) })
@@ -815,7 +992,7 @@ public actor CouncilStore {
   public enum StoreError: LocalizedError, Equatable {
     case unresolvedConflict, alreadySending, laterEdits, unknownType
     case recordRemoved, editChanged, invalidBatch
-    case invalidTransfer, transferTooLong
+    case invalidTransfer, transferTooLong, invalidTrashSelection
     case missingTask, inactiveTask, blockedTask
     case unknownField(String)
     public var errorDescription: String? {
@@ -828,6 +1005,7 @@ public actor CouncilStore {
       case .editChanged: return "另一台设备改过相同字段。请先对照当前版本，草稿仍保留。"
       case .unknownField(let name): return "未知字段：" + name
       case .invalidBatch: return "同一批修改需包含不同记录，且总数不能超限。"
+      case .invalidTrashSelection: return "INVALID_TRASH_SELECTION"
       case .invalidTransfer: return "INVALID_TRANSFER"
       case .transferTooLong: return "TRANSFER_TOO_LONG"
       case .missingTask: return "这项任务已不存在。"

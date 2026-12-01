@@ -14,6 +14,69 @@ public enum WorkspaceRules {
   public static let aliasableFeatures = aliasableCore + toggleableFeatures
   public static let builtinDepartments = ["执行部", "财政部", "档案库", "中科院"]
 
+  public struct BuiltinDepartmentSpec: Sendable, Equatable {
+    public let id: String
+    public let key: String
+    public let features: [String]
+  }
+
+  public static let builtinDepartmentSpecs = [
+    BuiltinDepartmentSpec(id: "d0000000-0000-4000-8000-000000000001", key: "执行部",
+      features: ["focus", "schedule", "practice", "tasks", "achievements", "ideas", "reading", "checklists"]),
+    BuiltinDepartmentSpec(id: "d0000000-0000-4000-8000-000000000002", key: "财政部",
+      features: ["expenses", "treasury", "freedom"]),
+    BuiltinDepartmentSpec(id: "d0000000-0000-4000-8000-000000000003", key: "档案库",
+      features: ["chronicle", "memoir", "excerpts", "storage", "raw", "monthly", "metrics", "days", "thoughts", "habits"]),
+    BuiltinDepartmentSpec(id: "d0000000-0000-4000-8000-000000000004", key: "中科院",
+      features: ["notes"]),
+  ]
+
+  public struct DepartmentFolder: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let builtinKey: String?
+    public let name: String
+    public let features: [String]
+    public let record: Record?
+  }
+
+  public static func builtinDepartmentById(_ id: String) -> BuiltinDepartmentSpec? {
+    builtinDepartmentSpecs.first { $0.id == id.lowercased() }
+  }
+
+  public static func builtinDepartmentByKey(_ key: String) -> BuiltinDepartmentSpec? {
+    builtinDepartmentSpecs.first { $0.key == key }
+  }
+
+  public static func resolveDepartmentFolders(
+    departments: [Record], hiddenDepartments: [String], deletedDepartmentIds: [String] = []
+  ) -> [DepartmentFolder] {
+    var live: [String: Record] = [:]
+    var deleted = Set(deletedDepartmentIds.map { $0.lowercased() })
+    for record in departments where record.type == "department" {
+      if record.deleted { deleted.insert(record.id.lowercased()) }
+      else { live[record.id.lowercased()] = record }
+    }
+    var folders: [DepartmentFolder] = []
+    for spec in builtinDepartmentSpecs {
+      if let record = live.removeValue(forKey: spec.id) {
+        folders.append(folder(record, id: spec.id, builtinKey: spec.key))
+      } else if !deleted.contains(spec.id) && !hiddenDepartments.contains(spec.key) {
+        folders.append(DepartmentFolder(id: spec.id, builtinKey: spec.key, name: spec.key,
+          features: spec.features, record: nil))
+      }
+    }
+    for id in live.keys.sorted() {
+      let record = live[id]!
+      folders.append(folder(record, id: record.id, builtinKey: nil))
+    }
+    return folders
+  }
+
+  private static func folder(_ record: Record, id: String, builtinKey: String?) -> DepartmentFolder {
+    DepartmentFolder(id: id, builtinKey: builtinKey, name: record.data["name"]?.stringValue ?? "",
+      features: record.data["features"]?.stringsValue ?? [], record: record)
+  }
+
   public enum Preset: String, CaseIterable, Sendable {
     case council, standard, minimal, custom
   }

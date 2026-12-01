@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Caller, IdentityService, SyncService } from "../../modules/kernel/server.ts";
 import { commandBatchSchema, type CommandBatch } from "../../packages/contracts/command-batch.ts";
 import { recoveryRequestSchema, type RecoveryRequest } from "../../packages/contracts/recovery.ts";
+import { purgeTrashRequestSchema, type PurgeTrashRequest } from "../../packages/contracts/trash.ts";
 import type { QuoteService } from "./quotes.ts";
 import {
   commandSchema,
@@ -206,6 +207,19 @@ export function buildApp(
       return receipt;
     },
   );
+  app.post<{ Body: PurgeTrashRequest }>("/v1/trash/purge", {
+    schema: { headers: deviceHeader, body: purgeTrashRequestSchema },
+    async preValidation(req) {
+      // The validator can coerce booleans. Purge-all requires an explicit JSON true.
+      if (req.body && Object.hasOwn(req.body, "all") && typeof req.body.all !== "boolean")
+        throw new Error("INVALID_TRASH_SELECTION");
+    },
+  }, async (req) => {
+    const { owner } = caller(req);
+    const result = await sync.purgeTrash(owner, req.body);
+    if (result.state) hub.publish(owner, result.state.watermark);
+    return result;
+  });
   app.get<{ Querystring: { cursor?: string; limit?: number } & Partial<SyncScope> }>(
     "/v1/changes",
     {

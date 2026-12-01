@@ -9,6 +9,8 @@ import {
   type Receipt,
 } from "../../../packages/contracts/entities.ts";
 import type { EntitySpec } from "../../../packages/contracts/fields.ts";
+import type { PurgeTrashRequest } from "../../../packages/contracts/trash.ts";
+import { trashSelection } from "../../../packages/contracts/trash-order.ts";
 import { legacyPut } from "../../../packages/contracts/edit.ts";
 import { normalize } from "../domain/normalize.ts";
 import type { EntityRule, Rules, Store, Transaction } from "./ports.ts";
@@ -104,7 +106,7 @@ export class SyncService {
         let revision = BigInt(prior.revision) - BigInt(commands.length - 1);
         for (const command of commands) {
           const entity = await tx.get(command.entityType, command.entityId);
-          if (!entity) throw new Error("Missing entity for stored batch receipt");
+          if (!entity) return { outcome: "conflict", entityId: command.entityId, current: null };
           effects.push({ outcome: "accepted", entity, revision: String(revision++) });
         }
         return { outcome: "accepted", effects };
@@ -214,6 +216,10 @@ export class SyncService {
       nextCursor: changes.at(-1)?.revision ?? cursor,
       hasMore: rows.length > size,
     };
+  }
+
+  purgeTrash(owner: string, request: PurgeTrashRequest) {
+    return this.store.purgeTrash(owner, trashSelection(request));
   }
 
   state(owner: string) {

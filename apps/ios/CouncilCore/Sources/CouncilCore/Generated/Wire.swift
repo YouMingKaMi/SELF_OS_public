@@ -126,6 +126,40 @@ public struct SyncSnapshotPage: Codable, Sendable, Equatable {
   public var nextPosition: String?
 }
 
+public struct PurgeTrashTarget: Codable, Sendable, Hashable {
+  public let entityType: String
+  public let entityId: String
+
+  public init(entityType: String, entityId: String) {
+    self.entityType = entityType
+    self.entityId = entityId
+  }
+}
+
+struct PurgeTrashRequest: Encodable, Sendable {
+  static let maxItems = 500
+  let all: Bool?
+  let items: [PurgeTrashTarget]?
+
+  init(items: [PurgeTrashTarget]?) {
+    self.items = items
+    all = items == nil ? true : nil
+  }
+}
+
+public struct PurgeTrashSkipped: Codable, Sendable, Equatable {
+  public let entityType: String
+  public let entityId: String
+  public let reason: String
+}
+
+public struct PurgeTrashResponse: Codable, Sendable, Equatable {
+  public let purged: Int
+  public let skipped: [PurgeTrashSkipped]
+  public let purgedItems: [PurgeTrashTarget]
+  public let state: SyncDatasetState?
+}
+
 struct RecoveryRequest: Encodable, Sendable {
   static let pageSize = 10
   static let businessKeyTypes: Set<String> = ["budget", "metricLog", "habitLog", "checklistRun"]

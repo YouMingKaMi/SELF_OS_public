@@ -9,10 +9,12 @@ import type {
 } from "../../../../packages/contracts/entities.ts";
 import { hasFieldConflict } from "../../../../packages/contracts/edit.ts";
 import type { BatchReceipt } from "../../../../packages/contracts/command-batch.ts";
+import type { PurgeTrashRequest, PurgeTrashResponse, PurgeTrashTarget } from "../../../../packages/contracts/trash.ts";
+import { trashSelection } from "../../../../packages/contracts/trash-order.ts";
 import type { SyncScope } from "../../../../packages/contracts/snapshot.ts";
 import { claimWrite, commitLocalWrites, makeBatch, queueBatch, saveBatchResult, settleBatch, type LocalWrite } from "./command-batch.ts";
-import { database, project, type Pending } from "./db.ts";
-import { checkSyncScope, prepareSync, requireKnownType, ScopeChanged, UpgradeRequired } from "./recovery.ts";
+import { database, project, purgeConfirmedTrash, type Pending } from "./db.ts";
+import { checkSyncScope, prepareSync, recoveryReview, requireKnownType, ScopeChanged, UpgradeRequired } from "./recovery.ts";
 import { apply, emit, ready, type Change } from "./store.ts";
 import { planJournalTransfer, type TextSelection } from "./journal-transfer.ts";
 import { isLocalMode } from "./local-mode.ts";
@@ -226,6 +228,50 @@ async function request(path: string, device: string, body?: unknown) {
   return response;
 }
 
+async function deviceId() {
+  const db = await database;
+  const previous = await db.get("meta", "device");
+  if (previous) return previous;
+  const device = crypto.randomUUID();
+  await db.put("meta", device, "device");
+  return device;
+}
+
+const syncLock = "council-next-v2-sync";
+export async function purgeTrash(targets?: PurgeTrashTarget[]): Promise<PurgeTrashResponse> {
+  const payload: PurgeTrashRequest = targets === undefined ? { all: true } : { items: targets };
+  const selection = trashSelection(payload);
+  await ready;
+  if (isLocalMode()) {
+    const { result, dropped, removed } = await purgeConfirmedTrash({ local: true, selection });
+    if (result.purged) apply({ dropped, pendingDelta: removed.length ? { removed } : undefined });
+    return result;
+  }
+
+  // Serialize with sync across tabs so an older reply cannot repopulate a purged row.
+  const result = await navigator.locks.request(syncLock, async () => {
+    const response = await request("/v1/trash/purge", await deviceId(), payload);
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error ?? "TRASH_PURGE_FAILED");
+    const result = body as PurgeTrashResponse;
+    if (!result.purged) return result;
+    try {
+      const { dropped, removed, entries } = await purgeConfirmedTrash({
+        local: false, purgedItems: result.purgedItems, review: recoveryReview,
+      });
+      apply({ dropped, pendingDelta: removed.length || entries.length ? { removed, entries } : undefined });
+      if (!dropped.length && !removed.length && !entries.length) emit(["entities"]);
+    } catch (error) {
+      // Queue behind this lock if the local cleanup failed after the server committed.
+      void synchronize();
+      throw error;
+    }
+    return result;
+  });
+  if (result.purged) await synchronize();
+  return result;
+}
+
 /** Send the outbox in order. Returns whether anything is left waiting for the user. */
 async function push(device: string, scope?: SyncScope) {
   const db = await database;
@@ -337,7 +383,7 @@ export function synchronize(): Promise<void> {
     return running;
   }
   const run = navigator.locks
-    .request("council-next-v2-sync", async () => {
+    .request(syncLock, async () => {
       await ready;
       if (!navigator.onLine) {
         setStatus("offline");
@@ -345,12 +391,7 @@ export function synchronize(): Promise<void> {
       }
       if (status.state !== "synced") setStatus("connecting");
       try {
-        const db = await database;
-        let device = await db.get("meta", "device");
-        if (!device) {
-          device = crypto.randomUUID();
-          await db.put("meta", device, "device");
-        }
+        const device = await deviceId();
         // A restore can begin after preflight. Refetch scope once and restart safely.
         for (let attempt = 0; ; attempt++) {
           try {

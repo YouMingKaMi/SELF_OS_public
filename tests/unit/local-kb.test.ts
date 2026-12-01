@@ -39,7 +39,7 @@ function page(nextCursor: string, changes: Changes["changes"] = [], hasMore = fa
 }
 
 type Handler = (url: URL, init: RequestInit) => Response | Promise<Response>;
-function mockReadOnly(handler: Handler): typeof fetch {
+function mockReadOnly(handler: Handler, syncState?: Handler): typeof fetch {
   return async (input, init = {}) => {
     const url = new URL(String(input));
     const headers = new Headers(init.headers);
@@ -51,11 +51,14 @@ function mockReadOnly(handler: Handler): typeof fetch {
       assert.deepEqual(Object.keys(JSON.parse(String(init.body))), ["code"]);
     } else {
       assert.equal(init.method, "GET");
-      assert.equal(url.pathname, "/v1/changes");
-      assert.deepEqual([...url.searchParams.keys()], ["cursor", "limit"]);
-      assert.equal(url.searchParams.get("limit"), "500");
+      assert.ok(["/v1/sync-state", "/v1/changes"].includes(url.pathname));
       assert.equal(headers.get("authorization"), `Bearer ${credential}`);
       assert.equal(headers.get("x-device-id"), device.id);
+      if (url.pathname === "/v1/sync-state") return syncState
+        ? syncState(url, init) : new Response(null, { status: 404 });
+      assert.equal(url.searchParams.get("limit"), "500");
+      assert.deepEqual([...url.searchParams.keys()], syncState
+        ? ["cursor", "limit", "datasetId", "generation"] : ["cursor", "limit"]);
     }
     return handler(url, init);
   };
@@ -420,4 +423,33 @@ test("CLI routes commands and options with isolated home and a stubbed fetch", a
   assert.equal(await run("sync", "--no-sync"), 2);
   assert.equal(await run("list", "finance", "--limit", "0"), 2);
   assert.deepEqual(calls, ["POST /v1/pair", "GET /v1/changes"]);
+});
+
+test("a generation mismatch drops staged pages and replays scoped heads without the purged row", async (t) => {
+  const dir = home(t);
+  await pair(dir);
+  const datasetId = uuid(201);
+  const old = uuid(202), next = uuid(203);
+  const kept = entity("document", 12, { title: "Kept", kind: "note", body: "Content" });
+  let stateReads = 0;
+  const requests: [string | null, string | null][] = [];
+  const fetch = mockReadOnly((url) => {
+    const generation = url.searchParams.get("generation");
+    const cursor = url.searchParams.get("cursor");
+    requests.push([generation, cursor]);
+    assert.equal(url.searchParams.get("datasetId"), datasetId);
+    if (generation === old && cursor === "0")
+      return page("7", [{ revision: "7", entity: thought }], true);
+    if (generation === old)
+      return Response.json({ error: "GENERATION_MISMATCH" }, { status: 409 });
+    assert.equal(cursor, "0");
+    return page("9", [{ revision: "9", entity: kept }]);
+  }, () => Response.json({
+    datasetId, generation: stateReads++ === 0 ? old : next, watermark: "9", scopeRequired: true,
+  }));
+  const result = await syncCache(dir, { fetch });
+  assert.deepEqual(requests, [[old, "0"], [old, "7"], [next, "0"]]);
+  assert.deepEqual(result.entities, [kept]);
+  assert.deepEqual(result.scope, { datasetId, generation: next });
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "cache.json"), "utf8")), result);
 });

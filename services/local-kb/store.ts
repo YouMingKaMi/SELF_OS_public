@@ -11,6 +11,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { entityTypes, type AnyEntity, type Changes } from "../../packages/contracts/entities.ts";
 
+import type { SyncScope } from "../../packages/contracts/snapshot.ts";
+
 type Auth = {
   endpoint: string;
   deviceId: string;
@@ -19,6 +21,7 @@ type Auth = {
 };
 type Cache = {
   cursor: string;
+  scope?: SyncScope;
   syncedAt: string;
   entities: AnyEntity[];
 };
@@ -67,6 +70,13 @@ function isCursor(value: unknown): value is string {
   return typeof value === "string" && /^[0-9]{1,18}$/.test(value);
 }
 
+function syncScope(value: unknown): SyncScope | undefined {
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  if (!record(value) || typeof value.datasetId !== "string" || !uuid.test(value.datasetId) ||
+      typeof value.generation !== "string" || !uuid.test(value.generation)) return undefined;
+  return { datasetId: value.datasetId, generation: value.generation };
+}
+
 function readCache(raw: string | undefined): Cache | undefined {
   if (raw === undefined) return undefined;
   const error = "本地知识库缓存格式无效。";
@@ -75,7 +85,9 @@ function readCache(raw: string | undefined): Cache | undefined {
     !Array.isArray(cache.entities) || !cache.entities.every(isEntity)) {
     throw new Error(error);
   }
-  return { cursor: cache.cursor, syncedAt: cache.syncedAt, entities: cache.entities };
+  const scope = syncScope(cache.scope);
+  if (cache.scope !== undefined && !scope) throw new Error(error);
+  return { cursor: cache.cursor, ...(scope && { scope }), syncedAt: cache.syncedAt, entities: cache.entities };
 }
 
 function endpointUrl(endpoint: string): string {
@@ -227,6 +239,14 @@ async function changesPage(response: Response, cursor: string): Promise<Changes>
   return { changes, nextCursor: page.nextCursor, hasMore: page.hasMore };
 }
 
+function checkSyncResponse(response: Response) {
+  if (response.status === 401 || response.status === 403)
+    throw new Error("配对凭证不可用，请重新配对。");
+  if (response.status >= 500)
+    throw new Unavailable(`SELF OS 暂不可用（HTTP ${response.status}）。`);
+  if (!response.ok) throw new Error(`同步失败（HTTP ${response.status}）。`);
+}
+
 export async function syncCache(home?: string, options: FetchOptions = {}): Promise<Cache> {
   const dir = stateHome(home);
   const authPath = join(dir, "auth.json");
@@ -238,30 +258,44 @@ export async function syncCache(home?: string, options: FetchOptions = {}): Prom
   let cursor = cached?.cursor ?? "0";
   const entities = new Map(cached?.entities.filter((entity) => !entity.deleted)
     .map((entity) => [entity.id, entity]));
-  let reset = false;
+  const init = {
+    method: "GET",
+    headers: { authorization: `Bearer ${auth.credential}`, "x-device-id": auth.deviceId },
+  };
+  const readState = async () => {
+    const response = await request(auth.endpoint + "/v1/sync-state", init, options);
+    if (response.status === 404) return undefined; // Older v1 servers.
+    checkSyncResponse(response);
+    const error = "SELF OS 返回的同步状态无效。";
+    const state = await responseJson(response, error);
+    const scope = syncScope(state);
+    if (!scope || !record(state) || !isCursor(state.watermark)) throw new Error(error);
+    return { scope, watermark: state.watermark };
+  };
+  const resetView = () => {
+    cursor = "0";
+    entities.clear();
+  };
+  let state = await readState();
+  if (state && (cached?.scope?.datasetId !== state.scope.datasetId ||
+      cached.scope.generation !== state.scope.generation || BigInt(cursor) > BigInt(state.watermark)))
+    resetView();
 
+  let reset = false;
   for (;;) {
-    const response = await request(auth.endpoint + `/v1/changes?cursor=${cursor}&limit=500`, {
-      method: "GET",
-      headers: {
-        authorization: `Bearer ${auth.credential}`,
-        "x-device-id": auth.deviceId,
-      },
-    }, options);
-    if (response.status === 410) {
+    const params = new URLSearchParams({ cursor, limit: "500", ...state?.scope });
+    const response = await request(auth.endpoint + "/v1/changes?" + params, init, options);
+    const failure = response.status === 409 ? await response.json().catch(() => null) : null;
+    if (response.status === 410 || (failure && [
+      "GENERATION_MISMATCH", "DATASET_MISMATCH", "CURSOR_AHEAD", "SYNC_UPGRADE_REQUIRED",
+    ].includes(failure.error))) {
       if (reset) throw new Error("同步游标重置失败。");
-      cursor = "0";
-      entities.clear();
+      resetView();
       reset = true;
+      if (response.status === 409) state = await readState();
       continue;
     }
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("配对凭证不可用，请重新配对。");
-    }
-    if (response.status >= 500) {
-      throw new Unavailable(`SELF OS 暂不可用（HTTP ${response.status}）。`);
-    }
-    if (!response.ok) throw new Error(`同步失败（HTTP ${response.status}）。`);
+    checkSyncResponse(response);
     const page = await changesPage(response, cursor);
     for (const { entity } of page.changes) {
       if (entity.deleted) entities.delete(entity.id);
@@ -271,7 +305,7 @@ export async function syncCache(home?: string, options: FetchOptions = {}): Prom
     if (!page.hasMore) break;
   }
 
-  const result = { cursor, syncedAt: new Date().toISOString(), entities: [...entities.values()] };
+  const result = { cursor, ...(state && { scope: state.scope }), syncedAt: new Date().toISOString(), entities: [...entities.values()] };
   atomicWrite(dir, "cache.json", result, () => {
     if (optionalFile(authPath) !== rawAuth || optionalFile(cachePath) !== rawCache) {
       throw new Error("本地知识库已由另一进程更新，请重试。");
