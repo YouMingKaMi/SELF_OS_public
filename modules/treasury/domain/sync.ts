@@ -275,7 +275,7 @@ export function planTreasurySync(input: {
     if (!assetId) {
       assetId = takeId();
       const coin = catalogCoin(symbol, category);
-      const name = holding.name || coin?.name || symbol;
+      const name = holding.name || symbol;
       response.createdAssets.push({ id: assetId, symbol, name, ...(quoteId ? { quoteId } : {}) });
       writes.push({ type: "asset", id: assetId, data: {
         symbol, name, kind: category,

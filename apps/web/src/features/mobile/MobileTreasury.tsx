@@ -1832,7 +1832,7 @@ function AssetSearchSheet({
 
   async function addMatch(match: QuoteMatch) {
     const id = await put("asset", {
-      name: match.name,
+      name: match.kind === "crypto" && match.symbol.trim() ? match.symbol.trim().toUpperCase() : match.name,
       symbol: match.symbol,
       kind: match.kind,
       quoteId: match.quoteId,
@@ -2416,11 +2416,15 @@ function HoldingFormSheet({
             onChange={(e) => setAssetId(e.target.value)}
           >
             <option value="">请选择</option>
-            {assets.map((a) => (
-              <option key={a.id} value={a.id}>
-                {str(a, "name")} {str(a, "symbol")}
-              </option>
-            ))}
+            {assets.map((a) => {
+              const name = str(a, "name").trim();
+              const sym = str(a, "symbol").trim();
+              return (
+                <option key={a.id} value={a.id}>
+                  {sym && sym.toLowerCase() !== name.toLowerCase() ? `${name} ${sym}` : name}
+                </option>
+              );
+            })}
           </select>
         </div>
         <div className="mk-form-row">

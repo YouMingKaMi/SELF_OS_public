@@ -503,7 +503,11 @@ struct HoldingSheet: View {
           }
           Picker("标的", selection: $assetId) {
             Text("选择").tag(String?.none)
-            ForEach(assets) { Text($0.title + " " + $0.text("symbol")).tag(Optional($0.id)) }
+            ForEach(assets) { asset in
+              let sym = asset.text("symbol").trimmingCharacters(in: .whitespacesAndNewlines)
+              let label = !sym.isEmpty && sym.lowercased() != asset.title.lowercased() ? asset.title + " " + sym : asset.title
+              Text(label).tag(Optional(asset.id))
+            }
           }
         }.listRowBackground(Ink.raised)
         Section {
@@ -580,10 +584,13 @@ struct AssetSearchSheet: View {
               let added = existing.contains(match.quoteId)
               Button {
                 Task {
+                  let displayName = match.kind == "crypto" && !match.symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? match.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    : match.name
                   _ = await studio.save(
                     "asset",
                     [
-                      "name": .string(match.name), "symbol": .string(match.symbol), "kind": .string(match.kind),
+                      "name": .string(displayName), "symbol": .string(match.symbol), "kind": .string(match.kind),
                       "quoteId": .string(match.quoteId), "currency": .string(match.currency),
                       "order": .number(Double(studio.all("asset").count)),
                     ])

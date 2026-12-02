@@ -14,10 +14,11 @@ type SelfOsDevice = { endpoint: string; deviceId: string; deviceName: string; cr
 type Account = {
   id: string; provider: "okx" | "binance"; enabled: boolean;
   walletId?: string; walletName: string; apiKey: string; secretKey: string; passphrase?: string;
+  reason?: string;
   baseUrl?: string; proxy?: string; zeroMissing?: boolean; minDeltaCny?: string; minValueUsd?: string; includeTradingEquity?: boolean;
 };
 type Config = {
-  selfos?: SelfOsDevice; proxy?: string; minDeltaCny?: string; minValueUsd?: string; accounts: Account[];
+  selfos?: SelfOsDevice; proxy?: string; minDeltaCny?: string; minValueUsd?: string; reason?: string; accounts: Account[];
 };
 
 const template: Config = {
@@ -52,6 +53,8 @@ const isOptional = (value: unknown, type: "boolean" | "string") =>
   value === undefined || typeof value === type;
 const validDecimal = (value: unknown) =>
   value === undefined || (typeof value === "string" && decimal.test(value));
+const validReason = (value: unknown) =>
+  value === undefined || (typeof value === "string" && Array.from(value).length <= 200);
 
 function parseConfig(value: unknown): Config {
   const config = jsonRecord(value);
@@ -59,6 +62,7 @@ function parseConfig(value: unknown): Config {
     throw new CliError("config.json 的 accounts、proxy 或 minDeltaCny 格式无效");
 
   if (!validDecimal(config.minValueUsd)) throw new CliError("config.json 的 minValueUsd 格式无效");
+  if (!validReason(config.reason)) throw new CliError("config.json 的 reason 格式无效");
 
   const seen = new Set<string>();
   for (const raw of config.accounts) {
@@ -74,6 +78,7 @@ function parseConfig(value: unknown): Config {
         !isOptional(account.includeTradingEquity, "boolean") || !validDecimal(account.minDeltaCny))
       throw new CliError("config.json 包含无效账户或重复账户 ID");
     if (!validDecimal(account.minValueUsd)) throw new CliError("config.json 的账户 minValueUsd 格式无效");
+    if (!validReason(account.reason)) throw new CliError("config.json 的账户 reason 格式无效");
     seen.add(account.id);
   }
   if (config.selfos !== undefined) {
@@ -284,6 +289,7 @@ export async function runTreasuryCli(
         }
         const payload: TreasurySyncRequest = {
           walletId: account.walletId, walletName: account.walletName, category: "crypto", at,
+          reason: account.reason ?? config.reason ?? "",
           minDeltaCny: account.minDeltaCny ?? config.minDeltaCny ?? treasurySyncDefaults.minDeltaCny,
           zeroMissing: !missingSource && (account.zeroMissing ?? treasurySyncDefaults.zeroMissing),
           holdings, dryRun,

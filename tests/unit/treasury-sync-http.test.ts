@@ -64,8 +64,10 @@ test("treasury API previews quote-enriched writes, commits and notifies the owne
   });
   const { app, post, changes, otherOwnerChanges, sync } = setup(quoteService);
   t.after(() => app.close());
-  const payload = { ...sample, holdings: [...sample.holdings, { symbol: "shib", quantity: "1" }] };
+  const payload = { ...sample, reason: "", holdings: [...sample.holdings, { symbol: "shib", quantity: "1" }] };
   const preview = (await post({ ...payload, dryRun: true })).json<TreasurySyncResponse>();
+  assert.deepEqual(preview.createdAssets.map(({ symbol, name, quoteId }) => [symbol, name, quoteId]),
+    [["BTC", "BTC", "coingecko:bitcoin"]]);
   assert.equal(preview.applied[0].priceCny, "100000");
   assert.equal(preview.skipped[0].reason, "DUST_NEW_ASSET");
   assert.equal(preview.applied[0].entryId, undefined);
@@ -80,7 +82,9 @@ test("treasury API previews quote-enriched writes, commits and notifies the owne
   assert.deepEqual(otherOwnerChanges, []);
   const changed = await sync.changes(owner);
   assert.deepEqual(changed.changes.map(({ entity }) => entity.type), ["wallet", "asset", "walletEntry"]);
+  assert.equal(changed.changes[1].entity.data.name, "BTC");
   assert.equal(changed.changes[2].entity.id, result.applied[0].entryId);
+  assert.equal(changed.changes[2].entity.data.reason, "");
   assert.equal(changed.changes[2].entity.data.unitPrice, "100000");
   const again = (await post(payload)).json<TreasurySyncResponse>();
   assert.equal(again.wallet.id, result.wallet.id);
@@ -93,7 +97,10 @@ test("treasury API previews quote-enriched writes, commits and notifies the owne
 
   const closed = await post({ walletId: result.wallet.id, at: second, holdings: [] });
   assert.equal(closed.statusCode, 200, closed.body);
-  assert.equal(closed.json<TreasurySyncResponse>().applied[0].zeroed, true);
+  const zeroed = closed.json<TreasurySyncResponse>().applied[0];
+  assert.equal(zeroed.zeroed, true);
+  const entries = await sync.readLive(owner, ["walletEntry"]);
+  assert.equal(entries.rows.find(({ id }) => id === zeroed.entryId)?.data.reason, "自动同步");
   assert.deepEqual(changes, ["3", "4"]);
   const stale = await post(payload);
   assert.deepEqual([stale.statusCode, stale.json()], [409, { error: "STALE_TREASURY_SNAPSHOT" }]);

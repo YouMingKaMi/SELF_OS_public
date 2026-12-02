@@ -60,9 +60,9 @@ test("planner filters sub-yuan dust and tiny updates, includes the exact thresho
   const result = plan(request, existing, new Map([
     ["coingecko:bitcoin", "100000"], ["coingecko:shiba-inu", "1e-5"], ["coingecko:usd-coin", "8.00000000000009"],
   ]));
-  assert.ok(Object.keys(treasuryCryptoCatalog).length > 30);
-  assert.deepEqual(result.response.createdAssets.map(({ symbol, quoteId }) => [symbol, quoteId]), [
-    ["USDC", "coingecko:usd-coin"], ["UNKNOWN", undefined],
+  assert.equal(Object.keys(treasuryCryptoCatalog).length, 53);
+  assert.deepEqual(result.response.createdAssets.map(({ symbol, name, quoteId }) => [symbol, name, quoteId]), [
+    ["USDC", "USDC", "coingecko:usd-coin"], ["UNKNOWN", "UNKNOWN", undefined],
   ]);
   assert.deepEqual(result.response.skipped.map(({ symbol, reason }) => [symbol, reason]), [
     ["BTC", "BELOW_MIN_DELTA"], ["SHIB", "DUST_NEW_ASSET"],
@@ -86,6 +86,9 @@ test("planner handles existing unheld assets, unknown zeroes, tombstones and dry
   assert.equal(response.wallet.created, true);
   assert.deepEqual(response.skipped.map(({ reason }) => reason), ["BELOW_MIN_DELTA", "UNCHANGED"]);
   assert.deepEqual(response.createdAssets, [{ id: id(101), symbol: "ETH", name: "新标的", quoteId: "coingecko:ethereum" }]);
+  assert.deepEqual(writes.find(({ type }) => type === "asset")?.data, {
+    symbol: "ETH", name: "新标的", kind: "crypto", quoteId: "coingecko:ethereum", currency: "USD",
+  });
   assert.equal(response.applied[0].entryId, undefined);
   assert.equal(Object.hasOwn(response, "revision"), false);
   assert.deepEqual(writes, plan(request, rows).writes);
@@ -99,28 +102,32 @@ test("planner quotes only symbols without a supplied price and prefers an existi
   ] }, rows), ["coingecko:wrapped-bitcoin"]);
 });
 
-test("planner resolves the expanded crypto catalog to CoinGecko quote IDs", () => {
+test("planner uses normalized crypto symbols as names and resolves CoinGecko quote IDs", () => {
   const coins = [
-    ["XAUT", "Tether Gold", "tether-gold"],
-    ["PAXG", "PAX Gold", "pax-gold"],
-    ["FLOKI", "FLOKI", "floki"],
-    ["MOODENG", "Moo Deng", "moo-deng"],
-    ["BNSOL", "Binance Staked SOL", "binance-staked-sol"],
-    ["WBETH", "Wrapped Beacon ETH", "wrapped-beacon-eth"],
-    ["STETH", "Lido Staked ETH", "staked-ether"],
-    ["BONK", "Bonk", "bonk"],
-    ["WIF", "dogwifhat", "dogwifcoin"],
-    ["ENA", "Ethena", "ethena"],
-    ["ONDO", "Ondo", "ondo-finance"],
-    ["HYPE", "Hyperliquid", "hyperliquid"],
-    ["PYUSD", "PayPal USD", "paypal-usd"],
+    ["BTC", "bitcoin"],
+    ["ETH", "ethereum"],
+    ["USDT", "tether"],
+    ["SOL", "solana"],
+    ["XAUT", "tether-gold"],
+    ["PAXG", "pax-gold"],
+    ["FLOKI", "floki"],
+    ["MOODENG", "moo-deng"],
+    ["BNSOL", "binance-staked-sol"],
+    ["WBETH", "wrapped-beacon-eth"],
+    ["STETH", "staked-ether"],
+    ["BONK", "bonk"],
+    ["WIF", "dogwifcoin"],
+    ["ENA", "ethena"],
+    ["ONDO", "ondo-finance"],
+    ["HYPE", "hyperliquid"],
+    ["PYUSD", "paypal-usd"],
   ];
   const request = {
-    walletName: "新钱包", holdings: coins.map(([symbol]) => ({ symbol: symbol.toLowerCase(), quantity: "1" })),
+    walletName: "新钱包", holdings: coins.map(([symbol]) => ({ symbol: " " + symbol.toLowerCase(), quantity: "1" })),
   };
-  assert.deepEqual(treasurySyncQuoteIds(request, empty), coins.map(([, , id]) => "coingecko:" + id));
+  assert.deepEqual(treasurySyncQuoteIds(request, empty), coins.map(([, id]) => "coingecko:" + id));
   assert.deepEqual(plan(request).response.createdAssets.map(({ symbol, name, quoteId }) => [symbol, name, quoteId]),
-    coins.map(([symbol, name, id]) => [symbol, name, "coingecko:" + id]));
+    coins.map(([symbol, id]) => [symbol, symbol, "coingecko:" + id]));
 });
 
 test("planner binds plain wallets by ID and uses signed exact CNY amounts", () => {

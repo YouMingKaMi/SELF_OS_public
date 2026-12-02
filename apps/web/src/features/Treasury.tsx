@@ -234,9 +234,7 @@ export function Treasury() {
                     a.id,
                     sel.kind === "asset" && sel.id === a.id,
                     () => selectScope({ kind: "asset", id: a.id }),
-                    <>
-                      {str(a, "name")} <em className="ticker">{str(a, "symbol")}</em>
-                    </>,
+                    str(a, "name"),
                     <>
                       {qty(t?.quantity)} {str(a, "symbol")}
                       {n > 0 ? ` · ${n} 个钱包` : " · 未持有"}
@@ -379,9 +377,7 @@ export function Treasury() {
                   return (
                     <div key={a.id}>
                       <span className="row-main">
-                        <strong>
-                          {str(a, "name")} <em className="ticker">{str(a, "symbol")}</em>
-                        </strong>
+                        <strong>{str(a, "name")}</strong>
                         <small>
                           {qty(q)} {str(a, "symbol")}
                           {quoteOf(a) && <> · {pct(quoteOf(a)!.changePercent)}</>}
@@ -555,7 +551,7 @@ export function Treasury() {
                 existing={assets.map((a) => str(a, "quoteId"))}
                 onAdd={async (match) => {
                   const id = await put("asset", {
-                    name: match.name,
+                    name: match.kind === "crypto" && match.symbol.trim() ? match.symbol.trim().toUpperCase() : match.name,
                     symbol: match.symbol,
                     kind: match.kind,
                     quoteId: match.quoteId,
@@ -592,7 +588,11 @@ export function Treasury() {
                   ...(isAccount(wallets.find((w) => w.id === modal.walletId) ?? ({ data: {} } as Entity))
                     ? [
                         { key: "walletId", label: "钱包 / 账户", type: "select" as const, options: accounts.map((w) => [w.id, str(w, "name")] as [string, string]) },
-                        { key: "assetId", label: "标的", type: "select" as const, required: true, options: assets.map((a) => [a.id, `${str(a, "name")} ${str(a, "symbol")}`] as [string, string]) },
+                        { key: "assetId", label: "标的", type: "select" as const, required: true, options: assets.map((a) => {
+                          const name = str(a, "name").trim();
+                          const sym = str(a, "symbol").trim();
+                          return [a.id, sym && sym.toLowerCase() !== name.toLowerCase() ? `${name} ${sym}` : name] as [string, string];
+                        }) },
                       ]
                     : []),
                   {
@@ -659,9 +659,14 @@ function AssetDetail({
   const byWallet = Object.entries(total?.byWallet ?? {}).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0));
   const others = accounts.filter((w) => total?.byWallet[w.id] === undefined);
   const priceCents = total?.price != null ? (total.price * 100n) / 10n ** 12n : null;
+  const assetTitle = (() => {
+    const name = str(asset, "name").trim();
+    const sym = symbol.trim();
+    return sym && sym.toLowerCase() !== name.toLowerCase() ? `${name} ${sym}` : name;
+  })();
   return (
     <Panel
-      title={`${str(asset, "name")} ${symbol} · 来自哪些钱包`}
+      title={`${assetTitle} · 来自哪些钱包`}
       aside={
         <span className="row-tools">
           <button onClick={onEdit}>编辑</button>

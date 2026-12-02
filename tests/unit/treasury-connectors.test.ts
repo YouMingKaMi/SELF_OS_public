@@ -429,7 +429,7 @@ test("CLI pairs into a 0600 config, previews and syncs while redacting local cre
   const file = join(dir, "config.json");
   const logs: string[] = [];
   const errors: string[] = [];
-  const writes: unknown[] = [];
+  const writes: { dryRun: boolean; reason?: string }[] = [];
   let routedProxy: string | undefined;
   let failedExchange = false;
   let unsupportedStaking = false;
@@ -481,7 +481,9 @@ test("CLI pairs into a 0600 config, previews and syncs while redacting local cre
   assert.equal(await run("sync", "--dry-run"), 0);
   assert.equal(routedProxy, exchange.proxy);
   assert.equal(await run("sync"), 0);
-  assert.deepEqual(writes.map((item) => (item as { dryRun: boolean }).dryRun), [true, true, false]);
+  assert.deepEqual(writes.map(({ dryRun, reason }) => [dryRun, reason]), [
+    [true, ""], [true, ""], [false, ""],
+  ]);
   assert.ok(logs.some((line) => line.includes("当前数量")));
   assert.ok(logs.some((line) => line === "钱包 欧易 · " + deviceId));
   assert.ok(logs.some((line) => line.includes("同步完成")));
@@ -495,13 +497,13 @@ test("CLI pairs into a 0600 config, previews and syncs while redacting local cre
   assert.equal(writes.length, 3);
   assert.equal(await run("test"), 0);
   assert.deepEqual(writes.at(-1), {
-    ...(writes.at(-1) as object), dryRun: true, zeroMissing: false,
+    ...writes.at(-1), dryRun: true, zeroMissing: false,
   });
   paired.accounts[0].zeroMissing = false;
   await writeFile(file, JSON.stringify(paired), { mode: 0o600 });
   assert.equal(await run("sync"), 0);
   assert.deepEqual(writes.at(-1), {
-    ...(writes.at(-1) as object), dryRun: false, zeroMissing: false,
+    ...writes.at(-1), dryRun: false, zeroMissing: false,
   });
   await chmod(file, 0o644);
   assert.equal(await run("test"), 1);
@@ -590,6 +592,56 @@ test("CLI applies global and account USD minimums to both exchanges and validate
       assert.match(errors.at(-1)!, /minValueUsd/);
     }
     delete scope.minValueUsd;
+  }
+  assert.equal(requests, before);
+});
+
+test("CLI prefers account reasons and validates both config scopes before requests", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "selfos-treasury-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "config.json");
+  const reasons: unknown[] = [];
+  const errors: string[] = [];
+  let requests = 0;
+  const account = {
+    ...exchange, passphrase, id: "okx", provider: "okx", enabled: true, walletName: "OKX",
+    reason: undefined as unknown,
+  };
+  const config = {
+    accounts: [account], reason: "全局备注" as unknown,
+    selfos: { endpoint: "https://selfos.invalid", deviceId, deviceName: "CLI", credential },
+  };
+  const transport: typeof httpJson = async (url, options) => {
+    requests++;
+    if (url.origin === exchange.baseUrl) return { code: "0", data: [] };
+    assert.equal(url.href, "https://selfos.invalid/v1/treasury/sync-balances");
+    const body = JSON.parse(options!.body!);
+    reasons.push(body.reason);
+    return {
+      dryRun: body.dryRun, createdAssets: [], applied: [], skipped: [],
+      wallet: { name: body.walletName, id: deviceId, created: false },
+    };
+  };
+  const run = async () => {
+    await writeFile(file, JSON.stringify(config), { mode: 0o600 });
+    return runTreasuryCli(["sync", "--home", dir], () => {}, (line) => errors.push(line), transport);
+  };
+
+  const limit = "🪙".repeat(200);
+  for (const reason of [undefined, " 账户备注 ", "", limit]) {
+    account.reason = reason;
+    assert.equal(await run(), 0);
+  }
+  assert.deepEqual(reasons, ["全局备注", " 账户备注 ", "", limit]);
+
+  const before = requests;
+  for (const scope of [config, account]) {
+    for (const invalid of [42, null, limit + "a"]) {
+      scope.reason = invalid;
+      assert.equal(await run(), 1);
+      assert.match(errors.at(-1)!, /reason/);
+    }
+    scope.reason = undefined;
   }
   assert.equal(requests, before);
 });
