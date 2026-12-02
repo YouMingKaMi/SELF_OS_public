@@ -147,6 +147,16 @@ export class MemoryStore implements Store {
       }));
   }
 
+  async readLive(owner: string, types: readonly EntityType[]) {
+    const state = this.owners.get(owner);
+    if (!state) return { rows: [] };
+    const rows = [...state.entities.values()].filter((row) => !row.deleted && types.includes(row.type));
+    return {
+      state: { ...state.scope, watermark: String(state.revision), scopeRequired: state.scopeRequired },
+      rows: structuredClone(rows),
+    };
+  }
+
   async snapshot(owner: string, scope: SyncScope): Promise<Snapshot> {
     const state = this.state(owner);
     assertScope(state.scope, scope);

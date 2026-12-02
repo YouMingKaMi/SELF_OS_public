@@ -4,6 +4,8 @@ import type { Caller, IdentityService, SyncService } from "../../modules/kernel/
 import { commandBatchSchema, type CommandBatch } from "../../packages/contracts/command-batch.ts";
 import { recoveryRequestSchema, type RecoveryRequest } from "../../packages/contracts/recovery.ts";
 import { purgeTrashRequestSchema, type PurgeTrashRequest } from "../../packages/contracts/trash.ts";
+import { hasTreasurySyncJsonTypes, treasurySyncRequestSchema, type TreasurySyncRequest } from "../../packages/contracts/treasury-sync.ts";
+import { syncTreasuryBalances } from "./treasury-sync.ts";
 import type { QuoteService } from "./quotes.ts";
 import {
   commandSchema,
@@ -107,7 +109,8 @@ function clientError(error: unknown) {
     status: [
       "OPERATION_REUSED", "NOT_FOUND", "ENTITY_TYPE_COLLISION", "DATASET_MISMATCH",
       "GENERATION_MISMATCH", "CURSOR_AHEAD", "SNAPSHOT_EXPIRED", "SNAPSHOT_BUSY",
-      "SYNC_UPGRADE_REQUIRED",
+      "SYNC_UPGRADE_REQUIRED", "STALE_SYNC_PLAN", "STALE_TREASURY_SNAPSHOT",
+      "AMBIGUOUS_WALLET", "AMBIGUOUS_ASSET", "WALLET_NOT_FOUND", "WALLET_CATEGORY_MISMATCH", "ASSET_QUOTE_MISMATCH",
     ].includes(code) ? 409 : 400,
     code,
   };
@@ -205,6 +208,21 @@ export function buildApp(
       const receipt = await sync.executeBatch(owner, device, req.body);
       if (receipt.outcome === "accepted") hub.publish(owner, receipt.effects.at(-1)!.revision);
       return receipt;
+    },
+  );
+  app.post<{ Body: TreasurySyncRequest }>(
+    "/v1/treasury/sync-balances",
+    {
+      schema: { headers: deviceHeader, body: treasurySyncRequestSchema },
+      async preValidation(req) {
+        if (!hasTreasurySyncJsonTypes(req.body)) throw new Error("INVALID_REQUEST");
+      },
+    },
+    async (req) => {
+      const identity = caller(req);
+      const result = await syncTreasuryBalances(sync, identity, req.body, options.quotes);
+      if (result.revision) hub.publish(identity.owner, result.revision);
+      return result;
     },
   );
   app.post<{ Body: PurgeTrashRequest }>("/v1/trash/purge", {

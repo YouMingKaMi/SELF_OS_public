@@ -1,0 +1,10 @@
+[Unit]
+Description=SELF OS treasury exchange balance sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node %h/.local/share/selfos/services/treasury-connectors/cli.ts sync --home %h/.config/selfos-treasury
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=5min

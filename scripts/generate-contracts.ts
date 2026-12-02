@@ -13,6 +13,7 @@ import { supportingPaths } from "./api-route-contract.ts";
 import { syncScopeProperties } from "../packages/contracts/snapshot.ts";
 import { snapshotPaths, snapshotSchemas } from "./snapshot-contract.ts";
 import { maxPurgeTrashItems, purgeTrashRequestSchema, purgeTrashResponseSchema } from "../packages/contracts/trash.ts";
+import { treasurySyncPath, treasurySyncRequestSchema, treasurySyncResponseSchema } from "../packages/contracts/treasury-sync.ts";
 import { recoveryKeys, recoveryPageSize } from "../packages/contracts/recovery.ts";
 import {
   snake,
@@ -117,6 +118,30 @@ const openapi = {
   security: [{ devBearer: [] }, { browserSession: [] }],
   paths: {
     ...supportingPaths,
+    [treasurySyncPath]: {
+      post: {
+        operationId: "syncTreasuryBalances",
+        summary: "Reconcile an external balance snapshot with a treasury wallet, optionally as a preview.",
+        parameters: [
+          { name: "x-device-id", in: "header", schema: { type: "string", minLength: 1, maxLength: 100 } },
+        ],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: ref("TreasurySyncRequest") } },
+        },
+        responses: {
+          200: {
+            description: "The preview or committed balance changes. A revision is present only after a write.",
+            content: { "application/json": { schema: ref("TreasurySyncResponse") } },
+          },
+          400: error("Invalid wallet balance, holdings, or snapshot fields."),
+          401: error("Missing or invalid credential."),
+          403: error("The browser session lacks the required same-site marker."),
+          409: error("Wallet or asset binding conflict, stale timestamp, or concurrent changes."),
+          429: error("Device rate limit."),
+        },
+      },
+    },
     "/v1/commands": {
       post: {
         operationId: "submitCommand",
@@ -228,6 +253,8 @@ const openapi = {
     },
     schemas: {
       ...snapshotSchemas,
+      TreasurySyncRequest: treasurySyncRequestSchema,
+      TreasurySyncResponse: treasurySyncResponseSchema,
       PurgeTrashRequest: purgeTrashRequestSchema,
       PurgeTrashResponse: purgeTrashResponseSchema,
       Command: {

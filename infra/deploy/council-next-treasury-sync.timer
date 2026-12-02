@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync SELF OS treasury exchange balances every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+Unit=council-next-treasury-sync.service
+
+[Install]
+WantedBy=timers.target

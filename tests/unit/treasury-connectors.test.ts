@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import { createHmac, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import tls from "node:tls";
+import { fetchBinanceBalances } from "../../services/treasury-connectors/binance.ts";
+import { runTreasuryCli } from "../../services/treasury-connectors/cli.ts";
+import { httpJson, HttpStatusError } from "../../services/treasury-connectors/http.ts";
+import { fetchOkxBalances } from "../../services/treasury-connectors/okx.ts";
+
+const exchange = {
+  apiKey: "synthetic-exchange-key", secretKey: "synthetic-hmac-secret",
+  baseUrl: "https://exchange.invalid", proxy: "http://proxy.invalid:7890",
+};
+const passphrase = "synthetic-passphrase";
+const credential = "synthetic-selfos-credential";
+const pairCode = "SYNTH-PAIR";
+const deviceId = randomUUID();
+
+test("OKX signs read-only requests and merges funding, cash or equity, savings and staked principal exactly", async () => {
+  const calls = new Set<string>();
+  const fixtures: Record<string, unknown[]> = {
+    "/api/v5/asset/balances": [{ ccy: "btc", bal: "9007199254740993.000000000001" }],
+    "/api/v5/account/balance": [{ details: [{ ccy: "BTC", cashBal: "0.000000000001", eq: "2" }] }],
+    "/api/v5/finance/savings/balance": [{ ccy: "BTC", amt: "0.000000000001" }],
+    "/api/v5/finance/staking-defi/orders-active": [{ investData: [
+      { ccy: "BTC", amt: "0.000000000001" }, { ccy: "eth", amt: "2" },
+    ], earningData: [{ ccy: "BTC", earnings: "500" }] }],
+  };
+  const transport: typeof httpJson = async (url, options) => {
+    const headers = options?.headers;
+    assert.equal(url.origin, exchange.baseUrl);
+    assert.equal(options?.proxy, exchange.proxy);
+    const timestamp = headers?.["OK-ACCESS-TIMESTAMP"];
+    assert.match(timestamp!, /^\d{4}-.*Z$/);
+    assert.equal(headers?.["OK-ACCESS-KEY"], exchange.apiKey);
+    assert.equal(headers?.["OK-ACCESS-PASSPHRASE"], passphrase);
+    assert.equal(headers?.["OK-ACCESS-SIGN"], createHmac("sha256", exchange.secretKey)
+      .update(timestamp + "GET" + url.pathname).digest("base64"));
+    assert.equal(options?.method ?? "GET", "GET");
+    calls.add(url.pathname);
+    return { code: "0", data: fixtures[url.pathname] };
+  };
+  const base = { ...exchange, passphrase };
+  assert.deepEqual(await fetchOkxBalances(base, transport), [
+    { symbol: "BTC", quantity: "9007199254740993.000000000004" },
+    { symbol: "ETH", quantity: "2" },
+  ]);
+  const equity = await fetchOkxBalances({ ...base, includeTradingEquity: true }, transport);
+  assert.equal(equity[0].quantity, "9007199254740995.000000000003");
+  assert.deepEqual(calls, new Set(Object.keys(fixtures)));
+});
+
+test("OKX skips an unsupported staking endpoint only, and fails on incomplete required data", async () => {
+  let unavailable = false;
+  const options = { ...exchange, passphrase, onStakingUnavailable() { unavailable = true; } };
+  const transport: typeof httpJson = async (url) => {
+    if (url.pathname.endsWith("orders-active")) throw new HttpStatusError(404);
+    return { code: "0", data: [] };
+  };
+  assert.deepEqual(await fetchOkxBalances(options, transport), []);
+  assert.equal(unavailable, true);
+  await assert.rejects(fetchOkxBalances(options, async () => ({ code: "50120", msg: passphrase })), (error: Error) =>
+    error.message.includes("50120") && !error.message.includes(passphrase));
+  await assert.rejects(fetchOkxBalances(options, async (url) =>
+    url.pathname.endsWith("orders-active") ? transport(url) : { code: "0" }), /余额列表无效/);
+});
+
+test("Binance verifies signed GET and POST, paginates both Earn products and excludes LD receipts", async () => {
+  const pages = new Map<string, string[]>();
+  const transport: typeof httpJson = async (url, options) => {
+    assert.equal(options?.headers?.["X-MBX-APIKEY"], exchange.apiKey);
+    const query = new URLSearchParams(options?.method === "POST" ? options.body : url.search);
+    const signature = query.get("signature");
+    query.delete("signature");
+    assert.equal(signature, createHmac("sha256", exchange.secretKey).update(query.toString()).digest("hex"));
+    assert.equal(query.get("recvWindow"), "10000");
+    assert.match(query.get("timestamp")!, /^\d{13}$/);
+    if (url.pathname === "/api/v3/account") {
+      return { balances: [
+        { asset: "USDT", free: "9007199254740993.000000000001", locked: "0.000000000002" },
+        { asset: "LDUSDT", free: "100000000000000000", locked: "5" },
+        { asset: "ldbtc", free: "10", locked: "0" },
+      ] };
+    }
+    if (url.pathname === "/sapi/v1/asset/get-funding-asset") {
+      assert.equal(options?.method, "POST");
+      assert.equal(url.search, "");
+      assert.equal(options.headers?.["content-type"], "application/x-www-form-urlencoded");
+      return [{ asset: "USDT", free: "0.000000000001", locked: "1", freeze: "2", withdrawing: "3" }];
+    }
+    assert.equal(query.get("size"), "100");
+    const page = query.get("current")!;
+    const seen = pages.get(url.pathname) ?? [];
+    seen.push(page);
+    pages.set(url.pathname, seen);
+    assert.match(url.pathname, /\/simple-earn\/(flexible|locked)\/position$/);
+    const flexible = url.pathname.includes("/flexible/");
+    const amount = flexible ? { totalAmount: "0.000000000001" } : { amount: "0.02" };
+    const length = page === "1" ? 100 : 1;
+    return { total: 101, rows: Array.from({ length }, () => ({ asset: "USDT", ...amount })) };
+  };
+
+  assert.deepEqual(await fetchBinanceBalances(exchange, transport), [
+    { symbol: "USDT", quantity: "9007199254741001.020000000105" },
+  ]);
+  assert.deepEqual([...pages.values()], [["1", "2"], ["1", "2"]]);
+});
+
+test("Binance treats empty funding as empty, errors on incomplete pagination, and reports 451 safely", async () => {
+  const empty: typeof httpJson = async (url) => url.pathname.includes("funding") ? null
+    : url.pathname.endsWith("/account") ? { balances: [] } : { total: 0, rows: [] };
+  assert.deepEqual(await fetchBinanceBalances(exchange, empty), []);
+  await assert.rejects(fetchBinanceBalances(exchange, async (url) =>
+    url.pathname.includes("/simple-earn/") ? { total: 1, rows: [] } : empty(url)), /未完整/);
+  await assert.rejects(fetchBinanceBalances(exchange, async () => { throw new HttpStatusError(451); }),
+    (error: Error) => /地区限制.*--proxy.*台湾/.test(error.message) && !error.message.includes(exchange.secretKey));
+});
+
+test("HTTPS transport uses CONNECT and keeps exchange headers and proxy authorization separate", async (t) => {
+  const socket = new net.Socket();
+  const connect = t.mock.method(http, "request", (options: http.RequestOptions) => {
+    assert.equal(options.method, "CONNECT");
+    assert.equal(options.path, "exchange.invalid:443");
+    assert.equal(options.hostname, "proxy.invalid");
+    assert.deepEqual(options.headers, {
+      host: "exchange.invalid:443",
+      "proxy-authorization": "Basic " + Buffer.from("proxy-user:proxy-secret").toString("base64"),
+    });
+    const request = new EventEmitter();
+    return Object.assign(request, {
+      end() { queueMicrotask(() => request.emit("connect", { statusCode: 200 }, socket, Buffer.alloc(0))); },
+    });
+  });
+  const tlsConnect = t.mock.method(tls, "connect", (options: tls.ConnectionOptions) => {
+    assert.equal(options.socket, socket);
+    assert.equal(options.servername, "exchange.invalid");
+    assert.equal(options.rejectUnauthorized, true);
+    return socket;
+  });
+  t.mock.method(https, "request", (url: URL, options: https.RequestOptions, respond: (res: unknown) => void) => {
+    assert.equal(url.origin, "https://exchange.invalid");
+    const headers = options.headers as http.OutgoingHttpHeaders;
+    assert.equal(headers.authorization, "Bearer " + credential);
+    assert.equal(headers["proxy-authorization"], undefined);
+    assert.equal((options.agent as http.Agent).createConnection({}), socket);
+    const response = Object.assign(new EventEmitter(), { statusCode: 200 });
+    return Object.assign(new EventEmitter(), { end() {
+      respond(response);
+      response.emit("data", Buffer.from('{"ok":true}'));
+      response.emit("end");
+    } });
+  });
+  assert.deepEqual(await httpJson(new URL("https://exchange.invalid"), {
+    proxy: "http://proxy-user:proxy-secret@proxy.invalid:7890", headers: { authorization: "Bearer " + credential },
+  }), { ok: true });
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(tlsConnect.mock.callCount(), 1);
+  assert.equal(socket.destroyed, true);
+});
+
+async function listen(t: TestContext, server: http.Server) {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+  } catch (error) {
+    if (!["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    t.skip("当前执行环境禁止绑定回环 TCP 端口");
+    return null;
+  }
+  t.after(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+  const address = server.address() as net.AddressInfo;
+  return new URL("http://127.0.0.1:" + address.port);
+}
+
+test("HTTP CONNECT tunnels to a real loopback server and enforces a deadline", async (t) => {
+  let originAuthorization: string | undefined;
+  const target = await listen(t, http.createServer((req, res) => {
+    if (req.url === "/stall") return;
+    originAuthorization = req.headers.authorization;
+    assert.equal(req.headers["proxy-authorization"], undefined);
+    res.end(JSON.stringify({ method: req.method, path: req.url }));
+  }));
+  if (!target) return;
+  const tunnels = new Set<net.Socket>();
+  const proxyServer = http.createServer();
+  proxyServer.on("connect", (req, socket, head) => {
+    assert.equal(req.url, target.host);
+    assert.equal(req.headers.authorization, undefined);
+    const upstream = net.connect({ host: "127.0.0.1", port: Number(target.port) }, () => {
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+      socket.pipe(upstream).pipe(socket);
+    });
+    for (const peer of [socket, upstream]) {
+      tunnels.add(peer as net.Socket);
+      peer.on("error", () => { socket.destroy(); upstream.destroy(); });
+      peer.once("close", () => {
+        tunnels.delete(peer as net.Socket);
+        socket.destroy();
+        upstream.destroy();
+      });
+    }
+  });
+  const proxy = await listen(t, proxyServer);
+  if (!proxy) return;
+  try {
+    const options = { proxy: proxy.origin, headers: { authorization: "Bearer " + credential } };
+    assert.deepEqual(await httpJson(new URL("/snapshot", target), options), { method: "GET", path: "/snapshot" });
+    assert.equal(originAuthorization, "Bearer " + credential);
+    await assert.rejects(httpJson(new URL("/stall", target), { ...options, timeoutMs: 100 }), /超时/);
+  } finally {
+    for (const socket of tunnels) socket.destroy();
+  }
+});
+
+test("CLI pairs into a 0600 config, previews and syncs while redacting local credentials", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "selfos-treasury-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "config.json");
+  const logs: string[] = [];
+  const errors: string[] = [];
+  const writes: unknown[] = [];
+  let routedProxy: string | undefined;
+  let failedExchange = false;
+  let unsupportedStaking = false;
+  const transport: typeof httpJson = async (url, options) => {
+    if (url.origin === "https://selfos.invalid") {
+      assert.equal(options?.proxy, undefined);
+      assert.equal(options?.headers?.["x-council-request"], "1");
+      if (url.pathname === "/v1/pair") {
+        assert.deepEqual(JSON.parse(options!.body!), { code: pairCode });
+        return { device: { id: deviceId, name: "CLI", kind: "cli" }, credential };
+      }
+      assert.equal(options?.headers?.authorization, "Bearer " + credential);
+      assert.equal(options?.headers?.["x-device-id"], deviceId);
+      assert.equal(url.pathname, "/v1/treasury/sync-balances");
+      const body = JSON.parse(options!.body!);
+      for (const secret of [exchange.apiKey, exchange.secretKey, passphrase, credential])
+        assert.ok(!options!.body!.includes(secret));
+      writes.push(body);
+      return {
+        dryRun: body.dryRun, createdAssets: [],
+        wallet: { name: "欧易", id: deviceId, created: false },
+        applied: [{ symbol: exchange.apiKey, previous: "0", after: "1" }], skipped: [],
+      };
+    }
+    assert.equal(url.origin, exchange.baseUrl);
+    routedProxy = options?.proxy;
+    if (failedExchange) throw new Error("upstream " + exchange.secretKey + " " + passphrase);
+    if (unsupportedStaking && url.pathname.endsWith("/orders-active")) throw new HttpStatusError(404);
+    if (url.pathname.endsWith("/balances")) return { code: "0", data: [{ ccy: "BTC", bal: "1" }] };
+    return { code: "0", data: [] };
+  };
+  const run = (...args: string[]) =>
+    runTreasuryCli([...args, "--home", dir], (line) => logs.push(line), (line) => errors.push(line), transport);
+
+  assert.equal(await run("init-config"), 0);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const cfg = JSON.parse(await readFile(file, "utf8"));
+  cfg.accounts[0] = { ...cfg.accounts[0], ...exchange, passphrase, enabled: true };
+  await writeFile(file, JSON.stringify(cfg), { mode: 0o600 });
+  assert.equal(await run("pair", "--endpoint", "https://selfos.invalid", "--code", pairCode), 0);
+  const paired = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(paired.selfos.credential, credential);
+  assert.equal(paired.accounts[0].secretKey, exchange.secretKey);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(await run("init-config"), 0);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), paired);
+  assert.equal(await run("test", "--account", "okx", "--proxy", "http://override.invalid"), 0);
+  assert.equal(routedProxy, "http://override.invalid");
+  assert.equal(await run("sync", "--dry-run"), 0);
+  assert.equal(routedProxy, exchange.proxy);
+  assert.equal(await run("sync"), 0);
+  assert.deepEqual(writes.map((item) => (item as { dryRun: boolean }).dryRun), [true, true, false]);
+  assert.ok(logs.some((line) => line.includes("当前数量")));
+  assert.ok(logs.some((line) => line === "钱包 欧易 · " + deviceId));
+  assert.ok(logs.some((line) => line.includes("同步完成")));
+  failedExchange = true;
+  assert.equal(await run("sync"), 1);
+  assert.equal(writes.length, 3);
+
+  failedExchange = false;
+  unsupportedStaking = true;
+  assert.equal(await run("sync"), 1);
+  assert.equal(writes.length, 3);
+  assert.equal(await run("test"), 0);
+  assert.deepEqual(writes.at(-1), {
+    ...(writes.at(-1) as object), dryRun: true, zeroMissing: false,
+  });
+  paired.accounts[0].zeroMissing = false;
+  await writeFile(file, JSON.stringify(paired), { mode: 0o600 });
+  assert.equal(await run("sync"), 0);
+  assert.deepEqual(writes.at(-1), {
+    ...(writes.at(-1) as object), dryRun: false, zeroMissing: false,
+  });
+  await chmod(file, 0o644);
+  assert.equal(await run("test"), 1);
+  assert.match(errors.at(-1)!, /0600/);
+  for (const secret of [exchange.apiKey, exchange.secretKey, passphrase, credential, pairCode])
+    assert.ok(![...logs, ...errors].join("\n").includes(secret));
+});

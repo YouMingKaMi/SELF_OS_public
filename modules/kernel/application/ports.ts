@@ -96,6 +96,8 @@ export type Store = {
     limit: number,
     scope?: SyncScope,
   ): Promise<{ revision: string; entity: AnyEntity }[]>;
+  /** A consistent read of selected live entity types and their committed revision. */
+  readLive(owner: string, types: readonly EntityType[]): Promise<{ state?: SyncState; rows: AnyEntity[] }>;
   snapshot(owner: string, scope: SyncScope): Promise<Snapshot>;
   snapshotPage(owner: string, id: string, after: string, limit: number): Promise<SnapshotPage>;
 };

@@ -13,7 +13,7 @@
 | **任务与清单** | 今天做、最近做、截止日期、时间段、无日期五种排期；支持前置依赖、批量整理与准备清单 |
 | **习惯** | 打卡、计数、清单三种习惯；规则版本历史、月历，清单里的每一项可单独看坚持情况 |
 | **花销** | 日常记账；手机、电脑这类大件按天摊销与出售回收结算，知道每天真正的使用成本；可选从 Mac 微信支付通知导入 |
-| **国库** | 管理资产：人民币按钱包，加密货币和美股 / 港股 / A 股按标的跨账户合计，实时行情折算与历史曲线 |
+| **国库** | 管理资产：人民币按钱包，加密货币和美股 / 港股 / A 股按标的跨账户合计，实时行情折算、历史曲线与外部只读余额自动同步 API（附欧易 OKX / 币安 Binance 连接器） |
 | **自由指南灯** | 手里的钱 ÷ 日均花销 = 已经买下的自由天数，用一张人生方格图与趋势曲线展示 |
 | **储物箱** | 像 MC 箱子一样记录实体物品位置：支持箱内分区/子箱、180 枚纯黑白线框图标（Web Lucide + iOS SF Symbols）、取出提醒、一键归位，以及手机端相册式多选与拖拽整理 |
 | **记录、回忆录与成就** | 编年史、回忆录（人生阶段回忆）、想法暂存、未加工原料、Markdown 资料笔记（含全文搜索与流式导出）、月报、每日指标、双历法重要日子与里程碑成就 |
@@ -69,6 +69,10 @@ npm run dev                                   # 构建并启动
 - **安装 iPhone App（含今日任务小组件）**（需要一台 Mac 和 Xcode）：见 [docs/iphone.md](docs/iphone.md)；免费 Apple 账号可启用 Mac 无线自动续签，见 [docs/iphone-signing.md](docs/iphone-signing.md)
 - **安装 / 构建 Android APK（二合一：仅本机无服务器 / 连接服务器）**：前往 [GitHub Releases](https://github.com/YouMingKaMi/SELF_OS_public/releases) 直接下载正式版通用 APK——没有服务器的用户首次打开选 **「仅本机使用（无需服务器）」** 即可离线使用并随时导出/导入 JSON 备份，有服务器的用户也可随时切换连接服务器，或按 [docs/android.md](docs/android.md) 自行构建
 - **想了解或修改代码**：见 [docs/architecture.md](docs/architecture.md)
+
+### 可选：国库外部同步 API 与交易所连接器（OKX / Binance）
+
+SELF OS 提供开放的 `POST /v1/treasury/sync-balances` 余额快照同步接口，方便任何人通过 `curl`、Python/Node 脚本、iOS 快捷指令或定时任务，把任意交易所、券商或银行账户余额幂等写入自己的国库，接口规范与示例见 [docs/treasury-api.md](docs/treasury-api.md)。仓库同时附带零第三方依赖的 **欧易（OKX）** 与 **币安（Binance）** 只读连接器 CLI（仅在本机保存 `0600` 只读密钥，支持 HTTP 代理与 macOS LaunchAgent / Linux systemd 定时同步），配置见 [services/treasury-connectors/README.md](services/treasury-connectors/README.md)。
 
 ### 可选：微信支付记账（仅 macOS）
 

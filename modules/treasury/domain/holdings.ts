@@ -6,7 +6,7 @@
  * recorded on an entry, else the asset's manual price.
  */
 type Row = { id: string; updatedAt: string; version?: number; deleted?: boolean; data: Record<string, unknown> };
-const SCALE = 1_000_000_000_000n; // 12 fraction digits, the contract's decimal precision
+export const SCALE = 1_000_000_000_000n; // 12 fraction digits, the contract's decimal precision
 const VALUE_SCALE = SCALE ** 3n; // quantity × unit price × exchange rate
 const text = (row: Row, key: string) => {
   const value = row.data[key];
@@ -22,7 +22,7 @@ export function parseDecimal(value: string): bigint | null {
 }
 
 /** Market providers can encode decimals with an exponent. Normalize without a Number round trip. */
-function parseQuote(value: string): bigint | null {
+export function parseQuote(value: string): bigint | null {
   const exact = parseDecimal(value);
   if (exact !== null) return exact;
   const match = /^(-?)(\d{1,18})(?:\.(\d{1,24}))?[eE]([+-]?\d{1,3})$/.exec(value.trim());

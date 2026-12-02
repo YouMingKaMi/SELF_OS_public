@@ -1,0 +1,71 @@
+import { createHmac } from "node:crypto";
+import { Balances, record, records } from "./balances.ts";
+import { endpointOrigin, environmentProxy, httpJson, HttpStatusError } from "./http.ts";
+
+export type OkxOptions = {
+  apiKey: string;
+  secretKey: string;
+  passphrase: string;
+  baseUrl?: string;
+  proxy?: string;
+  includeTradingEquity?: boolean;
+  onStakingUnavailable?: () => void;
+};
+
+class OkxApiError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super("OKX 请求被拒绝，错误码 " + code);
+    this.code = code;
+  }
+}
+
+export async function fetchOkxBalances(options: OkxOptions, request = httpJson) {
+  const origin = endpointOrigin(options.baseUrl ?? "https://www.okx.com");
+  const proxy = options.proxy ?? environmentProxy();
+  async function query(path: string) {
+    const timestamp = new Date().toISOString();
+    const signature = createHmac("sha256", options.secretKey)
+      .update(timestamp + "GET" + path).digest("base64");
+    const data = record(await request(new URL(path, origin), {
+      proxy,
+      headers: {
+        "OK-ACCESS-KEY": options.apiKey,
+        "OK-ACCESS-PASSPHRASE": options.passphrase,
+        "OK-ACCESS-TIMESTAMP": timestamp,
+        "OK-ACCESS-SIGN": signature,
+      },
+    }));
+    if (data.code !== "0") {
+      const code = typeof data.code === "string" && /^\d{5}$/.test(data.code) ? data.code : "未知";
+      throw new OkxApiError(code);
+    }
+    return records(data.data);
+  }
+
+  const [funding, trading, savings, staking] = await Promise.all([
+    query("/api/v5/asset/balances"),
+    query("/api/v5/account/balance"),
+    query("/api/v5/finance/savings/balance"),
+    query("/api/v5/finance/staking-defi/orders-active").catch((error: unknown) => {
+      const unsupported = (error instanceof HttpStatusError && !error.fromProxy && error.status === 404) ||
+        (error instanceof OkxApiError && ["50038", "51735"].includes(error.code));
+      if (!unsupported) throw error;
+      options.onStakingUnavailable?.();
+      return [];
+    }),
+  ]);
+  const amounts = new Balances();
+  for (const row of funding) amounts.add(row.ccy, row.bal);
+  for (const row of trading) {
+    for (const detail of records(row.details)) {
+      amounts.add(detail.ccy, options.includeTradingEquity ? detail.eq : detail.cashBal);
+    }
+  }
+  for (const row of savings) amounts.add(row.ccy, row.amt);
+  for (const order of staking) {
+    const investments = order.investData === undefined ? [order] : records(order.investData);
+    for (const row of investments) amounts.add(row.ccy, row.amt);
+  }
+  return amounts.holdings();
+}

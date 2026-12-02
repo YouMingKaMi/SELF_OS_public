@@ -602,6 +602,95 @@
         }
       }
     },
+    "/v1/treasury/sync-balances": {
+      "post": {
+        "operationId": "syncTreasuryBalances",
+        "summary": "Reconcile an external balance snapshot with a treasury wallet, optionally as a preview.",
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TreasurySyncRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The preview or committed balance changes. A revision is present only after a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreasurySyncResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid wallet balance, holdings, or snapshot fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The browser session lacks the required same-site marker.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wallet or asset binding conflict, stale timestamp, or concurrent changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Device rate limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands": {
       "post": {
         "operationId": "submitCommand",
@@ -1532,6 +1621,322 @@
             ]
           }
         }
+      },
+      "TreasurySyncRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "walletId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "walletName": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "cny",
+              "external",
+              "crypto",
+              "stock"
+            ],
+            "description": "For a walletId, defaults to the existing wallet category. Otherwise defaults to crypto."
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S",
+            "default": "CNY"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "default": "自动同步"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false
+          },
+          "zeroMissing": {
+            "type": "boolean",
+            "default": true
+          },
+          "minDeltaCny": {
+            "type": "string",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$",
+            "default": "1"
+          },
+          "balance": {
+            "type": "string",
+            "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
+          "holdings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "crypto",
+                    "stock"
+                  ]
+                },
+                "quoteId": {
+                  "type": "string",
+                  "pattern": "^(coingecko:[a-z0-9-]{1,80}|tencent:(us[A-Z0-9.]{1,12}|hk[0-9]{5}|sh[0-9]{6}|sz[0-9]{6}|bj[0-9]{6}))$"
+                },
+                "quantity": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "priceCny": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                }
+              },
+              "required": [
+                "symbol",
+                "quantity"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "walletId"
+            ]
+          },
+          {
+            "required": [
+              "walletName"
+            ]
+          }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "balance"
+            ]
+          },
+          {
+            "required": [
+              "holdings"
+            ]
+          }
+        ]
+      },
+      "TreasurySyncResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "wallet": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "cny",
+                  "external",
+                  "crypto",
+                  "stock"
+                ]
+              },
+              "created": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "category",
+              "created"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAssets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "quoteId": {
+                  "type": "string",
+                  "pattern": "^(coingecko:[a-z0-9-]{1,80}|tencent:(us[A-Z0-9.]{1,12}|hk[0-9]{5}|sh[0-9]{6}|sz[0-9]{6}|bj[0-9]{6}))$"
+                }
+              },
+              "required": [
+                "id",
+                "symbol",
+                "name"
+              ]
+            }
+          },
+          "applied": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "assetId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "symbol": {
+                  "type": "string"
+                },
+                "previous": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "after": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "delta": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "priceCny": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "entryId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "zeroed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "previous",
+                "after",
+                "delta"
+              ]
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "assetId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "symbol": {
+                  "type": "string"
+                },
+                "previous": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "requested": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "reason": {
+                  "enum": [
+                    "UNCHANGED",
+                    "BELOW_MIN_DELTA",
+                    "DUST_NEW_ASSET"
+                  ]
+                }
+              },
+              "required": [
+                "previous",
+                "requested",
+                "reason"
+              ]
+            }
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "dryRun",
+          "wallet",
+          "at",
+          "createdAssets",
+          "applied",
+          "skipped"
+        ]
       },
       "PurgeTrashRequest": {
         "type": "object",

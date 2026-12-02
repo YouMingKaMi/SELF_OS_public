@@ -117,6 +117,18 @@ function snapshotHeader(row: SnapshotRow): Snapshot {
   };
 }
 
+async function readOwnerRows(db: Queryable, owner: string, types: readonly EntityType[], includeDeleted = false) {
+  const rows: AnyEntity[] = [];
+  for (const type of types) {
+    const result = await db.query(
+      `SELECT * FROM ${specOf(type).table} WHERE owner_id=$1${includeDeleted ? "" : " AND NOT deleted"}`,
+      [owner],
+    );
+    rows.push(...result.rows.map((row) => fromRow(type, row)));
+  }
+  return rows;
+}
+
 export async function readOwnerSnapshot(
   pool: pg.Pool,
   owner: string,
@@ -134,14 +146,7 @@ export async function readOwnerSnapshot(
     const revision = Number(clock.rows[0]?.revision);
     if (!Number.isSafeInteger(revision))
       throw new Error("Unavailable owner revision");
-    const rows: AnyEntity[] = [];
-    for (const type of types) {
-      const result = await db.query(
-        `SELECT * FROM ${specOf(type).table} WHERE owner_id=$1${includeDeleted ? "" : " AND NOT deleted"}`,
-        [owner],
-      );
-      rows.push(...result.rows.map((row) => fromRow(type, row)));
-    }
+    const rows = await readOwnerRows(db, owner, types, includeDeleted);
     await db.query("COMMIT");
     return { revision, rows };
   } catch (error) {
@@ -473,6 +478,23 @@ export class PostgresStore implements Store {
         revision: head.revision,
         entity: entities.get(head.entity_id)!,
       }));
+    } catch (error) {
+      await db.query("ROLLBACK");
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+
+  async readLive(owner: string, types: readonly EntityType[]) {
+    const db = await this.pool.connect();
+    try {
+      await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await db.query("SET LOCAL statement_timeout = '5s'");
+      const state = await readClock(db, owner);
+      const rows = await readOwnerRows(db, owner, types);
+      await db.query("COMMIT");
+      return { state, rows };
     } catch (error) {
       await db.query("ROLLBACK");
       throw error;
