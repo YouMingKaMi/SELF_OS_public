@@ -3,6 +3,8 @@ import { formatDecimal, parseDecimal } from "../../modules/treasury/index.ts";
 export type ExchangeHolding = { symbol: string; quantity: string };
 
 const exchangeDecimals = 36n;
+const exchangeScale = 10n ** exchangeDecimals;
+const usdStablecoins = new Set(["USD", "USDT", "USDC", "FDUSD", "USDE", "DAI", "PYUSD", "TUSD", "USDP", "BUSD"]);
 const contractDecimals = 12;
 const roundingUnit = 10n ** (exchangeDecimals - BigInt(contractDecimals));
 const exchangeDecimal = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?)0*(\d{1,9}))?$/;
@@ -23,6 +25,26 @@ function parseExchangeDecimal(value: unknown): bigint | null {
   const kept = Number(width);
   if (/[1-9]/.test(digits.slice(kept))) return null;
   return BigInt(sign + digits.slice(0, kept));
+}
+
+export function isPositiveDecimal(value?: string): boolean {
+  return (parseExchangeDecimal(value) ?? 0n) > 0n;
+}
+
+export function filterHoldingsByMinUsd(
+  holdings: ExchangeHolding[], usdPrices: ReadonlyMap<string, string>, minValueUsd?: string,
+): ExchangeHolding[] {
+  const minimum = parseExchangeDecimal(minValueUsd);
+  if (minimum === null || minimum <= 0n) return holdings;
+
+  // Quantity and price each contribute one factor of exchangeScale.
+  const scaledMinimum = minimum * exchangeScale;
+  return holdings.filter(({ symbol, quantity }) => {
+    const price = parseExchangeDecimal(usdPrices.get(symbol) ?? (usdStablecoins.has(symbol) ? "1" : undefined));
+    if (price === null || price <= 0n) return true;
+    const amount = parseExchangeDecimal(quantity);
+    return amount === null || amount * price >= scaledMinimum;
+  });
 }
 
 export function record(value: unknown): Record<string, unknown> {

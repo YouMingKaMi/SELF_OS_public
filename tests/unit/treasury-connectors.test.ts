@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import tls from "node:tls";
-import { Balances } from "../../services/treasury-connectors/balances.ts";
+import { Balances, filterHoldingsByMinUsd } from "../../services/treasury-connectors/balances.ts";
 import { fetchBinanceBalances } from "../../services/treasury-connectors/binance.ts";
 import { runTreasuryCli } from "../../services/treasury-connectors/cli.ts";
 import { httpJson, HttpStatusError } from "../../services/treasury-connectors/http.ts";
@@ -108,6 +108,133 @@ test("exchange balances reject invalid amounts, out-of-range precision and negat
   const negative = new Balances();
   negative.add("BTC", "5e-13", "-6e-13");
   assert.throws(() => negative.holdings(), /交易所返回负持仓/);
+});
+
+test("minimum USD filtering compares exact products and keeps holdings with unusable prices", () => {
+  const holdings = [
+    { symbol: "BELOW", quantity: "0.999999999999" },
+    { symbol: "EXACT", quantity: "1" },
+    { symbol: "PRODUCT_BELOW", quantity: "0.000000000001" },
+    { symbol: "PRODUCT_EXACT", quantity: "0.000000000001" },
+    { symbol: "PRODUCT_ABOVE", quantity: "0.000000000001" },
+    { symbol: "OKSOL", quantity: "0.00023327" },
+    { symbol: "USDC", quantity: "0.00461" },
+    { symbol: "USDT", quantity: "555.28" },
+    { symbol: "UNKNOWN", quantity: "0.000000000001" },
+    { symbol: "DAI", quantity: "0.01" },
+    { symbol: "PYUSD", quantity: "0.01" },
+    { symbol: "TUSD", quantity: "0.01" },
+    { symbol: "USDE", quantity: "2" },
+  ];
+  const prices = new Map([
+    ["BELOW", "1"], ["EXACT", "1"],
+    ["PRODUCT_BELOW", "999999999999.999999999999999999999999999999999999"],
+    ["PRODUCT_EXACT", "1e12"],
+    ["PRODUCT_ABOVE", "1000000000000.000000000000000000000000000000000001"],
+    ["OKSOL", "72.24"],
+    ["DAI", "NaN"], ["PYUSD", "0"], ["TUSD", "-1"], ["USDE", "0.4"],
+  ]);
+  assert.strictEqual(filterHoldingsByMinUsd(holdings, prices), holdings);
+  assert.strictEqual(filterHoldingsByMinUsd(holdings, prices, "0.000"), holdings);
+  assert.deepEqual(filterHoldingsByMinUsd(holdings, prices, "1").map(({ symbol }) => symbol), [
+    "EXACT", "PRODUCT_EXACT", "PRODUCT_ABOVE", "USDT", "UNKNOWN", "DAI", "PYUSD", "TUSD",
+  ]);
+});
+
+test("OKX filters with unsigned spot tickers and preserves unpriced assets if tickers fail", async () => {
+  const tickers = [
+    { instId: "OKSOL-USDT", last: "72.24" },
+    { instId: "OKSOL-USDC", last: "9000" },
+    { instId: "ETH-USDC", last: "3000" },
+    { instId: "EXACT-USD", last: "4" },
+    { instId: "UNKNOWN-BTC", last: "0.00001" },
+    { instId: "BAD-USDT", last: "0" },
+  ];
+  const account = [
+    { ccy: "ETH", bal: "0.00000001" }, { ccy: "EXACT", bal: "0.25" },
+    { ccy: "UNKNOWN", bal: "0.001" }, { ccy: "USDC", bal: "0.00461" },
+    { ccy: "USDT", bal: "555.28" }, { ccy: "BAD", bal: "0.001" },
+  ];
+  let tickerResponse: unknown = { code: "0", data: tickers };
+  const calls: Parameters<typeof httpJson>[] = [];
+  const transport: typeof httpJson = async (url, options) => {
+    if (url.pathname === "/api/v5/market/tickers") {
+      calls.push([url, options]);
+      if (tickerResponse instanceof Error) throw tickerResponse;
+      return tickerResponse;
+    }
+    if (url.pathname === "/api/v5/asset/balances") return { code: "0", data: account };
+    if (url.pathname === "/api/v5/finance/staking-defi/orders-active")
+      return { code: "0", data: [{ investData: [{ ccy: "OKSOL", amt: "0.00023327" }] }] };
+    return { code: "0", data: [] };
+  };
+  const options = { ...exchange, passphrase, minValueUsd: "1" };
+  const all = ["BAD", "ETH", "EXACT", "OKSOL", "UNKNOWN", "USDC", "USDT"];
+  for (const minValueUsd of [undefined, "0"]) {
+    const holdings = await fetchOkxBalances({ ...options, minValueUsd }, transport);
+    assert.deepEqual(holdings.map(({ symbol }) => symbol), all);
+  }
+  assert.equal(calls.length, 0);
+
+  const holdings = await fetchOkxBalances(options, transport);
+  assert.deepEqual(calls, [[new URL("/api/v5/market/tickers?instType=SPOT", exchange.baseUrl), { proxy: exchange.proxy }]]);
+  assert.deepEqual(holdings, [
+    { symbol: "BAD", quantity: "0.001" },
+    { symbol: "EXACT", quantity: "0.25" },
+    { symbol: "UNKNOWN", quantity: "0.001" },
+    { symbol: "USDT", quantity: "555.28" },
+  ]);
+  for (const failure of [new HttpStatusError(503), { code: "50000", data: tickers }, { code: "0", data: null }]) {
+    tickerResponse = failure;
+    const fallback = await fetchOkxBalances(options, transport);
+    assert.deepEqual(fallback.map(({ symbol }) => symbol), all.filter((symbol) => symbol !== "USDC"));
+  }
+});
+
+test("Binance filters with unsigned spot tickers in quote priority order and fails open", async () => {
+  const tickers = [
+    { symbol: "BTCUSDC", price: "100000" }, { symbol: "BTCUSDT", price: "50000" },
+    { symbol: "ETHUSDC", price: "2000" }, { symbol: "ETHFDUSD", price: "1" },
+    { symbol: "BNBFDUSD", price: "100" }, { symbol: "SOLUSD", price: "100" },
+    { symbol: "USDT", price: "0.01" }, { symbol: "FDUSD", price: "0.01" },
+    { symbol: "BTCBUSD", price: "50000" }, { symbol: "BADUSDT", price: 1 },
+  ];
+  const balances = [
+    { asset: "BTC", free: "0.00001", locked: "0" }, { asset: "ETH", free: "0.0005", locked: "0" },
+    { asset: "SOL", free: "0.01", locked: "0" }, { asset: "USDT", free: "1", locked: "0" },
+    { asset: "FD", free: "0.01", locked: "0" }, { asset: "BNBFD", free: "0.001", locked: "0" },
+    { asset: "BTCB", free: "0.00001", locked: "0" }, { asset: "BAD", free: "0.01", locked: "0" },
+  ];
+  let tickerResponse: unknown = tickers;
+  const calls: Parameters<typeof httpJson>[] = [];
+  const transport: typeof httpJson = async (url, options) => {
+    if (url.pathname === "/api/v3/ticker/price") {
+      calls.push([url, options]);
+      if (tickerResponse instanceof Error) throw tickerResponse;
+      return tickerResponse;
+    }
+    if (url.pathname === "/api/v3/account") return { balances };
+    if (url.pathname.endsWith("/get-funding-asset")) return [];
+    if (url.pathname.endsWith("/flexible/position")) return { rows: [{ asset: "BNB", totalAmount: "0.001" }], total: 1 };
+    return { rows: [], total: 0 };
+  };
+  const options = { ...exchange, minValueUsd: "1" };
+  const all = ["BAD", "BNB", "BNBFD", "BTC", "BTCB", "ETH", "FD", "SOL", "USDT"];
+  for (const minValueUsd of [undefined, "0"]) {
+    const holdings = await fetchBinanceBalances({ ...options, minValueUsd }, transport);
+    assert.deepEqual(holdings.map(({ symbol }) => symbol), all);
+  }
+  assert.equal(calls.length, 0);
+
+  const holdings = await fetchBinanceBalances(options, transport);
+  assert.deepEqual(calls, [[new URL("/api/v3/ticker/price", exchange.baseUrl), { proxy: exchange.proxy }]]);
+  assert.deepEqual(holdings.map(({ symbol }) => symbol), ["BAD", "BNBFD", "BTCB", "ETH", "FD", "SOL", "USDT"]);
+
+  for (const failure of [new HttpStatusError(503), { code: -1003 }]) {
+    tickerResponse = failure;
+    const fallback = await fetchBinanceBalances(options, transport);
+    assert.deepEqual(fallback.map(({ symbol }) => symbol), all);
+  }
 });
 
 test("OKX treats empty strings as zero in funding, cash, equity, savings and staking", async () => {
@@ -381,4 +508,88 @@ test("CLI pairs into a 0600 config, previews and syncs while redacting local cre
   assert.match(errors.at(-1)!, /0600/);
   for (const secret of [exchange.apiKey, exchange.secretKey, passphrase, credential, pairCode])
     assert.ok(![...logs, ...errors].join("\n").includes(secret));
+});
+
+test("CLI applies global and account USD minimums to both exchanges and validates config before requests", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "selfos-treasury-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "config.json");
+  const errors: string[] = [];
+  const writes: { holdings: { symbol: string; quantity: string }[]; zeroMissing: boolean }[] = [];
+  const tickerPaths: string[] = [];
+  let requests = 0;
+  const transport: typeof httpJson = async (url, options) => {
+    requests++;
+    if (url.origin === "https://selfos.invalid") {
+      const body = JSON.parse(options!.body!);
+      assert.equal(body.minValueUsd, undefined);
+      writes.push(body);
+      return {
+        dryRun: body.dryRun, createdAssets: [], applied: [], skipped: [],
+        wallet: { name: body.walletName, id: deviceId, created: false },
+      };
+    }
+    switch (url.pathname) {
+      case "/api/v5/market/tickers":
+        tickerPaths.push(url.pathname);
+        return { code: "0", data: [{ instId: "COIN-USDT", last: "2" }] };
+      case "/api/v3/ticker/price":
+        tickerPaths.push(url.pathname);
+        return [{ symbol: "COINUSDT", price: "2" }];
+      case "/api/v5/asset/balances":
+        return { code: "0", data: [{ ccy: "COIN", bal: "0.25" }, { ccy: "UNKNOWN", bal: "0.01" }] };
+      case "/api/v3/account":
+        return { balances: [{ asset: "COIN", free: "0.25", locked: "0" }, { asset: "UNKNOWN", free: "0.01", locked: "0" }] };
+      case "/sapi/v1/asset/get-funding-asset":
+        return [];
+      default:
+        return url.pathname.startsWith("/api/v5/") ? { code: "0", data: [] } : { rows: [], total: 0 };
+    }
+  };
+  const run = (command: string) =>
+    runTreasuryCli([command, "--home", dir], () => {}, (line) => errors.push(line), transport);
+
+  assert.equal(await run("init-config"), 0);
+  const config = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(config.minValueUsd, "1");
+  config.selfos = { endpoint: "https://selfos.invalid", deviceId, deviceName: "CLI", credential };
+  config.accounts = config.accounts.map((account: object) => ({ ...account, ...exchange, passphrase, enabled: true }));
+  const save = () => writeFile(file, JSON.stringify(config), { mode: 0o600 });
+  const dust = { symbol: "COIN", quantity: "0.25" };
+  const unpriced = { symbol: "UNKNOWN", quantity: "0.01" };
+
+  for (const account of config.accounts) {
+    await save();
+    assert.equal(await run("test"), 0);
+    assert.deepEqual(writes.splice(0).map(({ holdings, zeroMissing }) => ({ holdings, zeroMissing })), [
+      { holdings: [unpriced], zeroMissing: true }, { holdings: [unpriced], zeroMissing: true },
+    ]);
+    assert.deepEqual(tickerPaths.splice(0), ["/api/v5/market/tickers", "/api/v3/ticker/price"]);
+
+    account.minValueUsd = "0";
+    await save();
+    assert.equal(await run("test"), 0);
+    assert.deepEqual(writes.splice(0).map(({ holdings }) => holdings),
+      account.provider === "okx" ? [[dust, unpriced], [unpriced]] : [[unpriced], [dust, unpriced]]);
+    assert.deepEqual(tickerPaths.splice(0), [account.provider === "okx" ? "/api/v3/ticker/price" : "/api/v5/market/tickers"]);
+    delete account.minValueUsd;
+  }
+
+  delete config.minValueUsd;
+  await save();
+  assert.equal(await run("test"), 0);
+  assert.deepEqual(writes.splice(0).map(({ holdings }) => holdings), [[dust, unpriced], [dust, unpriced]]);
+  assert.deepEqual(tickerPaths, []);
+
+  const before = requests;
+  for (const scope of [config, ...config.accounts]) {
+    for (const invalid of [-1, "-1", "1e-3", "0.0000000000001"]) {
+      scope.minValueUsd = invalid;
+      await save();
+      assert.equal(await run("test"), 1);
+      assert.match(errors.at(-1)!, /minValueUsd/);
+    }
+    delete scope.minValueUsd;
+  }
+  assert.equal(requests, before);
 });

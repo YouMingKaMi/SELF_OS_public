@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { Balances, record, records } from "./balances.ts";
+import { Balances, filterHoldingsByMinUsd, isPositiveDecimal, record, records } from "./balances.ts";
 import { endpointOrigin, environmentProxy, httpJson, HttpStatusError } from "./http.ts";
 
 export type BinanceOptions = {
@@ -7,12 +7,20 @@ export type BinanceOptions = {
   secretKey: string;
   baseUrl?: string;
   proxy?: string;
+  minValueUsd?: string;
   onFundingUnavailable?: () => void;
 };
+
+const usdQuotes = ["USDT", "USDC", "FDUSD", "USD"];
+const unsupportedUsdSuffixes = ["BUSD", "TUSD", "PYUSD"];
 
 export async function fetchBinanceBalances(options: BinanceOptions, request = httpJson) {
   const origin = endpointOrigin(options.baseUrl ?? "https://api.binance.com");
   const proxy = options.proxy ?? environmentProxy();
+
+  async function spotTickers() {
+    return records(await request(new URL("/api/v3/ticker/price", origin), { proxy }));
+  }
 
   async function query(path: string, method: "GET" | "POST" = "GET", fields: Record<string, string> = {}) {
     const params = new URLSearchParams({ ...fields, timestamp: String(Date.now()), recvWindow: "10000" });
@@ -72,5 +80,22 @@ export async function fetchBinanceBalances(options: BinanceOptions, request = ht
   for (const row of records(funding ?? [])) amounts.add(row.asset, row.free, row.locked, row.freeze, row.withdrawing);
   for (const row of flexible) amounts.add(row.asset, row.totalAmount);
   for (const row of locked) amounts.add(row.asset, row.amount);
-  return amounts.holdings();
+  const holdings = amounts.holdings();
+  if (!isPositiveDecimal(options.minValueUsd)) return holdings;
+
+  const prices = new Map<string, { price: string; priority: number }>();
+  for (const row of await spotTickers().catch(() => [])) {
+    const pair = row.symbol;
+    if (typeof pair !== "string") continue;
+    // These unsupported quotes also end in USD. Avoid attributing their prices to another asset.
+    if (unsupportedUsdSuffixes.some((quote) => pair.endsWith(quote))) continue;
+    const priority = usdQuotes.findIndex((quote) => pair.endsWith(quote));
+    if (priority < 0) continue;
+    const quote = usdQuotes[priority];
+    const symbol = pair.slice(0, -quote.length);
+    if (!symbol || symbol === quote || (prices.get(symbol)?.priority ?? usdQuotes.length) <= priority) continue;
+    prices.set(symbol, { price: typeof row.price === "string" ? row.price : "", priority });
+  }
+  const usdPrices = new Map([...prices].map(([symbol, { price }]) => [symbol, price]));
+  return filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd);
 }

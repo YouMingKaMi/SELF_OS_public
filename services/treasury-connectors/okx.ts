@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { Balances, record, records } from "./balances.ts";
+import { Balances, filterHoldingsByMinUsd, isPositiveDecimal, record, records } from "./balances.ts";
 import { endpointOrigin, environmentProxy, httpJson, HttpStatusError } from "./http.ts";
 
 export type OkxOptions = {
@@ -8,6 +8,7 @@ export type OkxOptions = {
   passphrase: string;
   baseUrl?: string;
   proxy?: string;
+  minValueUsd?: string;
   includeTradingEquity?: boolean;
   onStakingUnavailable?: () => void;
 };
@@ -22,9 +23,17 @@ class OkxApiError extends Error {
 
 const balance = (value: unknown) => value === "" ? "0" : value;
 
+const usdQuotes = ["USDT", "USDC", "USD"];
+
 export async function fetchOkxBalances(options: OkxOptions, request = httpJson) {
   const origin = endpointOrigin(options.baseUrl ?? "https://www.okx.com");
   const proxy = options.proxy ?? environmentProxy();
+
+  async function spotTickers() {
+    const body = record(await request(new URL("/api/v5/market/tickers?instType=SPOT", origin), { proxy }));
+    return body.code === "0" ? records(body.data) : [];
+  }
+
   async function query(path: string) {
     const timestamp = new Date().toISOString();
     const signature = createHmac("sha256", options.secretKey)
@@ -69,5 +78,18 @@ export async function fetchOkxBalances(options: OkxOptions, request = httpJson) 
     const investments = order.investData === undefined ? [order] : records(order.investData);
     for (const row of investments) amounts.add(row.ccy, balance(row.amt));
   }
-  return amounts.holdings();
+  const holdings = amounts.holdings();
+  if (!isPositiveDecimal(options.minValueUsd)) return holdings;
+
+  const prices = new Map<string, { price: string; priority: number }>();
+  for (const row of await spotTickers().catch(() => [])) {
+    if (typeof row.instId !== "string") continue;
+    const [symbol, quote, extra] = row.instId.split("-");
+    if (!symbol || extra !== undefined || symbol === quote) continue;
+    const priority = usdQuotes.indexOf(quote);
+    if (priority < 0 || (prices.get(symbol)?.priority ?? usdQuotes.length) <= priority) continue;
+    prices.set(symbol, { price: typeof row.last === "string" ? row.last : "", priority });
+  }
+  const usdPrices = new Map([...prices].map(([symbol, { price }]) => [symbol, price]));
+  return filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd);
 }

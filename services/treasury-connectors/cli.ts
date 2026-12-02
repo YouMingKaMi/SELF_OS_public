@@ -14,14 +14,15 @@ type SelfOsDevice = { endpoint: string; deviceId: string; deviceName: string; cr
 type Account = {
   id: string; provider: "okx" | "binance"; enabled: boolean;
   walletId?: string; walletName: string; apiKey: string; secretKey: string; passphrase?: string;
-  baseUrl?: string; proxy?: string; zeroMissing?: boolean; minDeltaCny?: string; includeTradingEquity?: boolean;
+  baseUrl?: string; proxy?: string; zeroMissing?: boolean; minDeltaCny?: string; minValueUsd?: string; includeTradingEquity?: boolean;
 };
 type Config = {
-  selfos?: SelfOsDevice; proxy?: string; minDeltaCny?: string; accounts: Account[];
+  selfos?: SelfOsDevice; proxy?: string; minDeltaCny?: string; minValueUsd?: string; accounts: Account[];
 };
 
 const template: Config = {
   minDeltaCny: treasurySyncDefaults.minDeltaCny,
+  minValueUsd: "1",
   accounts: [
     { id: "okx", provider: "okx", enabled: false, walletName: "欧易", apiKey: "", secretKey: "", passphrase: "" },
     { id: "binance", provider: "binance", enabled: false, walletName: "币安", apiKey: "", secretKey: "" },
@@ -57,6 +58,8 @@ function parseConfig(value: unknown): Config {
   if (!Array.isArray(config.accounts) || !isOptional(config.proxy, "string") || !validDecimal(config.minDeltaCny))
     throw new CliError("config.json 的 accounts、proxy 或 minDeltaCny 格式无效");
 
+  if (!validDecimal(config.minValueUsd)) throw new CliError("config.json 的 minValueUsd 格式无效");
+
   const seen = new Set<string>();
   for (const raw of config.accounts) {
     const account = jsonRecord(raw);
@@ -70,6 +73,7 @@ function parseConfig(value: unknown): Config {
         !isOptional(account.proxy, "string") || !isOptional(account.zeroMissing, "boolean") ||
         !isOptional(account.includeTradingEquity, "boolean") || !validDecimal(account.minDeltaCny))
       throw new CliError("config.json 包含无效账户或重复账户 ID");
+    if (!validDecimal(account.minValueUsd)) throw new CliError("config.json 的账户 minValueUsd 格式无效");
     seen.add(account.id);
   }
   if (config.selfos !== undefined) {
@@ -261,6 +265,7 @@ export async function runTreasuryCli(
         const exchange = {
           apiKey: account.apiKey, secretKey: account.secretKey, baseUrl: account.baseUrl,
           proxy: values.proxy ?? account.proxy ?? config.proxy,
+          minValueUsd: account.minValueUsd ?? config.minValueUsd,
         };
         let missingSource: string | undefined;
         const holdings = account.provider === "binance"

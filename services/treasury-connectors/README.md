@@ -25,6 +25,8 @@
 
 `accounts[]` 可设置 `walletId`、`baseUrl`、`proxy`、`zeroMissing`、`minDeltaCny`，欧易还支持 `includeTradingEquity`。`minDeltaCny` 可在顶层设置，账户设置优先。余额快照会提交采集开始时间，请保持客户端和服务器时钟同步。定时同步使用一份配置与一套调度，避免重复采集。
 
+`minValueUsd` 可在顶层和账户中设置，账户值优先。新配置模板为 `"1"`，已有配置省略该字段或设为 `"0"` 时关闭过滤。连接器使用交易所公开现货价格，省略估值严格低于门槛的持仓。没有可用价格的持仓会保留，列入内置名单的美元稳定币在没有报价时按 1 美元估算。启用 `zeroMissing` 时，低于门槛而省略的已有持仓将在对应钱包归零。
+
 ## 欧易 OKX
 
 在账户的 API 管理中新建 `Read` 密钥并设置 Passphrase。只勾选读取权限。可按你的网络条件在平台绑定出口 IP。`baseUrl` 默认 `https://www.okx.com`，区域站账户请使用平台为该账户指定的官方 HTTPS API 源地址。连接器合并资金账户、交易账户现金余额、活期储蓄和活跃链上赚币本金。只有明确需要交易账户权益时才设置 `includeTradingEquity: true`。如果活跃赚币接口明确不支持，CLI 会标记快照不完整。所用端点和签名见 [OKX V5 官方文档](https://www.okx.com/docs-v5/en/)。
