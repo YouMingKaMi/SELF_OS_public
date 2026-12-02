@@ -45,6 +45,19 @@ const coins = {
   ETC: ["Ethereum Classic", "ethereum-classic"],
   WBTC: ["Wrapped Bitcoin", "wrapped-bitcoin"],
   BGB: ["Bitget Token", "bitget-token"],
+  XAUT: ["Tether Gold", "tether-gold"],
+  PAXG: ["PAX Gold", "pax-gold"],
+  FLOKI: ["FLOKI", "floki"],
+  MOODENG: ["Moo Deng", "moo-deng"],
+  BNSOL: ["Binance Staked SOL", "binance-staked-sol"],
+  WBETH: ["Wrapped Beacon ETH", "wrapped-beacon-eth"],
+  STETH: ["Lido Staked ETH", "staked-ether"],
+  BONK: ["Bonk", "bonk"],
+  WIF: ["dogwifhat", "dogwifcoin"],
+  ENA: ["Ethena", "ethena"],
+  ONDO: ["Ondo", "ondo-finance"],
+  HYPE: ["Hyperliquid", "hyperliquid"],
+  PYUSD: ["PayPal USD", "paypal-usd"],
 } as const;
 export const treasuryCryptoCatalog = Object.freeze(Object.fromEntries(
   Object.entries(coins).map(([symbol, [name, id]]) => [

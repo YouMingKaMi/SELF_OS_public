@@ -20,6 +20,8 @@ class OkxApiError extends Error {
   }
 }
 
+const balance = (value: unknown) => value === "" ? "0" : value;
+
 export async function fetchOkxBalances(options: OkxOptions, request = httpJson) {
   const origin = endpointOrigin(options.baseUrl ?? "https://www.okx.com");
   const proxy = options.proxy ?? environmentProxy();
@@ -56,16 +58,16 @@ export async function fetchOkxBalances(options: OkxOptions, request = httpJson) 
     }),
   ]);
   const amounts = new Balances();
-  for (const row of funding) amounts.add(row.ccy, row.bal);
+  for (const row of funding) amounts.add(row.ccy, balance(row.bal));
   for (const row of trading) {
     for (const detail of records(row.details)) {
-      amounts.add(detail.ccy, options.includeTradingEquity ? detail.eq : detail.cashBal);
+      amounts.add(detail.ccy, balance(options.includeTradingEquity ? detail.eq : detail.cashBal));
     }
   }
-  for (const row of savings) amounts.add(row.ccy, row.amt);
+  for (const row of savings) amounts.add(row.ccy, balance(row.amt));
   for (const order of staking) {
     const investments = order.investData === undefined ? [order] : records(order.investData);
-    for (const row of investments) amounts.add(row.ccy, row.amt);
+    for (const row of investments) amounts.add(row.ccy, balance(row.amt));
   }
   return amounts.holdings();
 }

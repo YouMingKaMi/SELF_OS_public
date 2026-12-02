@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import tls from "node:tls";
+import { Balances } from "../../services/treasury-connectors/balances.ts";
 import { fetchBinanceBalances } from "../../services/treasury-connectors/binance.ts";
 import { runTreasuryCli } from "../../services/treasury-connectors/cli.ts";
 import { httpJson, HttpStatusError } from "../../services/treasury-connectors/http.ts";
@@ -55,6 +56,79 @@ test("OKX signs read-only requests and merges funding, cash or equity, savings a
   const equity = await fetchOkxBalances({ ...base, includeTradingEquity: true }, transport);
   assert.equal(equity[0].quantity, "9007199254740995.000000000003");
   assert.deepEqual(calls, new Set(Object.keys(fixtures)));
+});
+
+test("OKX rounds 16–18 decimal balances only after merging funding, trading and savings", async () => {
+  const fixtures: Record<string, unknown[]> = {
+    "/api/v5/asset/balances": [
+      { ccy: "BTC", bal: "1.9999999999991001" }, { ccy: "ETH", bal: "0.0000000000001999" },
+    ],
+    "/api/v5/account/balance": [{ details: [
+      { ccy: "BTC", cashBal: "0.00000000000020001" }, { ccy: "ETH", cashBal: "0.00000000000019999" },
+    ] }],
+    "/api/v5/finance/savings/balance": [
+      { ccy: "BTC", amt: "0.000000000000199891" }, { ccy: "ETH", amt: "0.000000000000100109" },
+    ],
+  };
+  const transport: typeof httpJson = async (url) => ({ code: "0", data: fixtures[url.pathname] ?? [] });
+  assert.deepEqual(await fetchOkxBalances({ ...exchange, passphrase }, transport), [{ symbol: "BTC", quantity: "2" }]);
+});
+
+test("exchange balance aggregation handles scientific notation and preserves 36 fractional digits", () => {
+  const amounts = new Balances();
+  amounts.add("BTC", " 1.25e-10 ", "4E-12");
+  amounts.add("ETH", "2.5e-13", "2.5e-13");
+  amounts.add("SOL", "5e-13");
+  amounts.add("USDC", "1.5e+2", "-0.5");
+  amounts.add("USDT", "4.99999999999999999999999e-13", "1e-36");
+  amounts.add("XRP", "5e-13", "-1e-36");
+  amounts.add("OKB", "1000.0000000000000000000000000000000000000000e-000000000003");
+  assert.deepEqual(amounts.holdings(), [
+    { symbol: "BTC", quantity: "0.000000000129" },
+    { symbol: "ETH", quantity: "0.000000000001" },
+    { symbol: "OKB", quantity: "1" },
+    { symbol: "SOL", quantity: "0.000000000001" },
+    { symbol: "USDC", quantity: "149.5" },
+    { symbol: "USDT", quantity: "0.000000000001" },
+  ]);
+});
+
+test("exchange balances reject invalid amounts, out-of-range precision and negative net totals", () => {
+  const amounts = new Balances();
+  for (const value of [1, null, undefined, "", " ", "NaN", "Infinity", "1,000", "1e", "1.2.3",
+    "1e18", "1e9999999999", "1e-37"]) {
+    assert.throws(() => amounts.add("BTC", "1", value), /余额超出支持/);
+  }
+  assert.deepEqual(amounts.holdings(), []);
+  amounts.add("BTC", "1000000000000000000e-1");
+  assert.deepEqual(amounts.holdings(), [{ symbol: "BTC", quantity: "100000000000000000" }]);
+  amounts.add("ETH", "999999999999999999.9999999999995");
+  assert.throws(() => amounts.holdings(), /合并后的余额超出支持的范围/);
+
+  const negative = new Balances();
+  negative.add("BTC", "5e-13", "-6e-13");
+  assert.throws(() => negative.holdings(), /交易所返回负持仓/);
+});
+
+test("OKX treats empty strings as zero in funding, cash, equity, savings and staking", async () => {
+  const fixtures: Record<string, unknown[]> = {
+    "/api/v5/asset/balances": [{ ccy: "BTC", bal: "" }],
+    "/api/v5/account/balance": [{ details: [{ ccy: "BTC", cashBal: "", eq: "" }] }],
+    "/api/v5/finance/savings/balance": [{ ccy: "BTC", amt: "" }],
+    "/api/v5/finance/staking-defi/orders-active": [{ investData: [
+      { ccy: "BTC", amt: "" }, { ccy: "BTC", amt: "1" }, { ccy: "ETH", amt: "" },
+    ] }],
+  };
+  const options = { ...exchange, passphrase };
+  const transport: typeof httpJson = async (url) => ({ code: "0", data: fixtures[url.pathname] });
+  const expected = [{ symbol: "BTC", quantity: "1" }];
+  assert.deepEqual(await fetchOkxBalances(options, transport), expected);
+  assert.deepEqual(await fetchOkxBalances({ ...options, includeTradingEquity: true }, transport), expected);
+  for (const bal of [0, null, " ", "not-a-balance"]) {
+    await assert.rejects(fetchOkxBalances(options, async (url, request) => url.pathname === "/api/v5/asset/balances"
+      ? { code: "0", data: [{ ccy: "BTC", bal }] }
+      : transport(url, request)), /余额超出支持/);
+  }
 });
 
 test("OKX skips an unsupported staking endpoint only, and fails on incomplete required data", async () => {

@@ -99,6 +99,30 @@ test("planner quotes only symbols without a supplied price and prefers an existi
   ] }, rows), ["coingecko:wrapped-bitcoin"]);
 });
 
+test("planner resolves the expanded crypto catalog to CoinGecko quote IDs", () => {
+  const coins = [
+    ["XAUT", "Tether Gold", "tether-gold"],
+    ["PAXG", "PAX Gold", "pax-gold"],
+    ["FLOKI", "FLOKI", "floki"],
+    ["MOODENG", "Moo Deng", "moo-deng"],
+    ["BNSOL", "Binance Staked SOL", "binance-staked-sol"],
+    ["WBETH", "Wrapped Beacon ETH", "wrapped-beacon-eth"],
+    ["STETH", "Lido Staked ETH", "staked-ether"],
+    ["BONK", "Bonk", "bonk"],
+    ["WIF", "dogwifhat", "dogwifcoin"],
+    ["ENA", "Ethena", "ethena"],
+    ["ONDO", "Ondo", "ondo-finance"],
+    ["HYPE", "Hyperliquid", "hyperliquid"],
+    ["PYUSD", "PayPal USD", "paypal-usd"],
+  ];
+  const request = {
+    walletName: "新钱包", holdings: coins.map(([symbol]) => ({ symbol: symbol.toLowerCase(), quantity: "1" })),
+  };
+  assert.deepEqual(treasurySyncQuoteIds(request, empty), coins.map(([, , id]) => "coingecko:" + id));
+  assert.deepEqual(plan(request).response.createdAssets.map(({ symbol, name, quoteId }) => [symbol, name, quoteId]),
+    coins.map(([symbol, name, id]) => [symbol, name, "coingecko:" + id]));
+});
+
 test("planner binds plain wallets by ID and uses signed exact CNY amounts", () => {
   const cash = row("wallet", 20, { name: "现金", currency: "CNY", category: "cny" });
   const rows = { ...empty, wallets: [cash], entries: [

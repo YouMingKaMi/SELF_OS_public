@@ -2,6 +2,29 @@ import { formatDecimal, parseDecimal } from "../../modules/treasury/index.ts";
 
 export type ExchangeHolding = { symbol: string; quantity: string };
 
+const exchangeDecimals = 36n;
+const contractDecimals = 12;
+const roundingUnit = 10n ** (exchangeDecimals - BigInt(contractDecimals));
+const exchangeDecimal = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?)0*(\d{1,9}))?$/;
+
+function parseExchangeDecimal(value: unknown): bigint | null {
+  const match = typeof value === "string" ? exchangeDecimal.exec(value.trim()) : null;
+  if (!match) return null;
+  const [, sign, integer, fraction = "", exponentSign = "", exponentDigits = "0"] = match;
+  const digits = (integer + fraction).replace(/^0+/, "");
+  if (!digits) return 0n;
+  const shift = exchangeDecimals + BigInt(exponentSign + exponentDigits) - BigInt(fraction.length);
+  // Check the normalized width before allocating any powers of ten.
+  const width = BigInt(digits.length) + shift;
+  if (width > 18n + exchangeDecimals || width <= 0n) return null;
+  if (shift >= 0n) return BigInt(sign + digits) * 10n ** shift;
+
+  // Extra trailing zeroes do not increase the precision of the amount.
+  const kept = Number(width);
+  if (/[1-9]/.test(digits.slice(kept))) return null;
+  return BigInt(sign + digits.slice(0, kept));
+}
+
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("交易所返回的余额格式无效");
@@ -21,7 +44,7 @@ export class Balances {
     if (!symbol || symbol.length > 32) throw new Error("交易所返回的资产符号无效");
     let total = this.amounts.get(symbol) ?? 0n;
     for (const value of values) {
-      const parsed = typeof value === "string" ? parseDecimal(value.replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")) : null;
+      const parsed = parseExchangeDecimal(value);
       if (parsed === null) throw new Error("交易所余额超出支持的整数或小数精度");
       total += parsed;
     }
@@ -32,8 +55,9 @@ export class Balances {
     const holdings: ExchangeHolding[] = [];
     for (const [symbol, total] of this.amounts) {
       if (total < 0n) throw new Error("交易所返回负持仓，无法同步为非负余额");
-      if (total === 0n) continue;
-      const quantity = formatDecimal(total, 12);
+      const rounded = (total + roundingUnit / 2n) / roundingUnit;
+      if (rounded === 0n) continue;
+      const quantity = formatDecimal(rounded, contractDecimals);
       if (parseDecimal(quantity) === null) throw new Error("合并后的余额超出支持的范围");
       holdings.push({ symbol, quantity });
     }
