@@ -20,6 +20,7 @@ const exchange = {
   baseUrl: "https://exchange.invalid", proxy: "http://proxy.invalid:7890",
 };
 const passphrase = "synthetic-passphrase";
+const tickerError = { message: "无法获取交易所现货行情，已中止同步以避免尘埃资产写入" };
 const credential = "synthetic-selfos-credential";
 const pairCode = "SYNTH-PAIR";
 const deviceId = randomUUID();
@@ -141,7 +142,7 @@ test("minimum USD filtering compares exact products and keeps holdings with unus
   ]);
 });
 
-test("OKX filters with unsigned spot tickers and preserves unpriced assets if tickers fail", async () => {
+test("OKX filters with unsigned spot tickers and rejects unavailable USD prices", async () => {
   const tickers = [
     { instId: "OKSOL-USDT", last: "72.24" },
     { instId: "OKSOL-USDC", last: "9000" },
@@ -184,14 +185,14 @@ test("OKX filters with unsigned spot tickers and preserves unpriced assets if ti
     { symbol: "UNKNOWN", quantity: "0.001" },
     { symbol: "USDT", quantity: "555.28" },
   ]);
-  for (const failure of [new HttpStatusError(503), { code: "50000", data: tickers }, { code: "0", data: null }]) {
+  for (const failure of [new HttpStatusError(503), { code: "50000", data: tickers }, { code: "0", data: [] },
+    { code: "0", data: null }, { code: "0", data: tickers.slice(-2) }]) {
     tickerResponse = failure;
-    const fallback = await fetchOkxBalances(options, transport);
-    assert.deepEqual(fallback.map(({ symbol }) => symbol), all.filter((symbol) => symbol !== "USDC"));
+    await assert.rejects(fetchOkxBalances(options, transport), tickerError);
   }
 });
 
-test("Binance filters with unsigned spot tickers in quote priority order and fails open", async () => {
+test("Binance filters with unsigned spot tickers in quote priority order and rejects unavailable USD prices", async () => {
   const tickers = [
     { symbol: "BTCUSDC", price: "100000" }, { symbol: "BTCUSDT", price: "50000" },
     { symbol: "ETHUSDC", price: "2000" }, { symbol: "ETHFDUSD", price: "1" },
@@ -230,10 +231,9 @@ test("Binance filters with unsigned spot tickers in quote priority order and fai
   assert.deepEqual(calls, [[new URL("/api/v3/ticker/price", exchange.baseUrl), { proxy: exchange.proxy }]]);
   assert.deepEqual(holdings.map(({ symbol }) => symbol), ["BAD", "BNBFD", "BTCB", "ETH", "FD", "SOL", "USDT"]);
 
-  for (const failure of [new HttpStatusError(503), { code: -1003 }]) {
+  for (const failure of [new HttpStatusError(503), { code: -1003 }, [], tickers.slice(-2)]) {
     tickerResponse = failure;
-    const fallback = await fetchBinanceBalances(options, transport);
-    assert.deepEqual(fallback.map(({ symbol }) => symbol), all);
+    await assert.rejects(fetchBinanceBalances(options, transport), tickerError);
   }
 });
 
@@ -458,6 +458,7 @@ test("CLI pairs into a 0600 config, previews and syncs while redacting local cre
     routedProxy = options?.proxy;
     if (failedExchange) throw new Error("upstream " + exchange.secretKey + " " + passphrase);
     if (unsupportedStaking && url.pathname.endsWith("/orders-active")) throw new HttpStatusError(404);
+    if (url.pathname === "/api/v5/market/tickers") return { code: "0", data: [{ instId: "BTC-USDT", last: "50000" }] };
     if (url.pathname.endsWith("/balances")) return { code: "0", data: [{ ccy: "BTC", bal: "1" }] };
     return { code: "0", data: [] };
   };

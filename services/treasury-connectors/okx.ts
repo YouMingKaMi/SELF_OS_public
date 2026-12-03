@@ -81,8 +81,9 @@ export async function fetchOkxBalances(options: OkxOptions, request = httpJson) 
   const holdings = amounts.holdings();
   if (!isPositiveDecimal(options.minValueUsd)) return holdings;
 
+  const tickerError = "无法获取交易所现货行情，已中止同步以避免尘埃资产写入";
   const prices = new Map<string, { price: string; priority: number }>();
-  for (const row of await spotTickers().catch(() => [])) {
+  for (const row of await spotTickers().catch((cause: unknown) => { throw new Error(tickerError, { cause }); })) {
     if (typeof row.instId !== "string") continue;
     const [symbol, quote, extra] = row.instId.split("-");
     if (!symbol || extra !== undefined || symbol === quote) continue;
@@ -91,5 +92,6 @@ export async function fetchOkxBalances(options: OkxOptions, request = httpJson) 
     prices.set(symbol, { price: typeof row.last === "string" ? row.last : "", priority });
   }
   const usdPrices = new Map([...prices].map(([symbol, { price }]) => [symbol, price]));
+  if (![...usdPrices.values()].some(isPositiveDecimal)) throw new Error(tickerError);
   return filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd);
 }

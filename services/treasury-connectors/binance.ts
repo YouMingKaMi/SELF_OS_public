@@ -83,8 +83,9 @@ export async function fetchBinanceBalances(options: BinanceOptions, request = ht
   const holdings = amounts.holdings();
   if (!isPositiveDecimal(options.minValueUsd)) return holdings;
 
+  const tickerError = "无法获取交易所现货行情，已中止同步以避免尘埃资产写入";
   const prices = new Map<string, { price: string; priority: number }>();
-  for (const row of await spotTickers().catch(() => [])) {
+  for (const row of await spotTickers().catch((cause: unknown) => { throw new Error(tickerError, { cause }); })) {
     const pair = row.symbol;
     if (typeof pair !== "string") continue;
     // These unsupported quotes also end in USD. Avoid attributing their prices to another asset.
@@ -97,5 +98,6 @@ export async function fetchBinanceBalances(options: BinanceOptions, request = ht
     prices.set(symbol, { price: typeof row.price === "string" ? row.price : "", priority });
   }
   const usdPrices = new Map([...prices].map(([symbol, { price }]) => [symbol, price]));
+  if (![...usdPrices.values()].some(isPositiveDecimal)) throw new Error(tickerError);
   return filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd);
 }

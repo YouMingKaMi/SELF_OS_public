@@ -368,7 +368,7 @@ export function MobileTreasury() {
       .reduce((at, e) => (str(e, "at") > at ? str(e, "at") : at), "");
 
   const heldIn = (walletId: string) =>
-    assets.filter((a) => report.assets[a.id]?.byWallet[walletId] !== undefined);
+    assets.filter((a) => (report.assets[a.id]?.byWallet[walletId] ?? 0n) > 0n);
 
   const breakdownItems = useMemo(() => {
     const all = [
@@ -565,7 +565,7 @@ export function MobileTreasury() {
                         const aTotal = report.assets[asset.id];
                         const q = quoteOf(asset);
                         const aUnit = unitOf(asset);
-                        const wCount = Object.keys(aTotal?.byWallet ?? {}).length;
+                        const wCount = Object.values(aTotal?.byWallet ?? {}).filter((q) => q > 0n).length;
                         const symbol = str(asset, "symbol");
                         return (
                           <React.Fragment key={asset.id}>
@@ -1097,13 +1097,13 @@ function AssetDetailView({
   const symbol = str(asset, "symbol");
   const holders = useMemo(
     () =>
-      Object.entries(total?.byWallet ?? {}).sort((a, b) =>
-        b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0,
-      ),
+      Object.entries(total?.byWallet ?? {})
+        .filter(([, q]) => q > 0n)
+        .sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0)),
     [total],
   );
   const otherAccounts = useMemo(
-    () => accounts.filter((w) => total?.byWallet[w.id] === undefined),
+    () => accounts.filter((w) => (total?.byWallet[w.id] ?? 0n) <= 0n),
     [accounts, total],
   );
   const orderedEntries = useMemo(
@@ -1520,7 +1520,7 @@ function AccountDetailView({
   const heldAssets = useMemo(
     () =>
       assets.filter(
-        (a) => scoped.assets[a.id]?.byWallet[account.id] !== undefined,
+        (a) => (scoped.assets[a.id]?.byWallet[account.id] ?? 0n) > 0n,
       ),
     [assets, scoped, account.id],
   );
