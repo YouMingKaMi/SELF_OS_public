@@ -49,11 +49,21 @@ widget_settings = ('PRODUCT_BUNDLE_IDENTIFIER = org.personalcouncil.next.studio.
                    'APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; '
                    'SWIFT_ACTIVE_COMPILATION_CONDITIONS = COUNCIL_WIDGET; '
                    'MARKETING_VERSION = 0.3.22; CURRENT_PROJECT_VERSION = 28; CODE_SIGN_STYLE = Automatic;')
+release_settings = (
+    ' SWIFT_OPTIMIZATION_LEVEL = "-O";'
+    ' SWIFT_COMPILATION_MODE = wholemodule;'
+    ' DEPLOYMENT_POSTPROCESSING = YES;'
+    ' STRIP_INSTALLED_PRODUCT = YES;'
+    ' STRIP_STYLE = "non-global";'
+    ' DEAD_CODE_STRIPPING = YES;'
+    ' DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";'
+)
 configs, pconfigs, widget_configs = [], [], []
 for name in ['Debug', 'Release']:
     configs.append(obj('target' + name, f'isa = XCBuildConfiguration; name = {name}; buildSettings = {{ {settings} }};'))
     widget_configs.append(obj('widgettarget' + name, f'isa = XCBuildConfiguration; name = {name}; buildSettings = {{ {widget_settings} }};'))
-    pconfigs.append(obj('project' + name, f'isa = XCBuildConfiguration; name = {name}; buildSettings = {{ SDKROOT = iphoneos; CLANG_ENABLE_MODULES = YES; }};'))
+    project_settings = release_settings if name == 'Release' else ''
+    pconfigs.append(obj('project' + name, f'isa = XCBuildConfiguration; name = {name}; buildSettings = {{ SDKROOT = iphoneos; CLANG_ENABLE_MODULES = YES;{project_settings} }};'))
 targetlist = obj('targetlist', f'isa = XCConfigurationList; buildConfigurations = ({",".join(configs)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 projectlist = obj('projectlist', f'isa = XCConfigurationList; buildConfigurations = ({",".join(pconfigs)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 widget_targetlist = obj('widgettargetlist', f'isa = XCConfigurationList; buildConfigurations = ({",".join(widget_configs)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
