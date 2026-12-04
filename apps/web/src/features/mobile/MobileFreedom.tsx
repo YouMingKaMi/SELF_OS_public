@@ -267,19 +267,20 @@ export function MobileFreedom() {
     () => dailyCost(expenses, now, costOptions),
     [expenses, now, basis, settings.since],
   );
-  const yesterdayAverage = useMemo(() => {
+  const previousCost = useMemo(() => {
     const yesterday = shiftDay(now, -1);
     return dailyCost(
       expenses.map((row) => expenseKnownAt(row, yesterday)),
       yesterday,
       costOptions,
-    ).average;
+    );
   }, [expenses, now, basis, settings.since]);
+  const yesterdayAverage = previousCost.average;
 
   const free = freedom({
     assets: total,
     startAssets: startTotal ?? 0n,
-    average: complete ? cost.average : 0,
+    cost: complete ? cost : { total: 0, days: 0 },
     volatile: volatileTotal,
   });
 
@@ -309,7 +310,7 @@ export function MobileFreedom() {
   const beforeDays = freedom({
     assets: total,
     startAssets: total,
-    average: yesterdayAverage,
+    cost: previousCost,
   }).days;
   const todayEffect =
     free.days !== null && beforeDays !== null ? free.days - beforeDays : null;

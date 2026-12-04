@@ -21,20 +21,22 @@ export function parseDecimal(value: string): bigint | null {
   return m[1] ? -scaled : scaled;
 }
 
-/** Market providers can encode decimals with an exponent. Normalize without a Number round trip. */
+/** Normalize provider prices, including extra decimal places and exponents, without a Number round trip. */
 export function parseQuote(value: string): bigint | null {
   const exact = parseDecimal(value);
   if (exact !== null) return exact;
-  const match = /^(-?)(\d{1,18})(?:\.(\d{1,24}))?[eE]([+-]?\d{1,3})$/.exec(value.trim());
+  const match = /^(-?)(\d{1,18})(?:\.(\d{1,24}))?(?:[eE]([+-]?\d{1,3}))?$/.exec(value.trim());
   if (!match) return null;
   const fraction = match[3] ?? "";
-  const scale = 12 + Number(match[4]) - fraction.length;
+  const scale = 12 + Number(match[4] ?? 0) - fraction.length;
   const digits = (match[2] + fraction).replace(/^0+/, "");
   if (!digits) return 0n;
-  if (digits.length + scale > 30) return null;
+  const scaledLength = digits.length + scale;
+  // A nonzero quote below the fixed-point precision cannot value the holding as zero.
+  if (scaledLength < 1 || scaledLength > 30) return null;
   const magnitude = scale >= 0
     ? BigInt(digits) * 10n ** BigInt(scale)
-    : BigInt(digits.slice(0, digits.length + scale <= 0 ? 0 : digits.length + scale) || "0");
+    : BigInt(digits.slice(0, scaledLength));
   return match[1] ? -magnitude : magnitude;
 }
 
@@ -50,6 +52,12 @@ const cents = (value: bigint) => {
   const sign = value < 0n ? -1n : 1n;
   return sign * ((value * sign * 200n + VALUE_SCALE) / (2n * VALUE_SCALE));
 };
+
+/** Both quantity and the CNY unit price are scaled decimals. */
+export function holdingValueCents(quantity: bigint, price: bigint | null | undefined): bigint | null {
+  return price == null ? null : cents(quantity * price * SCALE);
+}
+
 type Valuation = { known: number; unknown: number; value: bigint };
 export type SelectedValuation = { value: bigint; known: number; unknown: number };
 type Plain = { quantity: bigint | null; price: bigint | null; rate: bigint | null };
@@ -100,13 +108,17 @@ export function treasury(input: {
   before?: number;
   /** Instant of the closing "now" point; without it no live point is added. */
   now?: string;
+  /** Scope balances to one wallet while still following market prices from every wallet. */
+  walletId?: string;
   /** Project this selection's history using timestamped balances and prices. */
   historyOf?: { wallets: ReadonlySet<string>; assets: ReadonlySet<string> };
 }): TreasuryReport {
   const wallets = input.wallets.filter((w) => !w.deleted);
+  const walletIds = new Set(wallets.map((wallet) => wallet.id));
   const assets = input.assets.filter((a) => !a.deleted);
   const plain = new Map<string, Plain>();
   for (const w of wallets) {
+    if (input.walletId !== undefined && w.id !== input.walletId) continue;
     const fixed = ["cny", "external"].includes(text(w, "category"));
     plain.set(w.id, {
       quantity: null,
@@ -157,10 +169,12 @@ export function treasury(input: {
     }
   }
   const rows = [
-    ...Array.from(entries.values()).filter(
-      (e) => !e.deleted && plain.has(text(e, "walletId")) &&
-        (!e.data.assetId || held.has(text(e, "assetId"))),
-    ).map((row) => ({ row, observed: false, time: Date.parse(text(row, "at")) })),
+    ...Array.from(entries.values()).filter((row) => {
+      if (row.deleted) return false;
+      const wallet = text(row, "walletId");
+      const asset = text(row, "assetId");
+      return asset ? walletIds.has(wallet) && held.has(asset) : plain.has(wallet);
+    }).map((row) => ({ row, observed: false, time: Date.parse(text(row, "at")) })),
     ...(input.prices ?? [])
       .filter((p) => !p.deleted && held.has(text(p, "assetId")))
       .map((row) => ({ row, observed: true, time: Date.parse(text(row, "at")) })),
@@ -185,7 +199,10 @@ export function treasury(input: {
         const price = parseQuote(text(row, "price"));
         if (price !== null) recorded.set(assetId, price * SCALE);
       } else {
-        const quantity = parseDecimal(text(row, "quantity"));
+        const inScope = plain.has(walletId);
+        const price = parseDecimal(text(row, "unitPrice"));
+        if (!inScope && price === null) continue;
+        const quantity = inScope ? parseDecimal(text(row, "quantity")) : null;
         const byWallet = held.get(assetId)!;
         if (quantity !== null) {
           const result = change(row, byWallet.get(walletId) ?? null, quantity);
@@ -193,10 +210,10 @@ export function treasury(input: {
           byWallet.set(walletId, result.after);
           quantities.set(assetId, (oldQuantity ?? 0n) + (result.delta ?? result.after));
         }
-        const price = parseDecimal(text(row, "unitPrice"));
         const rate = parseDecimal(text(row, "exchangeRate"));
         if (price !== null) recorded.set(assetId, price * (rate ?? SCALE));
       }
+      if (input.walletId !== undefined && !quantities.has(assetId)) continue;
       if (selectedAsset(assetId)) {
         const quantity = quantities.get(assetId);
         if (oldQuantity === undefined && quantity !== undefined) projection.unknown++;

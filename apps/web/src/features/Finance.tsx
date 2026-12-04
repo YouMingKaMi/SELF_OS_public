@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import "./finance.css";
 import { WeChatPay } from "./WeChatPay.tsx";
 import {
+  formatWeChatPayAlertTime,
+  useWeChatPayAlert,
+  weChatPayAlertTitle,
+} from "./wechat-pay-alert.ts";
+import {
   useEntities,
   put,
   putKey,
@@ -61,9 +66,16 @@ export function Finance() {
   const [necessity, setNecessity] = useState("all");
   const [reviewing, setReviewing] = useState(false);
   const [wechatPay, setWeChatPay] = useState(false);
+  const [wechatModalManual, setWeChatModalManual] = useState(false);
+  const wechatAlert = useWeChatPayAlert(wechatPay);
   const [prompted, setPrompted] = useState(false);
   const [purposeOnly, setPurposeOnly] = useState(false);
   const [budget, setBudget] = useState("1400");
+  const showWeChatAlertModal =
+    wechatAlert.isAlert &&
+    !wechatPay &&
+    !form &&
+    (wechatAlert.shouldPopup || wechatModalManual);
   const nextUnclassified = useMemo(
     () =>
       expenses.reduce<Entity | undefined>((latest, entry) => {
@@ -76,6 +88,9 @@ export function Finance() {
   useEffect(() => {
     if (
       wechatPay ||
+      !wechatAlert.loaded ||
+      wechatAlert.shouldPopup ||
+      wechatModalManual ||
       prompted ||
       form ||
       !nextUnclassified ||
@@ -86,10 +101,19 @@ export function Finance() {
     setEditing(nextUnclassified);
     setPurposeOnly(true);
     setForm("expense");
-  }, [wechatPay, prompted, form, nextUnclassified, categories.length]);
+  }, [
+    wechatPay,
+    wechatAlert.loaded,
+    wechatAlert.shouldPopup,
+    wechatModalManual,
+    prompted,
+    form,
+    nextUnclassified,
+    categories.length,
+  ]);
   // Derived figures are recomputed only when their inputs change, not on every render.
   const asOf = today();
-  const { filtered, monthly, total, cost, costTotal } = useMemo(() => {
+  const { filtered, monthly, total, cost, costTotal, costAverage } = useMemo(() => {
     const filtered = expenses.filter(
       (e) =>
         (!category ||
@@ -105,6 +129,9 @@ export function Finance() {
       total: monthly.reduce((n, e) => n + net(e), 0n),
       cost: exact.days.map(({ day, value }) => ({ day, value: round(value) })),
       costTotal: round(exact.total),
+      costAverage: exact.days.length
+        ? round({ n: exact.total.n, d: exact.total.d * BigInt(exact.days.length) })
+        : null,
     };
   }, [expenses, category, necessity, month, current, asOf]);
   const budgetRecord = entities.find(
@@ -226,6 +253,38 @@ export function Finance() {
           ＋ 记一笔
         </button>
       </Heading>
+      {wechatAlert.isAlert && wechatAlert.status && (
+        <div className="wechat-alert-banner" role="alert">
+          <div className="wechat-alert-copy">
+            <strong>
+              <i className="wechat-alert-dot" aria-hidden="true" />
+              {weChatPayAlertTitle(wechatAlert.status.status)}
+            </strong>
+            <span>
+              {wechatAlert.status.reason ?? "微信自动记账已停止，请检查 Mac 端连接状态。"}
+            </span>
+          </div>
+          <div className="wechat-alert-actions">
+            <button
+              type="button"
+              onClick={() => setWeChatModalManual(true)}
+            >
+              查看详情
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                wechatAlert.acknowledge();
+                setWeChatModalManual(false);
+                setWeChatPay(true);
+              }}
+            >
+              处理微信支付
+            </button>
+          </div>
+        </div>
+      )}
       <div className="columns finance">
         <Panel
           className="ledger"
@@ -509,9 +568,7 @@ export function Finance() {
                     ["月度成本", money(costTotal)],
                     [
                       "日均成本",
-                      cost.length
-                        ? money(costTotal / BigInt(cost.length))
-                        : "—",
+                      costAverage === null ? "—" : money(costAverage),
                     ],
                     ["统计天数", String(cost.length)],
                   ]}
@@ -709,6 +766,83 @@ export function Finance() {
                 onClose={() => setForm(null)}
               />
             )}
+          </div>
+        </div>
+      )}
+      {showWeChatAlertModal && wechatAlert.status && (
+        <div
+          className="modal-backdrop finance-purpose-backdrop"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              wechatAlert.acknowledge();
+              setWeChatModalManual(false);
+            }
+          }}
+        >
+          <div
+            className="modal wechat-alert-modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="wechat-alert-dialog-title"
+          >
+            <header>
+              <h2 id="wechat-alert-dialog-title">
+                {weChatPayAlertTitle(wechatAlert.status.status)}
+              </h2>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => {
+                  wechatAlert.acknowledge();
+                  setWeChatModalManual(false);
+                }}
+              >
+                ×
+              </button>
+            </header>
+            <div className="wechat-alert-body">
+              <p>
+                {wechatAlert.status.reason ??
+                  "微信自动记账已停止，新付款将不会自动写入账本。"}
+              </p>
+              <dl className="wechat-alert-meta">
+                {wechatAlert.status.occurredAt && (
+                  <div>
+                    <dt>发生时间</dt>
+                    <dd>{formatWeChatPayAlertTime(wechatAlert.status.occurredAt)}</dd>
+                  </div>
+                )}
+                {wechatAlert.status.lastOkAt && (
+                  <div>
+                    <dt>最近正常同步</dt>
+                    <dd>{formatWeChatPayAlertTime(wechatAlert.status.lastOkAt)}</dd>
+                  </div>
+                )}
+              </dl>
+              <div className="wechat-alert-modal-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    wechatAlert.acknowledge();
+                    setWeChatModalManual(false);
+                  }}
+                >
+                  我知道了
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  autoFocus
+                  onClick={() => {
+                    wechatAlert.acknowledge();
+                    setWeChatModalManual(false);
+                    setWeChatPay(true);
+                  }}
+                >
+                  打开微信支付处理
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

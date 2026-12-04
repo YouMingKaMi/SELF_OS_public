@@ -5,7 +5,7 @@ import type {
   EntityType,
   Value,
 } from "../../../packages/contracts/entities.ts";
-import type { Snapshot, SnapshotPage, SyncScope, SyncState } from "../../../packages/contracts/snapshot.ts";
+import type { Snapshot, SnapshotPage, SyncDatasetState, SyncScope, SyncState } from "../../../packages/contracts/snapshot.ts";
 import type { PurgeTrashResponse, PurgeTrashTarget } from "../../../packages/contracts/trash.ts";
 
 /** Live (not deleted) rows of one type matching every condition. */
@@ -71,7 +71,7 @@ export type StoredReceipt = {
 
 /** One serialised unit of work for one owner. Everything in it commits or nothing does. */
 export type Transaction = Reader & {
-  state(): Promise<SyncState>;
+  state(): Promise<SyncDatasetState>;
   purgeTrash(selection?: PurgeTrashTarget[]): Promise<PurgeTrashResponse>;
   receipt(device: string, operationId: string): Promise<StoredReceipt | null>;
   saveReceipt(

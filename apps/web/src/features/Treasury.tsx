@@ -5,7 +5,7 @@ import { useQuotes, searchQuotes, fetchQuotes } from "../data/quotes.ts";
 import { Heading, Panel, Empty, RecordForm, Stats, Chart, str, perform } from "../ui/shared.tsx";
 import { useMobileDetail } from "../ui/mobile-detail.ts";
 import { money } from "./finance-model.ts";
-import { treasury, treasuryTrend, formatDecimal } from "../../../../modules/treasury/index.ts";
+import { treasury, treasuryTrend, formatDecimal, holdingValueCents } from "../../../../modules/treasury/index.ts";
 import type { AssetKind, Quote, QuoteMatch } from "../../../../packages/contracts/quotes.ts";
 
 type Selection =
@@ -151,9 +151,13 @@ export function Treasury() {
     }
     return { name: "全部资产", unit: CNY, filter: () => true, wallets, assets };
   }, [sel, wallets, assets, quotes, report]);
-  const scoped = useMemo(() => sel.kind === "all" ? report :
-    treasury({ wallets: scope.wallets, assets: scope.assets, entries: entries.filter(scope.filter), prices, live: livePrices, now }),
-  [sel.kind, report, scope, entries, prices, livePrices]);
+  const scoped = useMemo(() => {
+    if (sel.kind === "all") return report;
+    if (sel.kind === "wallet") {
+      return treasury({ wallets, assets, entries, prices, live: livePrices, now, walletId: sel.id });
+    }
+    return treasury({ wallets: scope.wallets, assets: scope.assets, entries: entries.filter(scope.filter), prices, live: livePrices, now });
+  }, [sel, report, scope, wallets, assets, entries, prices, livePrices, now]);
   const from = useMemo(() => days === "all" ? "" : new Date(Date.now() - Number(days) * 86400000).toISOString(), [days, scoped.points]);
   const toUnit = (cents: bigint) => Number(cents) / 100 / (scope.unit.rate ?? 1);
   const points = useMemo(() => treasuryTrend(scoped.points, from).map((p) => ({
@@ -373,7 +377,7 @@ export function Treasury() {
                 {heldIn(selectedWallet.id).map((a) => {
                   const q = report.assets[a.id].byWallet[selectedWallet.id];
                   const price = report.assets[a.id].price;
-                  const value = price === null ? null : (q * price * 100n) / 10n ** 24n;
+                  const value = holdingValueCents(q, price);
                   return (
                     <div key={a.id}>
                       <span className="row-main">
@@ -705,7 +709,7 @@ function AssetDetail({
       />
       <div className="dense-list holdings">
         {byWallet.map(([walletId, q]) => {
-          const value = total?.price != null ? (q * total.price * 100n) / 10n ** 24n : null;
+          const value = holdingValueCents(q, total?.price);
           const part = total && total.quantity > 0n && q > 0n ? Number((q * 1000n) / total.quantity) / 10 : null;
           return (
             <div key={walletId}>

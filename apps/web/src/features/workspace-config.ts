@@ -1,11 +1,9 @@
 import { useMemo, useSyncExternalStore } from "react";
 import {
-  BUILTIN_DEPARTMENTS,
   BUILTIN_DEPARTMENT_SPECS,
   TOGGLEABLE_FEATURES as CONFIGURABLE_FEATURES,
   WORKSPACE_CONFIG_ID,
   builtinDepartmentById,
-  builtinDepartmentByKey,
   resolveDepartmentFolders,
   type DepartmentFolder,
 } from "../../../../modules/workspace/index.ts";
@@ -16,21 +14,16 @@ import {
   saveEdit,
   useEntities,
   type Data,
-  type Entity,
 } from "../data/entities.ts";
-import { feature, features, type FeatureKey } from "../navigation.ts";
+import { features, type FeatureKey } from "../navigation.ts";
+import { usePreference } from "../ui/shared.tsx";
 
-export type ReleaseChannel = "stable" | "beta";
-export const BETA_FEATURES = ["focus", "schedule", "excerpts"] as const;
-const BETA_SET: ReadonlySet<string> = new Set(BETA_FEATURES);
+type ReleaseChannel = "stable" | "beta";
+const betaFeatures: ReadonlySet<string> = new Set(["focus", "schedule", "excerpts"]);
 const CHANNEL_STORAGE_KEY = "pc-next-release-channel";
 const channelListeners = new Set<() => void>();
 
-export function isBetaFeature(key: string): boolean {
-  return BETA_SET.has(key);
-}
-
-export function getReleaseChannel(): ReleaseChannel {
+function getReleaseChannel(): ReleaseChannel {
   try {
     return localStorage.getItem(CHANNEL_STORAGE_KEY) === "beta" ? "beta" : "stable";
   } catch {
@@ -38,7 +31,7 @@ export function getReleaseChannel(): ReleaseChannel {
   }
 }
 
-export function setReleaseChannel(next: ReleaseChannel) {
+function setReleaseChannel(next: ReleaseChannel) {
   try {
     localStorage.setItem(CHANNEL_STORAGE_KEY, next);
   } catch {
@@ -59,13 +52,21 @@ function subscribeReleaseChannel(listener: () => void) {
   };
 }
 
-export function useReleaseChannel(): [ReleaseChannel, (next: ReleaseChannel) => void] {
+export function useReleaseChannel() {
   const channel = useSyncExternalStore(
     subscribeReleaseChannel,
     getReleaseChannel,
-    () => "stable" as ReleaseChannel,
+    () => "stable" as const,
   );
-  return [channel, setReleaseChannel];
+  return useMemo(
+    () => ({
+      channel,
+      isBeta: channel === "beta",
+      isEnabled: (key: string) => channel === "beta" || !betaFeatures.has(key),
+      setChannel: setReleaseChannel,
+    }),
+    [channel],
+  );
 }
 
 const registeredFeatureKeys: ReadonlySet<string> = new Set(features.map(({ key }) => key));
@@ -100,67 +101,64 @@ export const FOLDER_ICON_OPTIONS = [
   { key: "dept-code", label: "代码" },
 ] as const;
 
-export const FOLDER_ICON_SET: ReadonlySet<string> = new Set(
+const folderIconKeys: ReadonlySet<string> = new Set(
   FOLDER_ICON_OPTIONS.map((o) => o.key),
 );
 
 export function resolveFolderIconKey(icon?: string): string | null {
-  if (!icon || icon === "letter") return null;
-  return FOLDER_ICON_SET.has(icon) ? icon : null;
+  return icon && folderIconKeys.has(icon) ? icon : null;
 }
 
-export {
-  BUILTIN_DEPARTMENTS,
-  BUILTIN_DEPARTMENT_SPECS,
-  WORKSPACE_CONFIG_ID,
-  builtinDepartmentById,
-  builtinDepartmentByKey,
-  type DepartmentFolder,
-};
+const defaultPinnedDepartments = BUILTIN_DEPARTMENT_SPECS.map(({ id }) => id);
 
-export function useWorkspaceConfig() {
-  const { entities } = useEntities("workspaceConfig");
-  const [channel, setChannel] = useReleaseChannel();
-  const isBeta = channel === "beta";
-  const record: Entity<"workspaceConfig"> | undefined = useMemo(
-    () => entities.find((e) => e.id === WORKSPACE_CONFIG_ID) ?? entities[0],
-    [entities],
-  );
-  const hiddenDepartments = useMemo(
-    () => (record?.data.hiddenDepartments ?? []) as string[],
-    [record],
+export function usePinnedDepartmentFolders() {
+  const [common, setCommon] = usePreference<string[]>(
+    "common-departments",
+    defaultPinnedDepartments,
   );
 
-  return {
-    record,
-    channel,
-    isBeta,
-    setChannel,
-    isBetaFeature,
-    hiddenDepartments,
-    isEnabled: (key: string) => isBeta || !isBetaFeature(key),
-    labelOf: (key: FeatureKey) => feature(key).name,
-  };
+  function isPinned(folder: DepartmentFolder) {
+    // Older preferences stored built-in keys before folders gained stable IDs.
+    return (
+      common.includes(folder.id) ||
+      (folder.builtinKey !== undefined && common.includes(folder.builtinKey))
+    );
+  }
+
+  function togglePin(folder: DepartmentFolder) {
+    setCommon(
+      isPinned(folder)
+        ? common.filter((key) => key !== folder.id && key !== folder.builtinKey)
+        : [...common, folder.id],
+    );
+  }
+
+  return { isPinned, togglePin };
 }
 
 export interface ResolvedFolder extends DepartmentFolder {
   visibleKeys: FeatureKey[];
 }
 
+const noHiddenDepartments: readonly string[] = [];
+
 export function useDepartmentFolders() {
   const { entities: departments } = useEntities("department");
-  const ws = useWorkspaceConfig();
+  const { entities: configs } = useEntities("workspaceConfig");
+  const { isEnabled } = useReleaseChannel();
+  const config = configs.find((record) => record.id === WORKSPACE_CONFIG_ID) ?? configs[0];
+  const hiddenDepartments = config?.data.hiddenDepartments ?? noHiddenDepartments;
 
   const folders = useMemo<ResolvedFolder[]>(() => {
-    const resolved = resolveDepartmentFolders(departments, ws.hiddenDepartments);
+    const resolved = resolveDepartmentFolders(departments, hiddenDepartments);
     return resolved.map((folder) => ({
       ...folder,
       visibleKeys: folder.features.filter(
         (key): key is FeatureKey =>
-          registeredFeatureKeys.has(key) && ws.isEnabled(key),
+          registeredFeatureKeys.has(key) && isEnabled(key),
       ),
     }));
-  }, [departments, ws.hiddenDepartments, ws.isBeta]);
+  }, [departments, hiddenDepartments, isEnabled]);
 
   const missingBuiltins = useMemo(
     () =>
@@ -171,41 +169,35 @@ export function useDepartmentFolders() {
   );
 
   async function saveHiddenDepartments(nextHidden: string[]) {
-    const base: Data = ws.record ? { ...ws.record.data } : {};
-    const nextData: Data = { ...base, hiddenDepartments: [...new Set(nextHidden)] };
-    if (!ws.record) {
+    const nextData: Data = { ...config?.data, hiddenDepartments: [...new Set(nextHidden)] };
+    if (!config) {
       await put("workspaceConfig", nextData, { id: WORKSPACE_CONFIG_ID });
     } else {
-      await saveEdit("workspaceConfig", ws.record.id, ws.record.data, nextData);
+      await saveEdit("workspaceConfig", config.id, config.data, nextData);
     }
   }
 
-  async function createFolder(name: string, featureKeys: string[], icon?: string) {
+  async function createFolder(name: string, featureKeys: string[], icon: string) {
     const clean = name.trim();
     if (!clean) return;
-    const payload: Data = {
+    await put("department", {
       name: clean,
       features: [...new Set(featureKeys)],
-    };
-    if (icon) payload.icon = icon;
-    await put("department", payload);
+      icon,
+    });
   }
 
   async function saveFolder(
     folder: DepartmentFolder,
-    next: { name: string; features: string[]; icon?: string },
+    next: { name: string; features: string[]; icon: string },
   ) {
     const clean = next.name.trim();
     if (!clean) return;
     const payload: Data = {
       name: clean,
       features: [...new Set(next.features)],
+      icon: next.icon,
     };
-    if (next.icon !== undefined) {
-      payload.icon = next.icon;
-    } else if (folder.record?.data.icon !== undefined) {
-      payload.icon = folder.record.data.icon;
-    }
     if (folder.record) {
       await saveEdit("department", folder.id, folder.record.data, payload);
     } else {
@@ -216,16 +208,16 @@ export function useDepartmentFolders() {
 
   async function deleteFolder(folder: DepartmentFolder) {
     if (folder.builtinKey) {
-      const nextHidden = [...new Set([...ws.hiddenDepartments, folder.builtinKey])];
+      const nextHidden = [...new Set([...hiddenDepartments, folder.builtinKey])];
       if (folder.record) {
         const nextConfig: Data = {
-          ...(ws.record ? ws.record.data : {}),
+          ...config?.data,
           hiddenDepartments: nextHidden,
         };
         await enqueueTogether([
           {
             type: "workspaceConfig",
-            id: ws.record?.id ?? WORKSPACE_CONFIG_ID,
+            id: config?.id ?? WORKSPACE_CONFIG_ID,
             action: "put",
             data: nextConfig,
           },
@@ -246,7 +238,7 @@ export function useDepartmentFolders() {
   }
 
   async function restoreDefaultFolders() {
-    if (ws.hiddenDepartments.length > 0) {
+    if (hiddenDepartments.length > 0) {
       await saveHiddenDepartments([]);
     }
     // Re-materialize any built-in folder whose tombstone would otherwise keep it hidden.
@@ -262,9 +254,9 @@ export function useDepartmentFolders() {
   async function unhideBuiltinIfNeeded(entityId: string) {
     const spec = builtinDepartmentById(entityId);
     if (!spec) return;
-    if (ws.hiddenDepartments.includes(spec.key)) {
+    if (hiddenDepartments.includes(spec.key)) {
       await saveHiddenDepartments(
-        ws.hiddenDepartments.filter((k) => k !== spec.key),
+        hiddenDepartments.filter((k) => k !== spec.key),
       );
     }
   }

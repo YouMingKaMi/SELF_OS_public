@@ -3,7 +3,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./workspace.css";
 import { Icon } from "../ui/Icon.tsx";
 import {
-  features,
   feature,
   type FeatureKey,
   type Navigate,
@@ -45,7 +44,6 @@ import {
   str,
   num,
   perform,
-  usePreference,
 } from "../ui/shared.tsx";
 import { useTaskSummary } from "./Home.tsx";
 import { money, net } from "./finance-model.ts";
@@ -55,7 +53,8 @@ import {
   FOLDER_ICON_OPTIONS,
   resolveFolderIconKey,
   useDepartmentFolders,
-  useWorkspaceConfig,
+  usePinnedDepartmentFolders,
+  useReleaseChannel,
   type ResolvedFolder,
 } from "./workspace-config.ts";
 
@@ -70,7 +69,7 @@ function FolderModal({
   onSave: (next: { name: string; features: string[]; icon: string }) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const ws = useWorkspaceConfig();
+  const { isEnabled } = useReleaseChannel();
   const [name, setName] = useState(folder === "new" ? "" : folder.name);
   const [icon, setIcon] = useState<string>(
     folder === "new" ? "dept-folder" : (resolveFolderIconKey(folder.icon) ?? "letter"),
@@ -82,8 +81,8 @@ function FolderModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const availableKeys = useMemo(
-    () => FOLDER_FEATURE_KEYS.filter((key) => ws.isEnabled(key)),
-    [ws.isBeta],
+    () => FOLDER_FEATURE_KEYS.filter(isEnabled),
+    [isEnabled],
   );
 
   function toggleKey(key: string) {
@@ -250,34 +249,12 @@ export function Departments({ navigate }: { navigate: Navigate }) {
   const [tab, setTab] = useState("all");
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
-  const [common, setCommon] = usePreference<string[]>("common-departments", [
-    "d0000000-0000-4000-8000-000000000001",
-    "d0000000-0000-4000-8000-000000000002",
-    "d0000000-0000-4000-8000-000000000003",
-    "d0000000-0000-4000-8000-000000000004",
-  ]);
+  const { isPinned, togglePin } = usePinnedDepartmentFolders();
   const [editor, setEditor] = useState<ResolvedFolder | "new" | null>(null);
   const [managing, setManaging] = useState(false);
-  const ws = useWorkspaceConfig();
   const current = folders.find((f) => f.id === selected);
 
-  function isPinned(folder: ResolvedFolder) {
-    return (
-      common.includes(folder.id) ||
-      (folder.builtinKey ? common.includes(folder.builtinKey) : false)
-    );
-  }
-
-  function togglePin(folder: ResolvedFolder) {
-    const keys = [folder.id, ...(folder.builtinKey ? [folder.builtinKey] : [])];
-    if (isPinned(folder)) {
-      setCommon(common.filter((id) => !keys.includes(id)));
-    } else {
-      setCommon([...common.filter((id) => !keys.includes(id)), folder.id]);
-    }
-  }
-
-  async function confirmAndDelete(folder: ResolvedFolder) {
+  function confirmAndDelete(folder: ResolvedFolder) {
     if (
       !window.confirm(
         `确定删除文件夹「${folder.name}」吗？\n删除文件夹不会删除里面各功能中的任何真实数据。`,
@@ -285,8 +262,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
     ) {
       return;
     }
-    await perform(deleteFolder(folder));
-    if (selected === folder.id) setSelected("");
+    perform(deleteFolder(folder));
   }
 
   const pinnedCount = folders.filter(isPinned).length;
@@ -295,7 +271,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
     <>
       <Heading
         eyebrow="YOUR WORKSPACES"
-        title={current ? current.name : ws.labelOf("departments")}
+        title={current ? current.name : feature("departments").name}
       >
         {current ? (
           <>
@@ -347,7 +323,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                 <span>
                   <Icon name={key} size={26} />
                 </span>
-                <h2>{ws.labelOf(key)}</h2>
+                <h2>{feature(key).name}</h2>
                 <small>进入功能 ↗</small>
               </button>
             ))}
@@ -438,7 +414,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                 return (
                   f.name.toLowerCase().includes(q) ||
                   f.visibleKeys.some((k) =>
-                    ws.labelOf(k).toLowerCase().includes(q),
+                    feature(k).name.toLowerCase().includes(q),
                   )
                 );
               })
@@ -476,7 +452,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                             className="dept-pin"
                             title="删除文件夹"
                             aria-label="删除文件夹"
-                            onClick={() => void confirmAndDelete(d)}
+                            onClick={() => confirmAndDelete(d)}
                           >
                             ×
                           </button>
@@ -497,7 +473,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                     {d.visibleKeys.map((key) => (
                       <button key={key} onClick={() => navigate(key)}>
                         <Icon name={key} size={13} />
-                        {ws.labelOf(key)}
+                        {feature(key).name}
                       </button>
                     ))}
                     {!d.visibleKeys.length && (
@@ -808,7 +784,7 @@ export function Settings({
   theme: string;
   setTheme: (value: string) => void;
 }) {
-  const ws = useWorkspaceConfig();
+  const { isBeta, setChannel } = useReleaseChannel();
   const { unhideBuiltinIfNeeded } = useDepartmentFolders();
   const [overview, setOverview] = useState<WorkspaceOverview>({ live: 0, deleted: 0, trash: [] });
   const pending = usePending();
@@ -909,15 +885,15 @@ export function Settings({
           <div className="segmented">
             <button
               type="button"
-              className={!ws.isBeta ? "active" : ""}
-              onClick={() => ws.setChannel("stable")}
+              className={!isBeta ? "active" : ""}
+              onClick={() => setChannel("stable")}
             >
               正式版
             </button>
             <button
               type="button"
-              className={ws.isBeta ? "active" : ""}
-              onClick={() => ws.setChannel("beta")}
+              className={isBeta ? "active" : ""}
+              onClick={() => setChannel("beta")}
             >
               测试版
             </button>
@@ -925,7 +901,7 @@ export function Settings({
         }
       >
         <p className="muted-note">
-          {ws.isBeta
+          {isBeta
             ? "当前为测试版模式：已开放「当下焦点」「日程与时间线」「书摘金句」等实验功能。随时可切回正式版，已有数据完整保留。"
             : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」「书摘金句」等实验功能。"}
         </p>

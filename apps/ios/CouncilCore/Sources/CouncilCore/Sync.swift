@@ -29,6 +29,12 @@ public actor SyncCoordinator {
     try await synchronizeLocked(baseURL, token: token, device: device)
   }
 
+  public func fetchWeChatPayStatus(baseURL: URL, token: String) async -> WeChatPayStatus? {
+    guard let (data, status) = try? await request(baseURL, path: "/v1/wechat-pay/status", token: token),
+      status == 200 else { return nil }
+    return try? JSONDecoder().decode(WeChatPayStatus.self, from: data)
+  }
+
   private func deviceId() async throws -> String {
     if let device = try await store.metadata("device") { return device }
     let device = UUID().uuidString.lowercased()

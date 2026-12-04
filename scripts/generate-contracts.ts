@@ -16,6 +16,9 @@ import { maxPurgeTrashItems, purgeTrashRequestSchema, purgeTrashResponseSchema }
 import { treasurySyncPath, treasurySyncRequestSchema, treasurySyncResponseSchema } from "../packages/contracts/treasury-sync.ts";
 import { recoveryKeys, recoveryPageSize } from "../packages/contracts/recovery.ts";
 import {
+  weChatPayReasonCodes, weChatPayStatuses, weChatPayStatusReportSchema, weChatPayStatusSchema,
+} from "../packages/contracts/wechat-pay-status.ts";
+import {
   snake,
   type EntitySpec,
   type FieldSpec,
@@ -253,6 +256,8 @@ const openapi = {
     },
     schemas: {
       ...snapshotSchemas,
+      WeChatPayStatus: weChatPayStatusSchema,
+      WeChatPayStatusReport: weChatPayStatusReportSchema,
       TreasurySyncRequest: treasurySyncRequestSchema,
       TreasurySyncResponse: treasurySyncResponseSchema,
       PurgeTrashRequest: purgeTrashRequestSchema,
@@ -625,6 +630,23 @@ public struct SyncDatasetState: Codable, Sendable, Equatable {
   public var generation: String
   public var watermark: String
   public var scopeRequired: Bool?
+  public var restoreGeneration: String? = nil
+}
+
+public struct WeChatPayStatus: Codable, Sendable, Equatable {
+  public enum Status: String, Codable, Sendable {
+${weChatPayStatuses.map((status) => "    case " + status).join("\n")}
+  }
+  public enum ReasonCode: String, Codable, Sendable {
+${weChatPayReasonCodes.map((code) => "    case " + code.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()) + ' = "' + code + '"').join("\n")}
+  }
+  public let status: Status
+  public let reasonCode: ReasonCode?
+  public let reason: String?
+  public let incidentId: String?
+  public let occurredAt: String?
+  public let lastOkAt: String?
+  public let updatedAt: String?
 }
 public struct SyncSnapshot: Codable, Sendable, Equatable {
   public var datasetId: String
@@ -673,10 +695,16 @@ public struct PurgeTrashSkipped: Codable, Sendable, Equatable {
 }
 
 public struct PurgeTrashResponse: Codable, Sendable, Equatable {
+  public struct State: Codable, Sendable, Equatable {
+    public let datasetId: String
+    public let generation: String
+    public let watermark: String
+    public let scopeRequired: Bool
+  }
   public let purged: Int
   public let skipped: [PurgeTrashSkipped]
   public let purgedItems: [PurgeTrashTarget]
-  public let state: SyncDatasetState?
+  public let state: State?
 }
 
 struct RecoveryRequest: Encodable, Sendable {

@@ -53,6 +53,37 @@ final class TreasuryRulesTests: XCTestCase {
     XCTAssertTrue(report.history.allSatisfy { $0.value == nil }) // The manual price is only known now.
     XCTAssertEqual(report.selected?.known, 1)
   }
+
+  func testWalletDetailTracksCrossWalletPricesWithoutAddingOtherHoldings() {
+    let asset = Record(id: "x", type: "asset", version: 1, data: [:], deleted: false, updatedAt: "")
+    func holding(_ id: String, walletId: String, day: String, quantity: String, price: String? = nil) -> Record {
+      var row = entry(id, day, "set", quantity)
+      row.data["walletId"] = .string(walletId)
+      row.data["assetId"] = .string(asset.id)
+      if let price { row.data["unitPrice"] = .string(price) }
+      return row
+    }
+    let wallets = ["a", "b"].map { id in
+      var row = wallet(id)
+      row.data["category"] = .string("crypto")
+      return row
+    }
+    let rows = [
+      holding("b0", walletId: "b", day: "2026-01-01", quantity: "2", price: "90"),
+      holding("a1", walletId: "a", day: "2026-01-02", quantity: "1", price: "100"),
+      holding("b1", walletId: "b", day: "2026-01-03", quantity: "9", price: "200"),
+      holding("b2", walletId: "b", day: "2026-01-04", quantity: "12"),
+    ]
+    let all = TreasuryRules.report(wallets: wallets, assets: [asset], entries: rows)
+    let detail = TreasuryRules.report(wallets: wallets, assets: [asset], entries: rows, walletId: "a")
+    XCTAssertEqual(detail.total, all.balances["a"]?.value)
+    XCTAssertEqual(detail.total, 200)
+    XCTAssertEqual(detail.assets["x"]?.price, all.assets["x"]?.price)
+    XCTAssertEqual(detail.assets["x"]?.quantity, 1)
+    XCTAssertEqual(detail.entryChanges.keys.sorted(), ["a1"])
+    XCTAssertEqual(detail.points.map(\.id), ["a1", "b1"])
+    XCTAssertEqual(detail.points.map(\.amount), [100, 200])
+  }
   func testPartialStableValuationRetainsKnownSubtotalAndExplicitZero() {
     let setBalance = entry("opening", "2026-01-01", "set", "18")
     let asset = Record(id: "x", type: "asset", version: 1, data: [:], deleted: false, updatedAt: "")

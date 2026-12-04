@@ -6,6 +6,10 @@ import { recoveryRequestSchema, type RecoveryRequest } from "../../packages/cont
 import { purgeTrashRequestSchema, type PurgeTrashRequest } from "../../packages/contracts/trash.ts";
 import { hasTreasurySyncJsonTypes, treasurySyncRequestSchema, type TreasurySyncRequest } from "../../packages/contracts/treasury-sync.ts";
 import { syncTreasuryBalances } from "./treasury-sync.ts";
+import {
+  hasWeChatPayStatusJsonTypes, weChatPayStatusReportSchema, type WeChatPayStatusReport,
+} from "../../packages/contracts/wechat-pay-status.ts";
+import type { WeChatPayStatusStore } from "./wechat-pay-status.ts";
 import type { QuoteService } from "./quotes.ts";
 import {
   commandSchema,
@@ -128,6 +132,7 @@ export type AppOptions = {
   heartbeat?: number;
   /** Market data; routes are absent without it. */
   quotes?: QuoteService;
+  weChatPayStatus?: WeChatPayStatusStore;
 };
 
 /** HTTP adapter only: authenticate, validate the envelope, call the use case, map errors. */
@@ -261,6 +266,20 @@ export function buildApp(
     },
   );
   app.get("/v1/sync-state", (req) => sync.state(caller(req).owner));
+  if (options.weChatPayStatus) {
+    const store = options.weChatPayStatus;
+    app.get("/v1/wechat-pay/status", (req) => store.read(caller(req).owner));
+    app.put<{ Body: WeChatPayStatusReport }>("/v1/wechat-pay/status", {
+      schema: { body: weChatPayStatusReportSchema },
+      async preValidation(req) {
+        if (!hasWeChatPayStatusJsonTypes(req.body)) throw new Error("INVALID_REQUEST");
+      },
+    }, async (req, reply) => {
+      const device = caller(req);
+      if (options.identity && device.kind !== "cli") return reply.code(403).send({ error: "FORBIDDEN" });
+      return store.write(device, req.body);
+    });
+  }
   app.post<{ Body: RecoveryRequest }>("/v1/recovery-matches", {
     schema: { headers: deviceHeader, body: recoveryRequestSchema },
   }, (req) => {

@@ -21,8 +21,8 @@ test.use({
 });
 
 /** An isolated synthetic API exercises real local persistence without touching a running database. */
-async function syntheticWorkspace(page: Page, empty = false, delayMs = 0) {
-  const rows: Entity[] = [];
+async function syntheticWorkspace(page: Page, empty = false, delayMs = 0, initial: readonly Entity[] = []) {
+  const rows = [...initial];
   const add = (id: string, type: EntityType, data: Data) =>
     rows.push({
       id,
@@ -171,6 +171,36 @@ async function syntheticWorkspace(page: Page, empty = false, delayMs = 0) {
     },
   };
 }
+
+test("renaming a point event or a moved recurrence preserves its recorded time", async ({ page }) => {
+  const earlier = new Date(Date.parse(day + "T00:00:00Z") - 2 * 86_400_000).toISOString().slice(0, 10);
+  const pointId = "00000000-0000-4000-8000-000000000001";
+  const seriesId = "00000000-0000-4000-8000-000000000002";
+  const overrideId = "00000000-0000-4000-8000-000000000003";
+  const { rows } = await syntheticWorkspace(page, true, 0, [
+    { id: pointId, title: "单时间点", startDay: day, startTime: "18:00" },
+    { id: seriesId, title: "每日计划", startDay: earlier, startTime: "10:00", repeat: "daily", repeatUntil: earlier },
+    { id: overrideId, title: "改期计划", startDay: day, startTime: "10:00", seriesId, occurrenceDay: earlier },
+  ].map(({ id, ...data }) => ({
+    id, data, type: "calendarEvent", version: 1, deleted: false, updatedAt: day + "T00:00:00Z",
+  })));
+  await page.addInitScript(() => localStorage.setItem("pc-next-release-channel", "beta"));
+  await page.goto(base + "/schedule");
+  const dialog = page.getByRole("dialog");
+  for (const [id, title, time] of [[pointId, "单时间点", "18:00"], [overrideId, "改期计划", "10:00"]]) {
+    await page.locator(".sch-compact-list").getByText(title, { exact: true }).click();
+    await dialog.getByRole("button", { name: "编辑", exact: true }).click();
+    await expect(dialog.getByLabel("结束时间（选填）")).toHaveValue("");
+    await dialog.getByLabel("日程标题").fill(title + "已改名");
+    await dialog.getByRole("button", { name: "保存日程", exact: true }).click();
+    if (id === overrideId) await dialog.getByRole("button", { name: /仅这一次/ }).click();
+    await expect.poll(() => rows.find((row) => row.id === id)?.data).toMatchObject({
+      title: title + "已改名", startDay: day, startTime: time,
+    });
+    expect(rows.find((row) => row.id === id)?.data.endTime).toBeUndefined();
+  }
+  expect(rows.find((row) => row.id === seriesId)?.data.repeatUntil).toBe(earlier);
+});
 
 test("home refreshes the indexed daily expenses when a record moves between dates", async ({ page }) => {
   const { remoteEdit } = await syntheticWorkspace(page);

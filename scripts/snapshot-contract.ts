@@ -12,7 +12,12 @@ const authenticated = {
 const syncState = {
   ...syncScopeSchema,
   required: [...syncScopeSchema.required, "watermark", "scopeRequired"],
-  properties: { ...syncScopeProperties, watermark: { type: "string" }, scopeRequired: { type: "boolean" } },
+  properties: {
+    ...syncScopeProperties,
+    watermark: { type: "string" },
+    scopeRequired: { type: "boolean" },
+    restoreGeneration: { type: "string", format: "uuid" },
+  },
 };
 const snapshot = {
   ...syncScopeSchema,

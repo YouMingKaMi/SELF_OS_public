@@ -87,10 +87,18 @@ export type Freedom = {
 };
 
 /** `assets` are the stable ones: money in hand. Volatile assets are shown apart and promise nothing. */
-export function freedom(input: { assets: bigint; startAssets: bigint; average: number; volatile?: bigint }): Freedom {
-  if (!(input.average > 0) || !Number.isFinite(input.average)) return { days: null, blue: 0, gold: 0, volatile: 0 };
+export function freedom(input: {
+  assets: bigint; startAssets: bigint; volatile?: bigint;
+} & ({ average: number } | { cost: Pick<DailyCost, "total" | "days"> })): Freedom {
+  const cost = "cost" in input ? input.cost : undefined;
+  const average = "average" in input ? input.average : input.cost.total / input.cost.days;
+  if (!(average > 0) || !Number.isFinite(average)) return { days: null, blue: 0, gold: 0, volatile: 0 };
   const assets = input.assets > 0n ? input.assets : 0n;
-  const daysFor = (amount: bigint) => Math.min(1_000_000, Math.floor(Number(amount) / input.average));
+  // Keep whole-cent costs exact when flooring the projection to whole days.
+  const daysFor = (amount: bigint) => Math.min(1_000_000,
+    cost && Number.isSafeInteger(cost.total) && Number.isSafeInteger(cost.days)
+      ? Number(amount * BigInt(cost.days) / BigInt(cost.total))
+      : Math.floor(Number(amount) / average));
   const days = daysFor(assets);
   const base = input.startAssets < assets ? (input.startAssets > 0n ? input.startAssets : 0n) : assets;
   const blue = Math.min(days, daysFor(base));
@@ -112,9 +120,10 @@ export function whatIf(
   const spend = change.spend ?? 0n;
   const days = Math.max(cost.days, 1);
   // An ordinary purchase made today, paid in full.
-  const average = (cost.total + Number(spend)) / days;
+  const total = cost.total + Number(spend);
+  const average = total / days;
   const after = assets + (change.income ?? 0n) - (change.fromAssets ? spend : 0n);
-  return { days: freedom({ assets: after, startAssets: after, average }).days, average };
+  return { days: freedom({ assets: after, startAssets: after, cost: { total, days } }).days, average };
 }
 
 export type FreedomTrendPoint = {
@@ -205,12 +214,13 @@ export function freedomTrend(
     } else {
       const rows = day === options.today ? longTerm : longTerm.map((row) => expenseKnownAt(row, day));
       const cost = dailyCost(rows, day, { since, basis: options.basis });
-      const average = (Number(ordinaryTotal) + cost.total) / cost.days;
+      const total = Number(ordinaryTotal) + cost.total;
+      const average = total / cost.days;
       points.push({
         day,
         average,
         usageCost: Number(ordinaryByDay.get(day) ?? 0n) + cost.today,
-        days: assets === null ? null : freedom({ assets, startAssets: 0n, average }).days,
+        days: assets === null ? null : freedom({ assets, startAssets: 0n, cost: { total, days: cost.days } }).days,
       });
     }
     if (at === last) return points;

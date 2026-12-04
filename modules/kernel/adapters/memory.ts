@@ -18,6 +18,7 @@ type OwnerState = {
   revision: number;
   scopeRequired: boolean;
   scope: SyncScope;
+  restoreGeneration: string;
   entities: Map<string, AnyEntity>;
   heads: Map<string, number>;
   receipts: Map<string, StoredReceipt>;
@@ -47,6 +48,7 @@ export class MemoryStore implements Store {
           revision: 0,
           scopeRequired: false,
           scope: { datasetId: randomUUID(), generation: randomUUID() },
+          restoreGeneration: randomUUID(),
           entities: new Map(),
           heads: new Map(),
           receipts: new Map(),
@@ -55,19 +57,20 @@ export class MemoryStore implements Store {
     return state;
   }
   transaction<R>(owner: string, work: (tx: Transaction) => Promise<R>) {
-    const run = async () => {
+    return this.serialize(async () => {
       const live = this.state(owner);
       const draft: OwnerState = {
-        revision: live.revision,
-        scopeRequired: live.scopeRequired,
-        scope: live.scope,
+        ...live,
         entities: new Map(live.entities),
         heads: new Map(live.heads),
         receipts: new Map(live.receipts),
       };
+      const syncState = () => ({
+        ...draft.scope, watermark: String(draft.revision), scopeRequired: draft.scopeRequired,
+      });
       const tx: Transaction = {
         async state() {
-          return { ...draft.scope, watermark: String(draft.revision), scopeRequired: draft.scopeRequired };
+          return { ...syncState(), restoreGeneration: draft.restoreGeneration };
         },
         async purgeTrash(selection) {
           const rows = [...draft.entities.values()];
@@ -81,7 +84,7 @@ export class MemoryStore implements Store {
           if (!result.purged) return result;
           draft.scope = { ...draft.scope, generation: randomUUID() };
           draft.scopeRequired = true;
-          return { ...result, state: await tx.state() };
+          return { ...result, state: syncState() };
         },
         async get(type: EntityType, id: string) {
           const entity = draft.entities.get(id);
@@ -123,10 +126,23 @@ export class MemoryStore implements Store {
       if (live.scope.generation !== draft.scope.generation) this.snapshots.delete(owner);
       this.owners.set(owner, draft);
       return result;
-    };
+    });
+  }
+  private serialize<R>(run: () => Promise<R>) {
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => {});
     return next;
+  }
+  rotateRestoredGeneration() {
+    return this.serialize(async () => {
+      for (const state of this.owners.values()) {
+        state.scope = { ...state.scope, generation: randomUUID() };
+        state.restoreGeneration = randomUUID();
+        state.scopeRequired = true;
+      }
+      this.snapshots.clear();
+      return this.owners.size;
+    });
   }
   purgeTrash(owner: string, selection?: PurgeTrashTarget[]) {
     return this.transaction(owner, (tx) => tx.purgeTrash(selection));

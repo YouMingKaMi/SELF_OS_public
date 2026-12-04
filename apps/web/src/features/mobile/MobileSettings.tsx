@@ -33,7 +33,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { perform, str, today } from "../../ui/shared.tsx";
 import {
   useDepartmentFolders,
-  useWorkspaceConfig,
+  useReleaseChannel,
 } from "../workspace-config.ts";
 import {
   InkActionSheet,
@@ -151,7 +151,7 @@ export function MobileSettings({
   theme: string;
   setTheme: (t: string) => void;
 }) {
-  const ws = useWorkspaceConfig();
+  const { channel, isBeta, setChannel } = useReleaseChannel();
   const pending = usePending();
   const syncStatus = useSyncStatus(true);
   const localMode = isLocalMode() || syncStatus.state === "local";
@@ -316,10 +316,10 @@ export function MobileSettings({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <div className="mk-row-main">
               <div className="mk-row-title">
-                {ws.isBeta ? "测试版模式（Beta）" : "正式版模式"}
+                {isBeta ? "测试版模式（Beta）" : "正式版模式"}
               </div>
               <div className="mk-row-sub">
-                {ws.isBeta
+                {isBeta
                   ? "已开放实验功能：当下焦点、日程与时间线"
                   : "仅展示稳定模块 · 切至测试版可体验当下焦点、日程、书摘金句"}
               </div>
@@ -330,8 +330,8 @@ export function MobileSettings({
               { value: "stable", label: "正式版" },
               { value: "beta", label: "测试版" },
             ]}
-            value={ws.channel}
-            onChange={(v) => ws.setChannel(v === "beta" ? "beta" : "stable")}
+            value={channel}
+            onChange={(v) => setChannel(v === "beta" ? "beta" : "stable")}
           />
         </div>
       </InkCard>

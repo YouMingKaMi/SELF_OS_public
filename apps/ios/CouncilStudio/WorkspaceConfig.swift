@@ -56,17 +56,8 @@ extension Studio {
     workspaceConfigRecord?.data["hiddenDepartments"]?.strings ?? []
   }
 
-  func isFeatureEnabled(_ key: String) -> Bool {
-    if !isBetaMode && Studio.betaFeatures.contains(key) { return false }
-    return true
-  }
-
   func isFeatureEnabled(_ feature: Feature) -> Bool {
-    isFeatureEnabled(feature.rawValue)
-  }
-
-  func featureName(_ feature: Feature) -> String {
-    feature.name
+    isBetaMode || !Studio.betaFeatures.contains(feature.rawValue)
   }
 
   var departmentFolders: [WorkspaceRules.DepartmentFolder] {

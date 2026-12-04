@@ -136,6 +136,7 @@ struct OccurrenceSheetItem: Identifiable {
 
 struct TodayScheduleCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   var onOpen: () -> Void = {}
   @State private var addingEvent = false
   @State private var selectedOccurrence: OccurrenceSheetItem?
@@ -163,7 +164,6 @@ struct TodayScheduleCard: View {
   }
 
   var body: some View {
-    let today = Day.today
     let nowMins = ScheduleClock.nowMinutes()
     let occurrences = CalendarEventRules.expand(events: studio.all("calendarEvent"), rangeStart: today, rangeEnd: today)
     let allDayEvents = occurrences.filter(\.allDay)
@@ -991,7 +991,7 @@ struct CalendarEventDetailSheet: View {
       .sheet(isPresented: $editing) {
         CalendarEventEditorSheet(
           initialDay: occurrence.startDay,
-          initialStartTime: occurrence.startTime,
+          initialStartTime: occurrence.data["startTime"]?.stringValue,
           editingOccurrence: occurrence,
           onSaved: { dismiss() }
         )
@@ -1212,11 +1212,12 @@ struct CalendarEventEditorSheet: View {
       multiDay = true
       endDate = ed
     }
-    if let st = occ.startTime {
+    // The occurrence dates are shifted for recurrence; its slice times are only for display.
+    if let st = data["startTime"]?.stringValue {
       let mins = ScheduleClock.minutes(st)
       startTime = cal.date(bySettingHour: mins / 60, minute: mins % 60, second: 0, of: startDate) ?? startTime
     }
-    if let et = occ.endTime, et != "24:00" {
+    if let et = data["endTime"]?.stringValue {
       hasEndTime = true
       let mins = ScheduleClock.minutes(et)
       endTime = cal.date(bySettingHour: mins / 60, minute: mins % 60, second: 0, of: startDate) ?? endTime

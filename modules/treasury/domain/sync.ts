@@ -175,11 +175,8 @@ export function treasurySyncQuoteIds(request: TreasurySyncRequest, rows: Treasur
 
 function marketPrice(value: string | undefined) {
   if (value === undefined) return null;
-  const price = parseQuote(value) ?? parseQuote(value + "e0");
-  if (price === null || price < 0n) return null;
-  // A positive price below the storage precision is unavailable, not a zero price.
-  if (price === 0n && /[1-9]/.test(value.split(/[eE]/, 1)[0])) return null;
-  return price;
+  const price = parseQuote(value);
+  return price !== null && price >= 0n ? price : null;
 }
 
 /** Construct the response and ordered entity creates. All clock, quote, and ID inputs are supplied by the caller. */

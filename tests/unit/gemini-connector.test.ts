@@ -101,6 +101,22 @@ test("Gemini connector requires an owner-approved PKCE grant and keeps its read 
     assert.equal((await call("self_os_read", { section: "ideas", include_deleted: true })).json().result.isError, true);
     assert.equal((await call("self_os_read", { section: "achievements" })).json().result.isError, true);
     assert.equal((await call("self_os_expenses_summary", { month: "2000-01" })).json().result.isError, undefined);
+    const other = (await register(redirect)).json();
+    search.set("client_id", other.client_id);
+    const otherPage = await api.inject({ url: "/v1/ai-gemini/authorize?" + search });
+    const otherTicket = otherPage.body.match(/name="ticket" value="([^"]+)"/)?.[1];
+    assert.ok(otherTicket);
+    const otherConsent = await api.inject({
+      method: "POST", url: "/v1/ai-gemini/authorize",
+      headers: { origin, cookie: "council_device=owner" }, payload: { ticket: otherTicket },
+    });
+    const otherCode = new URL(otherConsent.body.match(/href="([^"]+)"/)![1].replaceAll("&amp;", "&")).searchParams.get("code");
+    const otherToken = await token({ ...exchange, client_id: other.client_id,
+      client_secret: other.client_secret, code: otherCode, code_verifier: verifier });
+    assert.equal(otherToken.statusCode, 200);
+    const otherAccess = otherToken.json().access_token;
+    assert.equal((await call("self_os_read", { section: "ideas" }, otherAccess)).json().result.isError, true);
+    assert.equal((await call("self_os_read", { section: "ideas" })).json().result.isError, undefined);
     const renewed = (await token({ grant_type: "refresh_token", refresh_token: refresh })).json();
     assert.equal((await call("self_os_status")).statusCode, 401);
     assert.equal((await call("self_os_read", { section: "ideas" }, renewed.access_token)).json().result.isError, undefined);
@@ -108,6 +124,7 @@ test("Gemini connector requires an owner-approved PKCE grant and keeps its read 
       method: "POST", url: "/ai/gemini/revoke", payload: { ...auth, token: renewed.refresh_token },
     })).statusCode, 200);
     assert.equal((await call("self_os_status", {}, renewed.access_token)).statusCode, 401);
+    assert.equal((await call("self_os_status", {}, otherAccess)).statusCode, 200);
     const afterRevocation = new DatabaseSync(databasePath, { readOnly: true });
     try {
       assert.equal(afterRevocation.prepare("SELECT count(*) AS count FROM oauth_expanded_grants").get()?.count, 0);

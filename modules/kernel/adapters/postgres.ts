@@ -70,7 +70,9 @@ export function fromRow(type: EntityType, row: Record<string, unknown>): AnyEnti
 }
 
 type ClockRow = { dataset_id: string; generation: string; revision: string; scope_required: boolean };
+type TransactionClock = ClockRow & { restore_generation: string };
 const clockFields = "dataset_id,generation,revision,scope_required";
+const transactionClockFields = clockFields + ",restore_generation";
 type SnapshotRow = {
   id: string; dataset_id: string; generation: string;
   watermark: string; total: number; expires_at: Date;
@@ -160,14 +162,14 @@ export async function readOwnerSnapshot(
 class PostgresTransaction implements Transaction {
   private db: Queryable;
   private owner: string;
-  private clock: ClockRow;
-  constructor(db: Queryable, owner: string, clock: ClockRow) {
+  private clock: TransactionClock;
+  constructor(db: Queryable, owner: string, clock: TransactionClock) {
     this.db = db;
     this.owner = owner;
     this.clock = clock;
   }
   async state() {
-    return clockState(this.clock);
+    return { ...clockState(this.clock), restoreGeneration: this.clock.restore_generation };
   }
   async purgeTrash(selection?: PurgeTrashTarget[]) {
     const idsByType = (items: readonly PurgeTrashTarget[]) => {
@@ -228,12 +230,12 @@ class PostgresTransaction implements Transaction {
     await this.db.query("DELETE FROM sync_heads WHERE owner_id=$1 AND entity_id=ANY($2::uuid[])",
       [this.owner, result.purgedItems.map(({ entityId }) => entityId)]);
     await this.db.query("DELETE FROM sync_snapshots WHERE owner_id=$1", [this.owner]);
-    const clock = await this.db.query<ClockRow>(
-      `UPDATE sync_clock SET generation=gen_random_uuid(),scope_required=true WHERE owner_id=$1 RETURNING ${clockFields}`,
+    const clock = await this.db.query<TransactionClock>(
+      `UPDATE sync_clock SET generation=gen_random_uuid(),scope_required=true WHERE owner_id=$1 RETURNING ${transactionClockFields}`,
       [this.owner],
     );
     this.clock = clock.rows[0];
-    return { ...result, state: await this.state() };
+    return { ...result, state: clockState(this.clock) };
   }
   async get(type: EntityType, id: string) {
     const row = (
@@ -383,7 +385,7 @@ export async function purgeOwner(pool: pg.Pool, owner: string) {
         .query(`DELETE FROM ${table} WHERE owner_id=$1`, [owner])
         .catch(() => (blocked = true));
   }
-  for (const table of ["sync_receipts", "sync_receipts_archive", "sync_heads", "sync_clock", "identity_devices", "identity_pairings"])
+  for (const table of ["sync_receipts", "sync_receipts_archive", "sync_heads", "sync_clock", "wechat_pay_status", "identity_devices", "identity_pairings"])
     await pool.query(`DELETE FROM ${table} WHERE owner_id=$1`, [owner]);
 }
 
@@ -392,7 +394,9 @@ export async function rotateRestoredGeneration(pool: pg.Pool) {
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
-    const changed = await db.query("UPDATE sync_clock SET generation=gen_random_uuid(),scope_required=true");
+    const changed = await db.query(
+      "UPDATE sync_clock SET generation=gen_random_uuid(),restore_generation=gen_random_uuid(),scope_required=true",
+    );
     await db.query("DELETE FROM sync_snapshots");
     await db.query("COMMIT");
     return changed.rowCount ?? 0;
@@ -418,8 +422,8 @@ export class PostgresStore implements Store {
         [owner],
       );
       // Serialises this owner's writers; held until COMMIT so readers never see a gap.
-      const clock = await db.query<ClockRow>(
-        `SELECT ${clockFields} FROM sync_clock WHERE owner_id=$1 FOR NO KEY UPDATE`,
+      const clock = await db.query<TransactionClock>(
+        `SELECT ${transactionClockFields} FROM sync_clock WHERE owner_id=$1 FOR NO KEY UPDATE`,
         [owner],
       );
       const result = await work(new PostgresTransaction(db, owner, clock.rows[0]));

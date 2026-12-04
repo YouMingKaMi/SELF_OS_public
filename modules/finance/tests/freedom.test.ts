@@ -158,3 +158,15 @@ test("Shanghai closing balances exclude the next day's midnight and seven am", (
   ], { from: "2026-01-01", to: "2026-01-02", today: "2026-01-03", assetsToday: null, basis: "term" });
   assert.deepEqual(points.map((point) => point.days), [1, 6]);
 });
+
+test("a whole-cent period cost preserves exact whole days in the projection and trend", () => {
+  const today = "2026-01-07";
+  const rows = [spend("2026-01-01", 5.2)];
+  const cost = dailyCost(rows, today);
+  assert.equal(freedom({ assets: 520n, startAssets: 520n, cost }).days, 7);
+  assert.equal(freedom({ assets: 519n, startAssets: 519n, cost }).days, 6);
+  assert.equal(whatIf(cost, 519n, { income: 1n }).days, 7);
+  assert.equal(freedomTrend(rows, [], {
+    from: today, to: today, today, assetsToday: 520n, basis: "current",
+  })[0].days, 7);
+});

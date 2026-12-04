@@ -80,11 +80,13 @@ public enum TreasuryRules {
   public static func report(
     wallets: [Record], assets: [Record] = [], entries: [Record], prices: [Record] = [],
     live: [String: Decimal] = [:],
-    until: String? = nil, before: Date? = nil, now: Date? = nil, historyOf: TreasurySelection? = nil
+    until: String? = nil, before: Date? = nil, now: Date? = nil, historyOf: TreasurySelection? = nil,
+    walletId: String? = nil
   ) -> TreasuryReport {
     var plain: [String: Plain] = [:]
     var fixedWallets = Set<String>()
-    for wallet in wallets where !wallet.deleted {
+    let walletIds = Set(wallets.lazy.filter { !$0.deleted }.map(\.id))
+    for wallet in wallets where !wallet.deleted && (walletId == nil || wallet.id == walletId) {
       let fixed = ["cny", "external"].contains(wallet.text("category"))
       if fixed { fixedWallets.insert(wallet.id) }
       plain[wallet.id] = Plain(
@@ -128,8 +130,10 @@ public enum TreasuryRules {
       let asset = row.text("assetId")
       if row.type == "assetPrice" {
         guard held[asset] != nil else { return nil }
+      } else if asset.isEmpty {
+        guard plain[row.text("walletId")] != nil else { return nil }
       } else {
-        guard plain[row.text("walletId")] != nil, asset.isEmpty || held[asset] != nil else { return nil }
+        guard walletIds.contains(row.text("walletId")), held[asset] != nil else { return nil }
       }
       return (row, at)
     }.sorted { a, b in a.at == b.at ? a.record.id < b.record.id : a.at < b.at }
@@ -168,17 +172,21 @@ public enum TreasuryRules {
         if row.type == "assetPrice" {
           if let price = Decimal(string: row.text("price")) { recorded[assetId] = price }
         } else {
-          if let quantity = entryQuantity(row) {
+          let inScope = plain[wallet] != nil
+          let price = Decimal(string: row.text("unitPrice"))
+          if !inScope && price == nil { continue }
+          if inScope, let quantity = entryQuantity(row) {
             let result = change(row, held[assetId]![wallet], quantity)
             entryChanges[row.id] = result
             held[assetId]![wallet] = result.after
             quantities[assetId, default: 0] += result.delta ?? result.after
           }
-          if let price = Decimal(string: row.text("unitPrice")) {
+          if let price {
             let rate = Decimal(string: row.text("exchangeRate")) ?? 1
             recorded[assetId] = price * rate
           }
         }
+        if walletId != nil && quantities[assetId] == nil { continue }
         if historyOf?.assets.contains(assetId) ?? true {
           let quantity = quantities[assetId]
           if previousQuantity == nil && quantity != nil { projection.unknown += 1 }

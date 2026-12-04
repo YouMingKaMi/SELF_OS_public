@@ -15,7 +15,7 @@
 数据不受影响；手机与网页继续直接和服务器同步。新 Mac 上：
 
 1. 安装 Xcode、Node 24、Docker Desktop；登录同一个 iCloud 与 Apple ID。
-2. `git clone https://github.com/YouMingKaMi/SELF_OS_public.git`，`npm ci`。
+2. `git clone git@github.com:YouMingKaMi/personal_council.git`，`npm ci`。
 3. 按 iCloud 里的《恢复说明》写 `infra/deploy/site.env`。
 4. 让新 Mac 能登录服务器：新 Mac 生成 SSH 钥匙（`ssh-keygen -t ed25519`），通过 VPS 服务商的网页控制台把公钥加到服务器 `/root/.ssh/authorized_keys`。旧钥匙同时删掉。
 5. `sh infra/deploy/install-backup-agent.sh` 恢复每日 iCloud 备份。
@@ -31,9 +31,9 @@
      --no-owner --no-privileges --single-transaction < /路径/council-xxx.dump
    ```
 3. 写 `/etc/council-next/api.env`（模板 `infra/deploy/api.env.example`），装 Caddy，`site.env` 改成新地址。部署阶段先保持客户端的访问关闭。
-4. 使用 Node 24 在仓库根目录运行 `node scripts/rotate-restored-generation.ts`，通过 `DATABASE_URL` 显式指定刚恢复的数据库。脚本先执行兼容迁移，再切换恢复代际和清理旧快照。
+4. 使用 Node 24 在仓库根目录运行 `node scripts/rotate-restored-generation.ts`，通过 `DATABASE_URL` 显式指定刚恢复的数据库。脚本先执行兼容迁移，再同时轮换 `generation` 与 `restore_generation`，并清理旧快照。
 5. 用支持恢复的新版本打开网页或 iPhone，并同步一次。设备会完整暂存服务端快照，再一次性切换已确认记录和同步位置。打开「设置」查看恢复前的本机修改，可选择重新提交或采用恢复出的记录。如果网页升级时其他旧标签页仍打开，关闭旧标签页后重新打开新版网页。
-6. 恢复后的账本强制校验代际。旧网页、旧 iPhone 和旧微信记账工具需要更新后才能继续同步，本机数据会保留。新版微信记账工具检测到代际切换后会暂停自动记账并保留旧配置的本机副本。核对最近的支付，按需手动补录后再开启自动记账。
+6. 恢复后的账本强制校验代际。旧网页、旧 iPhone 和旧微信记账工具需要更新后才能继续同步，本机数据会保留。新版微信记账工具检测到 `restore_generation` 轮换后会暂停自动记账并保留旧配置的本机副本。核对最近的支付，按需手动补录后再开启自动记账。日常清空回收站只轮换 `generation`。已建立恢复代际基线的桥接器会重建分类缓存并继续自动记账。
 
 新版客户端先核对恢复出的快照与本机待发操作。原设备的已接受回执、原请求内容和快照记录版本一致时，会移除已完成的待发操作。对预算、指标、习惯和准备清单的单次新增，如果同一月份或日期下只有一条快照记录且全部字段一致，也会确认该操作。批次需要完整证明，同一记录上较早的未确认编辑会保留后续编辑的审核。
 

@@ -106,6 +106,32 @@ public struct SyncDatasetState: Codable, Sendable, Equatable {
   public var generation: String
   public var watermark: String
   public var scopeRequired: Bool?
+  public var restoreGeneration: String? = nil
+}
+
+public struct WeChatPayStatus: Codable, Sendable, Equatable {
+  public enum Status: String, Codable, Sendable {
+    case unconfigured
+    case active
+    case paused
+    case error
+    case disabled
+  }
+  public enum ReasonCode: String, Codable, Sendable {
+    case restorePaused = "restore_paused"
+    case cursorMismatch = "cursor_mismatch"
+    case connectionExpired = "connection_expired"
+    case sourceError = "source_error"
+    case paymentConflict = "payment_conflict"
+    case syncError = "sync_error"
+  }
+  public let status: Status
+  public let reasonCode: ReasonCode?
+  public let reason: String?
+  public let incidentId: String?
+  public let occurredAt: String?
+  public let lastOkAt: String?
+  public let updatedAt: String?
 }
 public struct SyncSnapshot: Codable, Sendable, Equatable {
   public var datasetId: String
@@ -154,10 +180,16 @@ public struct PurgeTrashSkipped: Codable, Sendable, Equatable {
 }
 
 public struct PurgeTrashResponse: Codable, Sendable, Equatable {
+  public struct State: Codable, Sendable, Equatable {
+    public let datasetId: String
+    public let generation: String
+    public let watermark: String
+    public let scopeRequired: Bool
+  }
   public let purged: Int
   public let skipped: [PurgeTrashSkipped]
   public let purgedItems: [PurgeTrashTarget]
-  public let state: SyncDatasetState?
+  public let state: State?
 }
 
 struct RecoveryRequest: Encodable, Sendable {

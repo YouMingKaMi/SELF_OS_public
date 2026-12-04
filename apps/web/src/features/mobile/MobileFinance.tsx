@@ -45,6 +45,11 @@ import {
   weekdayChar,
 } from "./MobileKit.tsx";
 import "./mobile-finance.css";
+import {
+  formatWeChatPayAlertTime,
+  useWeChatPayAlert,
+  weChatPayAlertTitle,
+} from "../wechat-pay-alert.ts";
 
 type FinanceView = "ledger" | "spread" | "long" | "fixed";
 type Basis = "actual" | "term" | "current";
@@ -111,6 +116,20 @@ export function MobileFinance() {
   const [recurringEdit, setRecurringEdit] = useState<Entity | null | undefined>(
     undefined,
   );
+  const [wechatModalManual, setWeChatModalManual] = useState(false);
+  const wechatAlert = useWeChatPayAlert();
+  const modalBusy =
+    adding ||
+    editing !== null ||
+    budgetOpen ||
+    categoryOpen ||
+    recurringEdit !== undefined ||
+    basisMenu ||
+    moreMenu;
+  const showWeChatAlertModal =
+    wechatAlert.isAlert &&
+    !modalBusy &&
+    (wechatAlert.shouldPopup || wechatModalManual);
 
   const expenses = useMemo(
     () => entities.filter((e) => e.type === "expense" && !e.deleted),
@@ -183,8 +202,8 @@ export function MobileFinance() {
             }))
         : usageSeries.days.map((p) => ({ day: p.day, minor: round(p.value) }));
 
-    const activeTotal =
-      basis === "actual" ? actualTotal : round(usageSeries.total);
+    const activeCost = basis === "actual" ? { n: actualTotal, d: 1n } : usageSeries.total;
+    const activeTotal = round(activeCost);
     const prevTotal = calcTotal(filtered, prevMonthDays);
     const necessary = calcTotal(
       filtered.filter((e) => e.data.necessary !== false),
@@ -198,9 +217,9 @@ export function MobileFinance() {
     const elapsedDays = dayPoints.length;
     const recordedDays = dayPoints.filter((d) => d.minor !== 0n).length;
     const calendarAverage =
-      elapsedDays > 0 ? activeTotal / BigInt(elapsedDays) : null;
+      elapsedDays > 0 ? round({ n: activeCost.n, d: activeCost.d * BigInt(elapsedDays) }) : null;
     const recordedAverage =
-      recordedDays > 0 ? activeTotal / BigInt(recordedDays) : null;
+      recordedDays > 0 ? round({ n: activeCost.n, d: activeCost.d * BigInt(recordedDays) }) : null;
 
     // Category breakdown
     const catIds = Array.from(
@@ -308,6 +327,26 @@ export function MobileFinance() {
 
       {/* 1. MonthBar */}
       <InkMonthBar month={month} onChange={setMonth} />
+
+      {wechatAlert.isAlert && wechatAlert.status && (
+        <button
+          type="button"
+          className="mf-wechat-banner"
+          role="alert"
+          onClick={() => setWeChatModalManual(true)}
+        >
+          <span className="mf-wechat-banner-main">
+            <strong>
+              <i className="mf-wechat-dot" aria-hidden="true" />
+              {weChatPayAlertTitle(wechatAlert.status.status)}
+            </strong>
+            <span>
+              {wechatAlert.status.reason ?? "微信自动记账已停止，请在 Mac 端检查。"}
+            </span>
+          </span>
+          <Icon name="chevron-right" size={14} />
+        </button>
+      )}
 
       {/* 2. Summary Hero Card AT THE VERY TOP (Finance.swift lines 39-44) */}
       <InkCard>
@@ -786,6 +825,63 @@ export function MobileFinance() {
         categories={categories}
         onClose={() => setRecurringEdit(undefined)}
       />
+
+      {showWeChatAlertModal && wechatAlert.status && (
+        <div
+          className="mf-alert-backdrop"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              wechatAlert.acknowledge();
+              setWeChatModalManual(false);
+            }
+          }}
+        >
+          <div
+            className="mf-alert-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="mf-wechat-alert-title"
+          >
+            <h3 id="mf-wechat-alert-title">
+              {weChatPayAlertTitle(wechatAlert.status.status)}
+            </h3>
+            <p className="mf-alert-reason">
+              {wechatAlert.status.reason ??
+                "微信自动记账已停止，新付款将不会自动写入账本。"}
+            </p>
+            {(wechatAlert.status.occurredAt || wechatAlert.status.lastOkAt) && (
+              <div className="mf-alert-meta">
+                {wechatAlert.status.occurredAt && (
+                  <div>
+                    <span>发生时间</span>
+                    <b>{formatWeChatPayAlertTime(wechatAlert.status.occurredAt)}</b>
+                  </div>
+                )}
+                {wechatAlert.status.lastOkAt && (
+                  <div>
+                    <span>最近正常同步</span>
+                    <b>{formatWeChatPayAlertTime(wechatAlert.status.lastOkAt)}</b>
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="mf-alert-hint">
+              请在 Mac 端打开 SELF OS「花销 → 微信支付」检查并恢复。
+            </p>
+            <button
+              type="button"
+              className="mf-alert-ok"
+              autoFocus
+              onClick={() => {
+                wechatAlert.acknowledge();
+                setWeChatModalManual(false);
+              }}
+            >
+              我知道了
+            </button>
+          </div>
+        </div>
+      )}
     </InkScreen>
   );
 }

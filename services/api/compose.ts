@@ -20,6 +20,7 @@ import { rules as practice } from "../../modules/practice/index.ts";
 import { rules as storage } from "../../modules/storage/index.ts";
 import { rules as tasks } from "../../modules/tasks/index.ts";
 import { rules as workspace } from "../../modules/workspace/index.ts";
+import { PostgresWeChatPayStatusStore } from "./wechat-pay-status.ts";
 
 /** module name → the rules it contributes. Modules without server rules are absent. */
 const modules: Record<string, Rules> = {
@@ -59,6 +60,7 @@ export async function compose(databaseUrl?: string) {
   await migrate(pool);
   return {
     pool,
+    weChatPayStatus: new PostgresWeChatPayStatusStore(pool),
     sync: new SyncService(new PostgresStore(pool), composeRules()),
     identity: new IdentityService(
       new PostgresIdentityStore(pool),

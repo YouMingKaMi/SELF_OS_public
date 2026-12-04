@@ -33,7 +33,7 @@ import {
   type Entity as TypedEntity,
 } from "../data/entities.ts";
 import { useTasks, enqueue, taskBlockers, type Task } from "../data/tasks.ts";
-import { features, type FeatureKey, type Navigate } from "../navigation.ts";
+import { feature, features, type FeatureKey, type Navigate } from "../navigation.ts";
 import { scheduleLabel } from "../scheduling.ts";
 import { MobileHabitLine, MobileHabits } from "./mobile/MobileHabits.tsx";
 import {
@@ -57,8 +57,8 @@ import {
   FOLDER_ICON_OPTIONS,
   resolveFolderIconKey,
   useDepartmentFolders,
-  useWorkspaceConfig,
-  type ResolvedFolder,
+  usePinnedDepartmentFolders,
+  useReleaseChannel,
 } from "./workspace-config.ts";
 import {
   monthNow,
@@ -327,7 +327,6 @@ function MobileStudioInner({
   setTheme: (next: string) => void;
   setToolbarEl: (el: HTMLDivElement | null) => void;
 }) {
-  const ws = useWorkspaceConfig();
   const { folders: allFolders } = useDepartmentFolders();
   const navCtx = useMobileNavState();
   const { state: syncState } = useSyncStatus(true);
@@ -432,7 +431,7 @@ function MobileStudioInner({
     top?.kind === "settings"
       ? "设置"
       : top?.kind === "feature"
-        ? ws.labelOf(top.key)
+        ? feature(top.key).name
         : top?.kind === "dept"
           ? allFolders.find((f) => f.id === top.id)?.name ?? "文件夹"
           : "";
@@ -720,25 +719,23 @@ function MobileStudioInner({
                   ["ideas", "idea", "暂存想法"],
                   ["raw", "raw", "收集原料"],
                 ] as const
-              )
-                .filter(([feat]) => ws.isEnabled(feat))
-                .map(([feat, kind, label]) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className="ms-sheet-row"
-                    onClick={() => {
-                      setCaptureMenu(false);
-                      setCapture(kind);
-                    }}
-                  >
-                    <span className="ms-sheet-row-left">
-                      <Icon name={feat} size={18} />
-                      <span>{label}</span>
-                    </span>
-                    <Icon name="chevron-right" size={14} />
-                  </button>
-                ))}
+              ).map(([feat, kind, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  className="ms-sheet-row"
+                  onClick={() => {
+                    setCaptureMenu(false);
+                    setCapture(kind);
+                  }}
+                >
+                  <span className="ms-sheet-row-left">
+                    <Icon name={feat} size={18} />
+                    <span>{label}</span>
+                  </span>
+                  <Icon name="chevron-right" size={14} />
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -777,7 +774,7 @@ function MobileTodayScreen({
 }) {
   const day = today();
   const month = day.slice(0, 7);
-  const ws = useWorkspaceConfig();
+  const { isEnabled } = useReleaseChannel();
   const [cardOrder, setCardOrder] = usePreference<TodayCardKey[]>(
     "mobile-today-cards",
     ALL_TODAY_CARDS.map((c) => c.key),
@@ -1123,31 +1120,7 @@ function MobileTodayScreen({
     [day, todayScheduleOccs, tasks, clock.minutes],
   );
 
-  function isCardEnabled(key: TodayCardKey): boolean {
-    switch (key) {
-      case "focus":
-        return ws.isEnabled("focus");
-      case "schedule":
-        return ws.isEnabled("schedule");
-      case "now":
-        return ws.isEnabled("practice");
-      case "chronicle":
-        return ws.isEnabled("chronicle");
-      case "pair":
-        return ws.isEnabled("expenses") || ws.isEnabled("practice");
-      case "tasks":
-      case "next":
-        return ws.isEnabled("tasks");
-      case "habits":
-        return ws.isEnabled("habits");
-      case "days":
-        return ws.isEnabled("days");
-      case "metrics":
-        return ws.isEnabled("metrics");
-    }
-  }
-
-  const visibleCards = cardOrder.filter(isCardEnabled);
+  const visibleCards = cardOrder.filter(isEnabled);
   const weekDays = useMemo(
     () => Array.from({ length: 7 }, (_, i) => shiftDay(day, i - 6)),
     [day],
@@ -1185,7 +1158,7 @@ function MobileTodayScreen({
                 <span className="ms-card-icon">
                   <Icon name="focus" size={15} />
                 </span>
-                <span className="ms-card-title">{ws.labelOf("focus")}</span>
+                <span className="ms-card-title">{feature("focus").name}</span>
                 <span className="ms-card-meta">
                   {focuses.length > 0 ? `${focuses.length} 进行中` : "设定阶段焦点"}
                 </span>
@@ -1646,69 +1619,65 @@ function MobileTodayScreen({
         if (card === "pair") {
           return (
             <div className="ms-pair-grid" key="pair">
-              {ws.isEnabled("expenses") && (
-                <section className="ms-card">
+              <section className="ms-card">
+                <button
+                  type="button"
+                  className="ms-card-head-btn"
+                  onClick={() => onOpenFeature("expenses")}
+                >
+                  <span className="ms-card-icon">
+                    <Icon name="expenses" size={15} />
+                  </span>
+                  <span className="ms-card-title">今日花销</span>
+                </button>
+                <div onClick={() => onOpenFeature("expenses")}>
+                  <div className="ms-figure-mid">{money(todaySpend)}</div>
+                  <div className="ms-figure-caption">本月 {money(monthSpend)}</div>
+                </div>
+                <div className="ms-pair-foot">
                   <button
                     type="button"
-                    className="ms-card-head-btn"
-                    onClick={() => onOpenFeature("expenses")}
+                    className="ms-chip-btn"
+                    onClick={() => onCapture("expense")}
                   >
-                    <span className="ms-card-icon">
-                      <Icon name="expenses" size={15} />
-                    </span>
-                    <span className="ms-card-title">今日花销</span>
+                    <Icon name="plus" size={14} />
+                    <span>记一笔</span>
                   </button>
-                  <div onClick={() => onOpenFeature("expenses")}>
-                    <div className="ms-figure-mid">{money(todaySpend)}</div>
-                    <div className="ms-figure-caption">本月 {money(monthSpend)}</div>
+                </div>
+              </section>
+              <section className="ms-card" onClick={() => onOpenFeature("practice")}>
+                <div className="ms-card-head">
+                  <span className="ms-card-icon">
+                    <Icon name="days" size={15} />
+                  </span>
+                  <span className="ms-card-title">今日积累</span>
+                </div>
+                <div>
+                  <div className="ms-figure-mid">{formatSpan(todaySeconds)}</div>
+                  <div className="ms-figure-caption">本周 {formatSpan(weekSeconds)}</div>
+                </div>
+                <div className="ms-pair-foot">
+                  <div className="ms-week-bars">
+                    {weekDays.map((d) => {
+                      const val = summary.daily[d] ?? 0;
+                      const h = Math.max(4, Math.round((24 * val) / weekPeak));
+                      return (
+                        <div className="ms-week-bar-col" key={d}>
+                          <span
+                            className={"ms-week-bar-pill" + (d === day ? " today" : "")}
+                            style={{ height: h }}
+                          />
+                          <span
+                            className={"ms-week-bar-day" + (d === day ? " today" : "")}
+                          >
+                            {weekdayChar(d)}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="ms-pair-foot">
-                    <button
-                      type="button"
-                      className="ms-chip-btn"
-                      onClick={() => onCapture("expense")}
-                    >
-                      <Icon name="plus" size={14} />
-                      <span>记一笔</span>
-                    </button>
-                  </div>
-                </section>
-              )}
-              {ws.isEnabled("practice") && (
-                <section className="ms-card" onClick={() => onOpenFeature("practice")}>
-                  <div className="ms-card-head">
-                    <span className="ms-card-icon">
-                      <Icon name="days" size={15} />
-                    </span>
-                    <span className="ms-card-title">今日积累</span>
-                  </div>
-                  <div>
-                    <div className="ms-figure-mid">{formatSpan(todaySeconds)}</div>
-                    <div className="ms-figure-caption">本周 {formatSpan(weekSeconds)}</div>
-                  </div>
-                  <div className="ms-pair-foot">
-                    <div className="ms-week-bars">
-                      {weekDays.map((d) => {
-                        const val = summary.daily[d] ?? 0;
-                        const h = Math.max(4, Math.round((24 * val) / weekPeak));
-                        return (
-                          <div className="ms-week-bar-col" key={d}>
-                            <span
-                              className={"ms-week-bar-pill" + (d === day ? " today" : "")}
-                              style={{ height: h }}
-                            />
-                            <span
-                              className={"ms-week-bar-day" + (d === day ? " today" : "")}
-                            >
-                              {weekdayChar(d)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </section>
-              )}
+                </div>
+              </section>
             </div>
           );
         }
@@ -2082,7 +2051,7 @@ function MobileShortcutsScreen({
   editing: boolean;
   setEditing: (v: boolean) => void;
 }) {
-  const ws = useWorkspaceConfig();
+  const { isEnabled } = useReleaseChannel();
   const { entities: sessions } = useEntities("session");
   const hasRunning = sessions.some((s) =>
     ["running", "paused"].includes(str(s, "status")),
@@ -2102,12 +2071,12 @@ function MobileShortcutsScreen({
     (k) =>
       features.some((f) => f.key === k) &&
       !["home", "departments", "discover", "settings"].includes(k) &&
-      ws.isEnabled(k),
+      isEnabled(k),
   );
   const addable = features.filter(
     (f) =>
       !["home", "departments", "discover", "settings"].includes(f.key) &&
-      ws.isEnabled(f.key) &&
+      isEnabled(f.key) &&
       !activeKeys.includes(f.key),
   );
 
@@ -2128,7 +2097,7 @@ function MobileShortcutsScreen({
               <Icon name={key} size={25} />
               {key === "practice" && hasRunning && <span className="ms-live-pip" />}
             </span>
-            <span className="ms-icon-label">{ws.labelOf(key)}</span>
+            <span className="ms-icon-label">{feature(key).name}</span>
           </button>
         ))}
         <button
@@ -2162,7 +2131,7 @@ function MobileShortcutsScreen({
                 <div className="ms-sheet-row" key={key}>
                   <span className="ms-sheet-row-left">
                     <Icon name={key} size={17} />
-                    <span>{ws.labelOf(key)}</span>
+                    <span>{feature(key).name}</span>
                   </span>
                   <span className="ms-order-btns">
                     {idx > 0 && (
@@ -2202,7 +2171,7 @@ function MobileShortcutsScreen({
                     >
                       <span className="ms-sheet-row-left">
                         <Icon name={f.key} size={17} />
-                        <span>{ws.labelOf(f.key)}</span>
+                        <span>{f.name}</span>
                       </span>
                       <Icon name="plus" size={16} />
                     </button>
@@ -2236,13 +2205,13 @@ function MobileFolderEditorSheet({
   onSave: (next: { name: string; features: string[]; icon: string }) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const ws = useWorkspaceConfig();
+  const { isEnabled } = useReleaseChannel();
   const [name, setName] = useState(initialName);
   const [icon, setIcon] = useState(initialIcon);
   const [selected, setSelected] = useState<string[]>(initialFeatures);
   const available = useMemo(
-    () => FOLDER_FEATURE_KEYS.filter((k) => ws.isEnabled(k)),
-    [ws.isBeta],
+    () => FOLDER_FEATURE_KEYS.filter(isEnabled),
+    [isEnabled],
   );
 
   function toggle(key: string) {
@@ -2309,7 +2278,7 @@ function MobileFolderEditorSheet({
                   className={"ms-chip" + (active ? " active" : "")}
                   onClick={() => toggle(key)}
                 >
-                  {ws.labelOf(key)}
+                  {feature(key).name}
                 </button>
               );
             })}
@@ -2366,28 +2335,7 @@ function MobileDepartmentsScreen({
     restoreDefaultFolders,
   } = useDepartmentFolders();
   const [scope, setScope] = useState<"all" | "common">("all");
-  const [common, setCommon] = usePreference<string[]>("common-departments", [
-    "d0000000-0000-4000-8000-000000000001",
-    "d0000000-0000-4000-8000-000000000002",
-    "d0000000-0000-4000-8000-000000000003",
-    "d0000000-0000-4000-8000-000000000004",
-  ]);
-
-  function isPinned(folder: ResolvedFolder) {
-    return (
-      common.includes(folder.id) ||
-      (folder.builtinKey ? common.includes(folder.builtinKey) : false)
-    );
-  }
-
-  function togglePin(folder: ResolvedFolder) {
-    const keys = [folder.id, ...(folder.builtinKey ? [folder.builtinKey] : [])];
-    if (isPinned(folder)) {
-      setCommon(common.filter((x) => !keys.includes(x)));
-    } else {
-      setCommon([...common.filter((x) => !keys.includes(x)), folder.id]);
-    }
-  }
+  const { isPinned, togglePin } = usePinnedDepartmentFolders();
 
   const commonCount = folders.filter(isPinned).length;
   const shown = scope === "common" ? folders.filter(isPinned) : folders;
@@ -2485,7 +2433,6 @@ function MobileDepartmentDetail({
   onOpenFeature: (key: FeatureKey) => void;
   onDeleted: () => void;
 }) {
-  const ws = useWorkspaceConfig();
   const { folders, saveFolder, deleteFolder } = useDepartmentFolders();
   const { entities } = useEntities("domain", "activity", "document");
   const [editing, setEditing] = useState(false);
@@ -2515,7 +2462,7 @@ function MobileDepartmentDetail({
             <span className="ms-squircle">
               <Icon name={key} size={25} />
             </span>
-            <span className="ms-icon-label">{ws.labelOf(key)}</span>
+            <span className="ms-icon-label">{feature(key).name}</span>
           </button>
         ))}
       </div>

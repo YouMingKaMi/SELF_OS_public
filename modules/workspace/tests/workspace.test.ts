@@ -6,27 +6,16 @@ import { composeRules } from "../../../services/api/compose.ts";
 import { client } from "../../../tests/support.ts";
 import { MemoryStore, SyncService } from "../../kernel/server.ts";
 import {
-  ALIASABLE_FEATURES,
-  BUILTIN_DEPARTMENTS,
   BUILTIN_DEPARTMENT_SPECS,
-  TOGGLEABLE_FEATURES,
   WORKSPACE_CONFIG_ID,
-  WORKSPACE_PRESETS,
   builtinDepartmentById,
-  builtinDepartmentByKey,
-  detectWorkspacePreset,
-  isFeatureEnabled,
-  parseAliasMap,
   resolveDepartmentFolders,
-  stringifyAliasMap,
 } from "../index.ts";
 
 const vectors = JSON.parse(readFileSync(
   new URL("../../../fixtures/workspace-config-vectors.json", import.meta.url), "utf8",
 )) as {
   builtinDepartments: { id: string; key: string; features: string[]; defaultIcon: string }[];
-  presetEnabledFeatures: Record<keyof typeof WORKSPACE_PRESETS, string[]>;
-  aliasCases: { raw: string | null; parsed: Record<string, string>; canonical: string | null }[];
 };
 
 function setup() {
@@ -38,47 +27,6 @@ function setup() {
     c.send({ ...c.command("workspaceConfig", WORKSPACE_CONFIG_ID, baseVersion, data), action: "patch" });
   return { sync, c, put, patch };
 }
-
-test("workspace presets enable the specified features and compare unordered sets", () => {
-  assert.deepEqual([...TOGGLEABLE_FEATURES], vectors.presetEnabledFeatures.council);
-  assert.deepEqual([...ALIASABLE_FEATURES], ["home", "departments", "discover", ...TOGGLEABLE_FEATURES]);
-  assert.deepEqual([...BUILTIN_DEPARTMENTS], ["执行部", "财政部", "档案库", "中科院"]);
-  for (const name of ["council", "standard", "minimal"] as const) {
-    const { disabledFeatures, hiddenDepartments } = WORKSPACE_PRESETS[name];
-    assert.deepEqual(TOGGLEABLE_FEATURES.filter((key) => isFeatureEnabled(key, disabledFeatures)),
-      vectors.presetEnabledFeatures[name]);
-    assert.deepEqual(hiddenDepartments, []);
-    assert.equal(detectWorkspacePreset([...disabledFeatures, ...disabledFeatures].reverse(), []), name);
-  }
-  assert.equal(detectWorkspacePreset(), "council");
-  assert.equal(detectWorkspacePreset([], ["财政部", "财政部"]), "custom");
-  assert.equal(detectWorkspacePreset(["tasks"]), "custom");
-  assert.equal(detectWorkspacePreset(["future-module"]), "custom");
-});
-
-test("workspace always enables core entries and enables future modules by default", () => {
-  const core = ["home", "departments", "discover", "settings"];
-  for (const key of core) assert.ok(isFeatureEnabled(key, core));
-  assert.ok(isFeatureEnabled("future-module"));
-  assert.ok(isFeatureEnabled("future-module", TOGGLEABLE_FEATURES));
-  assert.equal(isFeatureEnabled("treasury", TOGGLEABLE_FEATURES), false);
-  assert.equal(isFeatureEnabled("focus", WORKSPACE_PRESETS.council.disabledFeatures), true);
-  assert.equal(isFeatureEnabled("focus", WORKSPACE_PRESETS.standard.disabledFeatures), true);
-  assert.equal(isFeatureEnabled("focus", WORKSPACE_PRESETS.minimal.disabledFeatures), false);
-  assert.equal(isFeatureEnabled("schedule", WORKSPACE_PRESETS.council.disabledFeatures), true);
-  assert.equal(isFeatureEnabled("schedule", WORKSPACE_PRESETS.standard.disabledFeatures), true);
-  assert.equal(isFeatureEnabled("schedule", WORKSPACE_PRESETS.minimal.disabledFeatures), false);
-});
-
-test("workspace alias helpers read and serialize the cross-platform vectors", () => {
-  for (const { raw, parsed, canonical } of vectors.aliasCases) {
-    assert.deepEqual(parseAliasMap(raw), parsed, raw ?? "");
-    assert.equal(stringifyAliasMap(parsed), canonical);
-    assert.deepEqual(parseAliasMap(canonical), parsed);
-  }
-  assert.equal(stringifyAliasMap({ home: "  首页\n", notes: "\t" }), '{"home":"首页"}');
-  assert.equal(stringifyAliasMap({ home: " " }), null);
-});
 
 test("workspace config enforces the fixed singleton ID per owner", async () => {
   const { sync, c, put } = setup();
@@ -183,7 +131,6 @@ test("workspace config patch nulls clear aliases and restore defaults in the syn
   });
   assert.equal(reset.outcome, "accepted");
   assert.deepEqual(reset.entity.data, {});
-  assert.equal(detectWorkspacePreset(), "council");
   assert.deepEqual((await sync.changes(c.owner, cleared.revision)).changes,
     [{ revision: reset.revision, entity: reset.entity }]);
 });
@@ -200,7 +147,6 @@ test("department folders share stable IDs and defaults and resolve edits, tombst
 
   const [exec, finance, archive, research] = BUILTIN_DEPARTMENT_SPECS;
   assert.equal(builtinDepartmentById(exec.id.toUpperCase()), exec);
-  assert.equal(builtinDepartmentByKey(research.key), research);
   const record = (id: string, name: string, deleted = false, features?: string[]): Entity<"department"> => ({
     type: "department", id, deleted, version: 2, updatedAt: "2026-12-01T00:00:00Z", data: { name, features },
   });

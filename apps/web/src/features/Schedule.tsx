@@ -1411,6 +1411,7 @@ function EventEditorModal({
 }) {
   const baseData = occurrence?.data;
   const repBase = seriesRoot?.data ?? baseData;
+  const choosesScope = occurrence?.isRecurring === true;
 
   const [title, setTitle] = useState(baseData?.title ?? "");
   const [allDay, setAllDay] = useState(baseData?.allDay ?? false);
@@ -1426,7 +1427,7 @@ function EventEditorModal({
     baseData?.startTime ?? defaultStartTime,
   );
   const [endTime, setEndTime] = useState(
-    baseData?.endTime ?? addMinutesToTime(defaultStartTime, 60),
+    mode === "create" ? addMinutesToTime(defaultStartTime, 60) : baseData?.endTime ?? "",
   );
   const [tone, setTone] = useState<ScheduleTone>(toneOf(baseData?.tone));
   const [repeat, setRepeat] = useState<ScheduleRepeat>(
@@ -1468,13 +1469,16 @@ function EventEditorModal({
         return;
       }
     }
-    if (repeat === "weekly" && repeatWeekdays.length === 0) {
-      setLocalError("每周重复请至少选择一个星期");
-      return;
-    }
-    if (repeat !== "none" && repeatUntil && repeatUntil < startDay) {
-      setLocalError("重复截止日不能早于开始日期");
-      return;
+    // The recurrence planner validates the series dates after a scope is chosen.
+    if (!choosesScope) {
+      if (repeat === "weekly" && repeatWeekdays.length === 0) {
+        setLocalError("每周重复请至少选择一个星期");
+        return;
+      }
+      if (repeat !== "none" && repeatUntil && repeatUntil < startDay) {
+        setLocalError("重复截止日不能早于开始日期");
+        return;
+      }
     }
 
     const effectiveEndDay = endDay && endDay > startDay ? endDay : undefined;
@@ -1601,7 +1605,7 @@ function EventEditorModal({
                   onChange={(e) => {
                     const nextStart = e.target.value;
                     setStartTime(nextStart);
-                    if (nextStart && (!endDay || endDay === startDay) && endTime <= nextStart) {
+                    if (nextStart && endTime && (!endDay || endDay === startDay) && endTime <= nextStart) {
                       setEndTime(addMinutesToTime(nextStart, 60));
                     }
                   }}
@@ -1714,7 +1718,7 @@ function EventEditorModal({
                 <span>重复截止日（选填）</span>
                 <input
                   type="date"
-                  min={startDay}
+                  min={choosesScope ? undefined : startDay}
                   value={repeatUntil}
                   onChange={(e) => setRepeatUntil(e.target.value)}
                 />

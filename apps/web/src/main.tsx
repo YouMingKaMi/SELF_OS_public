@@ -12,7 +12,7 @@ import {
 import { usePreference } from "./ui/shared.tsx";
 import { Pairing } from "./ui/Pairing.tsx";
 import { syncAndroidTheme } from "./ui/android-bridge.ts";
-import { useWorkspaceConfig } from "./features/workspace-config.ts";
+import { useReleaseChannel } from "./features/workspace-config.ts";
 const MobileStudio = React.lazy(() =>
   import("./features/MobileStudio.tsx").then((m) => ({
     default: m.MobileStudio,
@@ -147,7 +147,7 @@ function App() {
     false,
   );
   const [mobileMenu, setMobileMenu] = useState(false);
-  const ws = useWorkspaceConfig();
+  const { isBeta, isEnabled, setChannel } = useReleaseChannel();
   useEffect(() => {
     try {
       let next = favorites;
@@ -176,19 +176,19 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if (ws.isBeta) return;
-    const nextTabs = tabs.filter((k) => ws.isEnabled(k));
+    if (isBeta) return;
+    const nextTabs = tabs.filter((k) => isEnabled(k));
     if (nextTabs.length !== tabs.length) {
       setTabs(nextTabs.length ? nextTabs : ["home"]);
     }
-    if (right && !ws.isEnabled(right)) setRight(null);
-    if (!ws.isEnabled(active)) {
+    if (right && !isEnabled(right)) setRight(null);
+    if (!isEnabled(active)) {
       setActive("home");
       historyReplace("home");
     }
-  }, [ws.isBeta, active, right, tabs]);
+  }, [isBeta, isEnabled, active, right, tabs]);
   function navigate(key: FeatureKey, pane: "left" | "right" = "left") {
-    if (!features.some((f) => f.key === key) || !ws.isEnabled(key)) return;
+    if (!features.some((f) => f.key === key) || !isEnabled(key)) return;
     if (pane === "right") {
       if (key === active) return;
       setRight(key);
@@ -468,7 +468,7 @@ function App() {
                 onClick={() => navigate(f.key)}
               >
                 <Icon name={f.key} />
-                {ws.labelOf(f.key)}
+                {f.name}
               </button>
             ))}
           <div className="nav-section nav-section-row">
@@ -485,7 +485,7 @@ function App() {
             </button>
           </div>
           {favorites
-            .filter((key) => features.some((f) => f.key === key) && ws.isEnabled(key))
+            .filter((key) => features.some((f) => f.key === key) && isEnabled(key))
             .map((key) => (
               <button
                 key={key}
@@ -510,12 +510,12 @@ function App() {
                 onClick={() => navigate(key)}
               >
                 <Icon name={key} />
-                {ws.labelOf(key)}
+                {feature(key).name}
                 {editingNav && (
                   <span
                     className="nav-remove"
                     role="button"
-                    aria-label={"移出常用 " + ws.labelOf(key)}
+                    aria-label={"移出常用 " + feature(key).name}
                     onClick={(e) => {
                       e.stopPropagation();
                       setFavorites(favorites.filter((k) => k !== key));
@@ -533,13 +533,13 @@ function App() {
                 .filter(
                   (f) =>
                     !["home", "departments", "discover", "settings"].includes(f.key) &&
-                    ws.isEnabled(f.key) &&
+                    isEnabled(f.key) &&
                     !favorites.includes(f.key),
                 )
                 .map((f) => (
                   <button key={f.key} onClick={() => setFavorites([...favorites, f.key])}>
                     <Icon name={f.key} />
-                    {ws.labelOf(f.key)}
+                    {f.name}
                     <span className="nav-plus">＋</span>
                   </button>
                 ))}
@@ -550,16 +550,16 @@ function App() {
         <div className="studio-sidebar-bottom">
           <button
             type="button"
-            className={"channel-toggle" + (ws.isBeta ? " beta" : "")}
+            className={"channel-toggle" + (isBeta ? " beta" : "")}
             title={
-              ws.isBeta
+              isBeta
                 ? "当前为测试版（已开启当下焦点、日程），点击切回正式版"
                 : "当前为正式版，点击切换至测试版体验实验功能（当下焦点、日程）"
             }
-            onClick={() => ws.setChannel(ws.isBeta ? "stable" : "beta")}
+            onClick={() => setChannel(isBeta ? "stable" : "beta")}
           >
             <Icon name="sparkles" />
-            <span>{ws.isBeta ? "测试版 · Beta" : "正式版"}</span>
+            <span>{isBeta ? "测试版 · Beta" : "正式版"}</span>
           </button>
           <button onClick={() => navigate("settings")}>
             <Icon name="settings" />
@@ -601,7 +601,7 @@ function App() {
                 "mobile-page-title" + (active === "home" ? " hidden-home" : "")
               }
             >
-              {ws.labelOf(active)}
+              {feature(active).name}
             </span>
             <div className="workspace-tabs">
               {tabs.map((key) => (
@@ -614,10 +614,10 @@ function App() {
                   onDragStart={(e) => e.dataTransfer.setData("feature", key)}
                 >
                   <button onClick={() => navigate(key)}>
-                    {ws.labelOf(key)}
+                    {feature(key).name}
                   </button>
                   <button
-                    aria-label={"关闭标签 " + ws.labelOf(key)}
+                    aria-label={"关闭标签 " + feature(key).name}
                     onClick={() => {
                       const remaining = tabs.filter((k) => k !== key);
                       setTabs(remaining.length ? remaining : ["home"]);
@@ -665,7 +665,7 @@ function App() {
                 <div className="split-menu" onMouseLeave={() => setPicker(false)}>
                   <small>在右侧打开</small>
                   {features
-                    .filter((f) => f.key !== active && f.key !== "settings" && ws.isEnabled(f.key))
+                    .filter((f) => f.key !== active && f.key !== "settings" && isEnabled(f.key))
                     .map((f) => (
                       <button
                         key={f.key}
@@ -675,7 +675,7 @@ function App() {
                         }}
                       >
                         <Icon name={f.key} size={14} />
-                        {ws.labelOf(f.key)}
+                        {f.name}
                       </button>
                     ))}
                 </div>
@@ -721,10 +721,10 @@ function App() {
                     onChange={(e) => navigate(e.target.value as FeatureKey, "right")}
                   >
                     {features
-                      .filter((f) => f.key !== active && f.key !== "settings" && (ws.isEnabled(f.key) || f.key === right))
+                      .filter((f) => f.key !== active && f.key !== "settings" && (isEnabled(f.key) || f.key === right))
                       .map((f) => (
                         <option key={f.key} value={f.key}>
-                          {ws.labelOf(f.key)}
+                          {f.name}
                         </option>
                       ))}
                   </select>
@@ -792,9 +792,7 @@ function App() {
               >
                 <Icon name={key} size={20} />
                 <small>
-                  {ws.labelOf(key) === "部门与知识库"
-                    ? "部门"
-                    : ws.labelOf(key)}
+                  {key === "departments" ? "部门" : feature(key).name}
                 </small>
               </button>
             ),

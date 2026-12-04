@@ -149,4 +149,14 @@ final class FinanceRulesTests: XCTestCase {
     XCTAssertEqual(report.necessary, 100)
     XCTAssertEqual(report.discretionary, 30)
   }
+
+  func testActualSummaryUsesTheCategoryFilterWhileBudgetUsesAllPayments() {
+    let food = expense(["mode": "immediate", "amountMinor": "1000", "categoryId": "food"])
+    let other = expense(["mode": "immediate", "amountMinor": "3000", "categoryId": "other"])
+    let report = FinanceReport(
+      expenses: [food, other], filtered: [food], month: "2026-01", basis: .actual,
+      asOf: "2026-01-10")
+    XCTAssertEqual(report.summary.total, 1000)
+    XCTAssertEqual(report.actualTotal, 4000)
+  }
 }

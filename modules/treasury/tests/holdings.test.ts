@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { treasury, treasuryTrend, formatDecimal, parseDecimal } from "../index.ts";
+import { treasury, treasuryTrend, formatDecimal, parseDecimal, holdingValueCents } from "../index.ts";
 
 const row = (id: string, data: Record<string, unknown>, at = "") => ({ id, updatedAt: at || "2026-01-01T00:00:00Z", data });
 const wallets = [
@@ -33,6 +33,48 @@ test("treasury: without a quote the last recorded price values the asset; histor
   assert.equal(r.assets.btc.value, 32_500_000n);
   assert.equal(r.assets.btc.live, false);
   assert.deepEqual(r.points.map((p) => p.value), [100_000n, 25_100_000n, 37_600_000n, 32_600_000n]);
+});
+
+test("treasury: wallet detail follows cross-wallet prices without adding other holdings", () => {
+  const rows = [
+    e("b0", "ok", "set", "2", "2026-01-01T00:00:00Z", { assetId: "btc", unitPrice: "90" }),
+    e("a1", "tg", "set", "1", "2026-01-02T00:00:00Z", { assetId: "btc", unitPrice: "100" }),
+    e("b1", "ok", "set", "9", "2026-01-03T00:00:00Z", { assetId: "btc", unitPrice: "200" }),
+    e("b2", "ok", "set", "12", "2026-01-04T00:00:00Z", { assetId: "btc" }),
+  ];
+  const all = treasury({ wallets, assets, entries: rows });
+  const detail = treasury({ wallets, assets, entries: rows, walletId: "tg" });
+  assert.equal(detail.total, all.wallets.tg.value);
+  assert.equal(detail.total, 20_000n);
+  assert.equal(detail.assets.btc.price, all.assets.btc.price);
+  assert.equal(formatDecimal(detail.assets.btc.quantity), "1");
+  assert.deepEqual(Object.keys(detail.entryChanges), ["a1"]);
+  assert.deepEqual(detail.points.map(({ at, value }) => [at, value]),
+    [[rows[1].data.at, 10_000n], [rows[2].data.at, 20_000n]]);
+});
+
+test("treasury: provider decimal and scientific prices value the same holding", () => {
+  const input = {
+    wallets, assets,
+    entries: [e("meme", "tg", "set", "10000000", "2026-01-01T00:00:00Z", {
+      assetId: "btc", unitPrice: "0.00001",
+    })],
+  };
+  for (const price of ["0.0000123456789", "1.23456789e-5"]) {
+    const result = treasury({ ...input, live: { btc: price } });
+    assert.equal(result.assets.btc.live, true);
+    assert.equal(result.assets.btc.value, 12_346n);
+  }
+  const outOfRange = treasury({ ...input, live: { btc: "0.0000000000001" } });
+  assert.equal(outOfRange.assets.btc.live, false);
+  assert.equal(outOfRange.assets.btc.value, 10_000n);
+});
+
+test("treasury: detail holding estimates round positive and negative half cents away from zero", () => {
+  const price = parseDecimal("34.005");
+  assert.equal(holdingValueCents(parseDecimal("1")!, price), 3401n);
+  assert.equal(holdingValueCents(parseDecimal("-1")!, price), -3401n);
+  assert.equal(holdingValueCents(parseDecimal("1")!, null), null);
 });
 test("treasury: an asset with no price at all is counted as unknown, not as zero value", () => {
   const r = treasury({ wallets, assets, entries: entries.map((x) => ({ ...x, data: { ...x.data, unitPrice: undefined } })) });

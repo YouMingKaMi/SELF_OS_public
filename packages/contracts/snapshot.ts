@@ -2,6 +2,8 @@ import type { AnyEntity } from "./entities.ts";
 
 export type SyncScope = { datasetId: string; generation: string };
 export type SyncState = SyncScope & { watermark: string; scopeRequired: boolean };
+/** Only the sync-state endpoint exposes the backup-restore marker. */
+export type SyncDatasetState = SyncState & { restoreGeneration?: string };
 export type Snapshot = SyncScope & {
   watermark: string;
   snapshotId: string;

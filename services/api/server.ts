@@ -15,13 +15,14 @@ if (token ? token.length < 24 : !origin?.startsWith("https://"))
   throw new Error(
     "Set COUNCIL_DEV_TOKEN (24+ characters, development) or COUNCIL_PUBLIC_ORIGIN (https://…, paired devices)",
   );
-const { pool, sync, identity } = await compose(process.env.DATABASE_URL);
+const { pool, sync, identity, weChatPayStatus } = await compose(process.env.DATABASE_URL);
 const quotes = new QuoteService();
 const app = token
-  ? buildApp(sync, developmentAuth(token, process.env.COUNCIL_DEV_OWNER ?? "local-demo"), { quotes })
+  ? buildApp(sync, developmentAuth(token, process.env.COUNCIL_DEV_OWNER ?? "local-demo"), { quotes, weChatPayStatus })
   : buildApp(sync, deviceAuth(identity), {
       identity,
       quotes,
+      weChatPayStatus,
       publicOrigin: origin,
       trustProxy: "127.0.0.1",
     });

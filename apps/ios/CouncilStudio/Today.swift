@@ -27,6 +27,7 @@ enum Capture: String, Identifiable {
 
 struct TodayScreen: View {
   @Environment(Studio.self) private var studio
+  let today: String
   var onOpen: (Feature) -> Void = { _ in }
   @AppStorage("studio-today-cards") private var layout = TodayCard.allCases.map(\.rawValue).joined(
     separator: ",")
@@ -42,13 +43,7 @@ struct TodayScreen: View {
     switch card {
     case .focus: studio.isFeatureEnabled(.focus)
     case .schedule: studio.isFeatureEnabled(.schedule)
-    case .now: studio.isFeatureEnabled(.practice)
-    case .chronicle: studio.isFeatureEnabled(.chronicle)
-    case .pair: studio.isFeatureEnabled(.expenses) || studio.isFeatureEnabled(.practice)
-    case .tasks, .next: studio.isFeatureEnabled(.tasks)
-    case .habits: studio.isFeatureEnabled(.habits)
-    case .days: studio.isFeatureEnabled(.days)
-    case .metrics: studio.isFeatureEnabled(.metrics)
+    default: true
     }
   }
   var body: some View {
@@ -58,15 +53,15 @@ struct TodayScreen: View {
         Group {
         switch card {
         case .focus: TodayFocusCard(onOpen: { onOpen(.focus) })
-        case .schedule: TodayScheduleCard(onOpen: { onOpen(.schedule) })
+        case .schedule: TodayScheduleCard(today: today, onOpen: { onOpen(.schedule) })
         case .now: NowCard(onOpen: { onOpen(.practice) })
-        case .chronicle: ChronicleCard(capture: $capture, onOpen: { onOpen(.chronicle) })
-        case .pair: PairCards(capture: $capture, onOpen: onOpen)
-        case .tasks: TodayTasksCard(capture: $capture, onOpen: { onOpen(.tasks) })
-        case .next: NextTasksCard(capture: $capture)
-        case .habits: TodayHabitsCard(onOpen: { onOpen(.habits) })
-        case .days: TodayDaysCard(onOpen: { onOpen(.days) })
-        case .metrics: TodayMetricsCard(onOpen: { onOpen(.metrics) })
+        case .chronicle: ChronicleCard(today: today, capture: $capture, onOpen: { onOpen(.chronicle) })
+        case .pair: PairCards(today: today, capture: $capture, onOpen: onOpen)
+        case .tasks: TodayTasksCard(today: today, capture: $capture, onOpen: { onOpen(.tasks) })
+        case .next: NextTasksCard(today: today, capture: $capture)
+        case .habits: TodayHabitsCard(today: today, onOpen: { onOpen(.habits) })
+        case .days: TodayDaysCard(today: today, onOpen: { onOpen(.days) })
+        case .metrics: TodayMetricsCard(today: today, onOpen: { onOpen(.metrics) })
         }
         }.id(card.rawValue)
       }
@@ -94,21 +89,11 @@ struct TodayScreen: View {
           if studio.isFeatureEnabled(.schedule) {
             Button("添加日程", systemImage: "calendar.badge.plus") { capture = .event }
           }
-          if studio.isFeatureEnabled(.chronicle) {
-            Button("记一件事", systemImage: "book.closed") { capture = .chronicle }
-          }
-          if studio.isFeatureEnabled(.expenses) {
-            Button("记一笔花销", systemImage: "creditcard") { capture = .expense }
-          }
-          if studio.isFeatureEnabled(.tasks) {
-            Button("添加任务", systemImage: "checklist") { capture = .task }
-          }
-          if studio.isFeatureEnabled(.ideas) {
-            Button("暂存想法", systemImage: "lightbulb") { capture = .idea }
-          }
-          if studio.isFeatureEnabled(.raw) {
-            Button("收集原料", systemImage: "tray.and.arrow.down") { capture = .raw }
-          }
+          Button("记一件事", systemImage: "book.closed") { capture = .chronicle }
+          Button("记一笔花销", systemImage: "creditcard") { capture = .expense }
+          Button("添加任务", systemImage: "checklist") { capture = .task }
+          Button("暂存想法", systemImage: "lightbulb") { capture = .idea }
+          Button("收集原料", systemImage: "tray.and.arrow.down") { capture = .raw }
         } label: {
           Image(systemName: "plus")
         }.accessibilityLabel("快速记录")
@@ -119,7 +104,7 @@ struct TodayScreen: View {
       switch kind {
       case .expense: ExpenseSheet(record: nil)
       case .task: TaskSheet(record: nil)
-      case .event: CalendarEventEditorSheet(initialDay: Day.today, initialStartTime: nil, editingOccurrence: nil)
+      case .event: CalendarEventEditorSheet(initialDay: today, initialStartTime: nil, editingOccurrence: nil)
       case .chronicle: QuickNoteSheet(kind: .chronicle)
       case .idea: QuickNoteSheet(kind: .idea)
       case .raw: QuickNoteSheet(kind: .raw)
@@ -130,8 +115,8 @@ struct TodayScreen: View {
   var header: some View {
     HStack(alignment: .lastTextBaseline) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(Day.short(Day.today)).font(Ink.display).foregroundStyle(Ink.text)
-        Text("周" + Day.weekday(Day.today) + (studio.isBetaMode ? " · 测试版" : " · 今天，也在慢慢向前")).font(Ink.meta)
+        Text(Day.short(today)).font(Ink.display).foregroundStyle(Ink.text)
+        Text("周" + Day.weekday(today) + (studio.isBetaMode ? " · 测试版" : " · 今天，也在慢慢向前")).font(Ink.meta)
           .foregroundStyle(studio.isBetaMode ? Ink.amber : Ink.text3)
       }
       Spacer()
@@ -316,10 +301,11 @@ struct LiveSession: View {
 
 struct ChronicleCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   @Binding var capture: Capture?
   var onOpen: () -> Void = {}
   var lines: [Record] {
-    studio.all("journal").filter { $0.text("kind") == "chronicle" && $0.text("day") == Day.today }
+    studio.all("journal").filter { $0.text("kind") == "chronicle" && $0.text("day") == today }
       .sorted { $0.updatedAt < $1.updatedAt }
   }
   var body: some View {
@@ -352,10 +338,10 @@ struct ChronicleCard: View {
 
 struct PairCards: View {
   @Environment(Studio.self) private var studio
+  let today: String
   @Binding var capture: Capture?
   var onOpen: (Feature) -> Void = { _ in }
   var body: some View {
-    let today = Day.today
     let expenses = studio.all("expense")
     let todaySpend = FinanceRules.total(
       expenses.filter { $0.text("day") == today }, month: String(today.prefix(7)), basis: .actual,
@@ -365,51 +351,48 @@ struct PairCards: View {
     let summary = TimeMath.summarize(studio.all("session"), now: Date())
     let seconds = summary.daily[today] ?? 0
     HStack(alignment: .top, spacing: Ink.gap) {
-      if studio.isFeatureEnabled(.expenses) {
-        OpenableCard(icon: "creditcard", title: "今日花销", onOpen: { onOpen(.expenses) }) {
-          VStack(alignment: .leading, spacing: 14) {
-            Figure(value: Money.format(todaySpend), caption: "本月 " + Money.format(month),
-              font: Ink.figureMid)
-            Spacer(minLength: 0)
-            Button {
-              capture = .expense
-            } label: {
-              Label("记一笔", systemImage: "plus").font(.system(size: 14, weight: .semibold))
-            }.buttonStyle(.chip)
-          }.frame(maxHeight: .infinity, alignment: .topLeading)
-        }.frame(maxHeight: .infinity)
-      }
-      if studio.isFeatureEnabled(.practice) {
-        OpenableCard(icon: "clock", title: "今日积累", onOpen: { onOpen(.practice) }) {
-          VStack(alignment: .leading, spacing: 14) {
-            Figure(value: Clock.span(seconds), caption: "本周 " + Clock.span(week(summary)),
-              font: Ink.figureMid)
-            Spacer(minLength: 0)
-            WeekBars(daily: summary.daily)
-          }.frame(maxHeight: .infinity, alignment: .topLeading)
-        }.frame(maxHeight: .infinity)
-      }
+      OpenableCard(icon: "creditcard", title: "今日花销", onOpen: { onOpen(.expenses) }) {
+        VStack(alignment: .leading, spacing: 14) {
+          Figure(value: Money.format(todaySpend), caption: "本月 " + Money.format(month),
+            font: Ink.figureMid)
+          Spacer(minLength: 0)
+          Button {
+            capture = .expense
+          } label: {
+            Label("记一笔", systemImage: "plus").font(.system(size: 14, weight: .semibold))
+          }.buttonStyle(.chip)
+        }.frame(maxHeight: .infinity, alignment: .topLeading)
+      }.frame(maxHeight: .infinity)
+      OpenableCard(icon: "clock", title: "今日积累", onOpen: { onOpen(.practice) }) {
+        VStack(alignment: .leading, spacing: 14) {
+          Figure(value: Clock.span(seconds), caption: "本周 " + Clock.span(week(summary)),
+            font: Ink.figureMid)
+          Spacer(minLength: 0)
+          WeekBars(today: today, daily: summary.daily)
+        }.frame(maxHeight: .infinity, alignment: .topLeading)
+      }.frame(maxHeight: .infinity)
     }.fixedSize(horizontal: false, vertical: true)
   }
   func week(_ summary: TimeSummary) -> Double {
-    (0..<7).map { summary.daily[Day.shift(Day.today, -$0)] ?? 0 }.reduce(0, +)
+    (0..<7).map { summary.daily[Day.shift(today, -$0)] ?? 0 }.reduce(0, +)
   }
 }
 
 /// Seven thin bars, today brightest.
 struct WeekBars: View {
+  let today: String
   let daily: [String: Double]
   var body: some View {
-    let days = (0..<7).reversed().map { Day.shift(Day.today, -$0) }
+    let days = (0..<7).reversed().map { Day.shift(today, -$0) }
     let peak = max(days.map { daily[$0] ?? 0 }.max() ?? 0, 1)
     HStack(alignment: .bottom) {
       ForEach(Array(days.enumerated()), id: \.element) { index, day in
         if index > 0 { Spacer(minLength: 0) }
         VStack(spacing: 4) {
-          Capsule().fill(day == Day.today ? Ink.text : Color.white.opacity(0.2))
+          Capsule().fill(day == today ? Ink.text : Color.white.opacity(0.2))
             .frame(width: 5, height: max(4, 26 * (daily[day] ?? 0) / peak))
           Text(Day.weekday(day)).font(.system(size: 9, weight: .medium))
-            .foregroundStyle(day == Day.today ? Ink.text2 : Ink.text3)
+            .foregroundStyle(day == today ? Ink.text2 : Ink.text3)
         }
       }
     }.frame(height: 40, alignment: .bottom)
@@ -420,12 +403,12 @@ struct WeekBars: View {
 
 struct TodayTasksCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   @Binding var capture: Capture?
   var onOpen: () -> Void = {}
   var body: some View {
     let all = studio.all("task")
     let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-    let today = Day.today
     let rank: (Record) -> (Int, String, String) = { record in
       let s = TaskRules.schedule(record)
       if TaskRules.overdueDays(record, day: today) > 0 {
@@ -449,7 +432,7 @@ struct TodayTasksCard: View {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(Array(tasks.prefix(6).enumerated()), id: \.element.id) { index, task in
           if index > 0 { Hairline(inset: 36) }
-          TaskLine(task: task, blocked: !TaskRules.blockers(task, byID: byID).isEmpty, onOpenRow: onOpen)
+          TaskLine(task: task, blocked: !TaskRules.blockers(task, byID: byID).isEmpty, today: today, onOpenRow: onOpen)
         }
         if tasks.isEmpty { EmptyNote(text: "今天没有安排，可以开始一件想做的事。") }
         Button {
@@ -467,12 +450,13 @@ struct TodayTasksCard: View {
 
 struct NextTasksCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   @Binding var capture: Capture?
 
   var body: some View {
     let all = studio.all("task")
     let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-    let next = all.filter { TaskRules.isNext($0, byID: byID, day: Day.today) }.sorted {
+    let next = all.filter { TaskRules.isNext($0, byID: byID, day: today) }.sorted {
       ordering($0) < ordering($1)
     }
     Card(icon: "checkmark.circle", title: "接下来") {
@@ -492,7 +476,7 @@ struct NextTasksCard: View {
       VStack(spacing: 0) {
         ForEach(Array(next.prefix(5).enumerated()), id: \.element.id) { index, task in
           if index > 0 { Hairline(inset: 36) }
-          TaskLine(task: task, blocked: false)
+          TaskLine(task: task, blocked: false, today: today)
         }
         if next.isEmpty { EmptyNote(text: "现在没有可做的任务") }
       }
@@ -510,6 +494,7 @@ struct TaskLine: View {
   @Environment(Studio.self) private var studio
   let task: Record
   let blocked: Bool
+  var today: String? = nil
   var onOpenRow: (() -> Void)? = nil
   var done: Bool { task.text("status") == "completed" }
   var body: some View {
@@ -528,7 +513,7 @@ struct TaskLine: View {
         Text(task.title).font(Ink.row).foregroundStyle(done ? Ink.text3 : Ink.text)
           .strikethrough(done, color: Ink.text3).lineLimit(2)
         let schedule = TaskRules.schedule(task)
-        let late = TaskRules.overdueDays(task, day: Day.today)
+        let late = TaskRules.overdueDays(task, day: today ?? Day.today)
         if blocked {
           Text(late > 0 ? "等前置 · 晚了 \(late) 天" : "等前置").font(Ink.meta)
             .foregroundStyle(late > 0 ? Ink.danger : Ink.amber)
@@ -553,23 +538,24 @@ struct TaskLine: View {
 
 struct TodayHabitsCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   var onOpen: () -> Void = {}
   var body: some View {
     let records = studio.habitRecords
     let habits = studio.all("habit").filter {
-      HabitRules.shouldShowOnHome(habit: $0, day: Day.today, records: records)
+      HabitRules.shouldShowOnHome(habit: $0, day: today, records: records)
     }.sorted { $0.number("order") < $1.number("order") }
     if !habits.isEmpty {
       OpenableCard(
         icon: "repeat", title: "习惯",
         meta:
-          "\(habits.filter { HabitRules.isComplete(habit: $0, day: Day.today, records: records) }.count)/\(habits.count)",
+          "\(habits.filter { HabitRules.isComplete(habit: $0, day: today, records: records) }.count)/\(habits.count)",
         onOpen: onOpen
       ) {
         VStack(spacing: 0) {
           ForEach(Array(habits.enumerated()), id: \.element.id) { index, habit in
             if index > 0 { Hairline(inset: 40) }
-            HabitLine(habit: habit, day: Day.today).padding(.vertical, 9)
+            HabitLine(habit: habit, day: today).padding(.vertical, 9)
           }
         }
       }
@@ -581,10 +567,12 @@ struct TodayHabitsCard: View {
 
 struct TodayDaysCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   var onOpen: () -> Void = {}
   var body: some View {
+    let date = CalendarDays.date(today) ?? Date()
     let soon = studio.all("importantDay").compactMap { day -> (Record, Int)? in
-      guard let n = DayRule.daysUntil(day), n >= 0, n <= max(30, Int(day.number("remindDays"))) else {
+      guard let n = DayRule.daysUntil(day, from: date), n >= 0, n <= max(30, Int(day.number("remindDays"))) else {
         return nil
       }
       return (day, n)
@@ -597,7 +585,7 @@ struct TodayDaysCard: View {
             HStack(alignment: .firstTextBaseline) {
               VStack(alignment: .leading, spacing: 2) {
                 Text(item.0.title).font(Ink.row).foregroundStyle(Ink.text)
-                if let next = DayRule.next(item.0) {
+                if let next = DayRule.next(item.0, from: date) {
                   Text(CalendarDays.string(next)).font(.system(size: 12)).monospacedDigit()
                     .foregroundStyle(Ink.text3)
                 }
@@ -619,10 +607,11 @@ struct TodayDaysCard: View {
 
 struct TodayMetricsCard: View {
   @Environment(Studio.self) private var studio
+  let today: String
   var onOpen: () -> Void = {}
   var body: some View {
     let metrics = studio.all("metric")
-    let todays = studio.all("metricLog").filter { $0.text("day") == Day.today }
+    let todays = studio.all("metricLog").filter { $0.text("day") == today }
     let readings = Dictionary(grouping: todays) { $0.text("metricId") }
     if !metrics.isEmpty {
       OpenableCard(icon: "waveform.path.ecg", title: "每日指标", chevron: true, onOpen: onOpen) {

@@ -45,7 +45,9 @@ test("selective purge protects live and missing rows, invalidates snapshots and 
   assert.deepEqual((await sync.changes(owner, "0", 200, result.state)).changes.map(({ entity }) => entity), [live]);
 
   assert.deepEqual(await sync.purgeTrash(owner, { all: true }), { purged: 0, skipped: [], purgedItems: [] });
-  assert.deepEqual(await sync.state(owner), result.state);
+  const { restoreGeneration, ...current } = await sync.state(owner);
+  assert.equal(restoreGeneration, old.restoreGeneration);
+  assert.deepEqual(current, result.state);
 });
 
 test("purge follows reference order, protects unselected children and leaves cycles and their ancestors", async () => {

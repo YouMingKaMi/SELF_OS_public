@@ -6,12 +6,6 @@ import XCTest
 @MainActor
 final class WorkspaceConfigTests: XCTestCase {
   private struct Vectors: Decodable {
-    struct AliasCase: Decodable {
-      let raw: String?
-      let parsed: [String: String]
-      let canonical: String?
-    }
-
     struct Department: Decodable {
       let id: String
       let key: String
@@ -20,8 +14,6 @@ final class WorkspaceConfigTests: XCTestCase {
     }
 
     let builtinDepartments: [Department]
-    let presetEnabledFeatures: [String: [String]]
-    let aliasCases: [AliasCase]
 
     static func load() throws -> Self {
       let root = URL(fileURLWithPath: #filePath)
@@ -30,50 +22,6 @@ final class WorkspaceConfigTests: XCTestCase {
       let data = try Data(contentsOf: root.appendingPathComponent("fixtures/workspace-config-vectors.json"))
       return try JSONDecoder().decode(Self.self, from: data)
     }
-  }
-
-  func testPresetsAndFeatureVisibility() throws {
-    let vectors = try Vectors.load()
-    let features = WorkspaceRules.toggleableFeatures
-    XCTAssertEqual(features, vectors.presetEnabledFeatures["council"])
-    XCTAssertEqual(WorkspaceRules.aliasableFeatures, ["home", "departments", "discover"] + features)
-    XCTAssertEqual(WorkspaceRules.builtinDepartments, ["执行部", "财政部", "档案库", "中科院"])
-    for preset in [WorkspaceRules.Preset.council, .standard, .minimal] {
-      let config = try XCTUnwrap(WorkspaceRules.presets[preset])
-      XCTAssertEqual(features.filter { WorkspaceRules.isFeatureEnabled($0, config.disabledFeatures) },
-        vectors.presetEnabledFeatures[preset.rawValue])
-      XCTAssertEqual(config.hiddenDepartments, [])
-      let unordered = Array((config.disabledFeatures + config.disabledFeatures).reversed())
-      XCTAssertEqual(WorkspaceRules.detectWorkspacePreset(unordered, []), preset)
-    }
-    XCTAssertEqual(WorkspaceRules.detectWorkspacePreset(), .council)
-    XCTAssertEqual(WorkspaceRules.detectWorkspacePreset([], ["财政部", "财政部"]), .custom)
-    XCTAssertEqual(WorkspaceRules.detectWorkspacePreset(["tasks"]), .custom)
-    XCTAssertEqual(WorkspaceRules.detectWorkspacePreset(["future-module"]), .custom)
-    let core = ["home", "departments", "discover", "settings"]
-    for key in core {
-      XCTAssertTrue(WorkspaceRules.isFeatureEnabled(key, core))
-    }
-    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("future-module"))
-    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("future-module", features))
-    XCTAssertFalse(WorkspaceRules.isFeatureEnabled("treasury", features))
-    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("focus", WorkspaceRules.presets[.council]?.disabledFeatures))
-    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("focus", WorkspaceRules.presets[.standard]?.disabledFeatures))
-    XCTAssertFalse(WorkspaceRules.isFeatureEnabled("focus", WorkspaceRules.presets[.minimal]?.disabledFeatures))
-    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("schedule", WorkspaceRules.presets[.council]?.disabledFeatures))
-    XCTAssertTrue(WorkspaceRules.isFeatureEnabled("schedule", WorkspaceRules.presets[.standard]?.disabledFeatures))
-    XCTAssertFalse(WorkspaceRules.isFeatureEnabled("schedule", WorkspaceRules.presets[.minimal]?.disabledFeatures))
-  }
-
-  func testAliasVectorsAndRoundTrip() throws {
-    for vector in try Vectors.load().aliasCases {
-      XCTAssertEqual(WorkspaceRules.parseAliasMap(vector.raw), vector.parsed, vector.raw ?? "")
-      XCTAssertEqual(WorkspaceRules.stringifyAliasMap(vector.parsed), vector.canonical)
-      XCTAssertEqual(WorkspaceRules.parseAliasMap(vector.canonical), vector.parsed)
-    }
-    XCTAssertEqual(WorkspaceRules.stringifyAliasMap(["home": "  首页\n", "notes": "\t"]),
-      #"{"home":"首页"}"#)
-    XCTAssertNil(WorkspaceRules.stringifyAliasMap(["home": " "]))
   }
 
   func testDepartmentFoldersUseSharedDefaultsAndRespectEditsAndDeletion() throws {
@@ -89,7 +37,6 @@ final class WorkspaceConfigTests: XCTestCase {
     XCTAssertEqual(defaults.map(\.icon), vectors.map { Optional($0.defaultIcon) })
     XCTAssertTrue(defaults.allSatisfy { $0.record == nil })
     XCTAssertEqual(WorkspaceRules.builtinDepartmentById(specs[0].id.uppercased()), specs[0])
-    XCTAssertEqual(WorkspaceRules.builtinDepartmentByKey(specs[3].key), specs[3])
 
     func department(_ id: String, _ name: String, _ deleted: Bool = false, features: [String]? = nil) -> Record {
       var data: [String: JSONValue] = ["name": .string(name)]
@@ -205,7 +152,6 @@ final class WorkspaceConfigTests: XCTestCase {
     let reset = try XCTUnwrap(afterReset)
     XCTAssertTrue(reset.data.isEmpty)
     XCTAssertEqual(WorkspaceConfigFields(reset), defaults)
-    XCTAssertEqual(WorkspaceRules.detectWorkspacePreset(defaults.disabledFeatures, defaults.hiddenDepartments), .council)
 
     let operations = try await store.operations()
     let patches = try operations.dropFirst().map { try JSONDecoder().decode(Command.self, from: $0.data) }

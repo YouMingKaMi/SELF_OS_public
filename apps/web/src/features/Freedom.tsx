@@ -94,12 +94,13 @@ export function Freedom() {
   const basis: CostBasis = settings.basis ?? "current";
   const costOptions = { since: settings.since || null, basis };
   const cost = useMemo(() => dailyCost(expenses, now, costOptions), [expenses, now, basis, settings.since]);
-  const before = useMemo(() => {
+  const previousCost = useMemo(() => {
     const yesterday = shiftDay(now, -1);
-    return dailyCost(expenses.map((row) => expenseKnownAt(row, yesterday)), yesterday, costOptions).average;
+    return dailyCost(expenses.map((row) => expenseKnownAt(row, yesterday)), yesterday, costOptions);
   }, [expenses, now, basis, settings.since]);
+  const before = previousCost.average;
   const free = freedom({
-    assets: total, startAssets: startTotal ?? 0n, average: complete ? cost.average : 0, volatile: volatileTotal,
+    assets: total, startAssets: startTotal ?? 0n, cost: complete ? cost : { total: 0, days: 0 }, volatile: volatileTotal,
   });
 
   // What-if: one more event today. Parse the decimal directly to cents.
@@ -111,7 +112,7 @@ export function Freedom() {
   const ready = /^\d{4}-\d{2}-\d{2}$/.test(settings.birthday) && settings.age > ageOn(settings.birthday, now);
   const end = ready ? birthdayAt(settings.birthday, settings.age) : now;
   const remaining = Math.max(0, daysBetween(now, end));
-  const beforeDays = freedom({ assets: total, startAssets: total, average: before }).days;
+  const beforeDays = freedom({ assets: total, startAssets: total, cost: previousCost }).days;
   const todayEffect = free.days !== null && beforeDays !== null ? free.days - beforeDays : null;
   const need = (days: number) => Math.max(0, cost.average * days - Number(total));
   const coveredUntil = free.days !== null ? shiftDay(now, free.days) : null;

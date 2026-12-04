@@ -5,19 +5,21 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
 from html import escape
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import secrets
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from threading import Lock, Thread
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 import webbrowser
 
 from source import BUSINESS_TIME, WeChatSourceError, fetch_notifications
@@ -27,6 +29,8 @@ STATE = Path.home() / "Library/Application Support/SELF OS/WeChat Pay"
 BATCH = 100
 LATE_WINDOW = timedelta(days=30)
 PORT = 18766
+STATUS_PATH = "/v1/wechat-pay/status"
+STATUS_FIELDS = ("status", "reasonCode", "reason", "incidentId", "occurredAt", "lastOkAt")
 
 
 class BridgeError(Exception):
@@ -34,6 +38,18 @@ class BridgeError(Exception):
 
 
 class ConnectionExpired(BridgeError):
+    reason_code = "connection_expired"
+
+
+class SourceError(BridgeError):
+    reason_code = "source_error"
+
+
+class PaymentConflict(BridgeError):
+    reason_code = "payment_conflict"
+
+
+class ScopeRejected(BridgeError):
     pass
 
 
@@ -56,13 +72,14 @@ def endpoint_url(raw):
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def api_call(endpoint, path, token="", body=None):
+def api_call(endpoint, path, token="", body=None, *, method=None):
     headers = {"Accept": "application/json", "X-Council-Request": "1"}
     if token:
         headers["Authorization"] = "Bearer " + token
     if body is not None:
         headers["Content-Type"] = "application/json"
-    request = Request(endpoint + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+    request = Request(endpoint + path, data=None if body is None else json.dumps(body).encode(),
+                      headers=headers, method=method)
     try:
         with build_opener(NoRedirect()).open(request, timeout=12) as response:
             return json.load(response)
@@ -70,20 +87,22 @@ def api_call(endpoint, path, token="", body=None):
         code = ""
         try:
             code = json.loads(error.read()).get("error", "")
-        except (ValueError, OSError, AttributeError):
+        except (ValueError, OSError, HTTPException, AttributeError):
             pass
         if error.code in (401, 403):
-            raise ConnectionExpired("SELF OS 连接已失效，需要重新连接") from None
+            raise ConnectionExpired("Mac 微信记账连接已失效，请重新配对。") from None
         if error.code == 404 and path == "/v1/sync-state":
             raise LegacySync() from None
-        if code in ("DATASET_MISMATCH", "GENERATION_MISMATCH", "CURSOR_AHEAD", "SYNC_UPGRADE_REQUIRED"):
-            raise BridgeError("SELF OS 正在切换恢复后的账本，请刷新后再试") from None
+        if error.code == 409 and code in (
+            "DATASET_MISMATCH", "GENERATION_MISMATCH", "CURSOR_AHEAD", "SYNC_UPGRADE_REQUIRED"
+        ):
+            raise ScopeRejected("SELF OS 正在切换账本，请刷新后再试") from None
         if code == "INVALID_CODE":
             raise BridgeError("连接码无效或已过期") from None
-        if code.startswith("MISSING_REFERENCE"):
+        if isinstance(code, str) and code.startswith("MISSING_REFERENCE"):
             raise BridgeError("用途分类已变更，请刷新后重试") from None
         raise BridgeError(f"SELF OS 请求失败（{error.code}）") from None
-    except (URLError, TimeoutError, ValueError):
+    except (OSError, HTTPException, ValueError):
         raise BridgeError("暂时连不上 SELF OS，请稍后重试") from None
 
 
@@ -96,8 +115,6 @@ def command_for(payment, category=None, title=None):
         "amountMinor": str(payment.amount_minor),
         "mode": "immediate",
     }
-    if payment.used_notification_date:
-        data["note"] = "微信通知缺少可确认的交易日期，使用通知日期。"
     if category:
         data["categoryId"] = category.get("parentId") or category["id"]
         if category.get("parentId"):
@@ -122,6 +139,18 @@ def read_private(path, default):
 
 def empty_state():
     return {"rules": {}, "automaticSince": None}
+
+
+def log(message):
+    print(f"{datetime.now(UTC).isoformat()} {message}", file=sys.stderr, flush=True)
+
+
+def notify_macos(title, reason):
+    subprocess.run([
+        "/usr/bin/osascript", "-e",
+        "on run argv\n display notification (item 2 of argv) with title (item 1 of argv)\nend run",
+        title, reason,
+    ], check=True, timeout=5, capture_output=True)
 
 
 def write_private(path, value):
@@ -233,12 +262,13 @@ class ConnectionLedger:
 
 
 class Bridge:
-    def __init__(self, endpoint, state_dir, source, api=api_call):
+    def __init__(self, endpoint, state_dir, source, api=api_call, notifier=notify_macos):
         self.endpoint = endpoint
         self.state_dir = state_dir
         self.auth_path = state_dir / "connection.json"
         self.source = source
         self.api = api
+        self.notifier = notifier
         self.lock = Lock()
         self.csrf = secrets.token_urlsafe()
         self.known_categories = {}
@@ -246,6 +276,7 @@ class Bridge:
         self.payments = {}
         self.visible_payments = []
         self.note = ""
+        self.needs_pairing = False
         auth = read_private(self.auth_path, {})
         self.token = auth.get("credential", "") if auth.get("endpoint") == endpoint else ""
         self.state = empty_state()
@@ -258,6 +289,7 @@ class Bridge:
                 legacy = state_dir / "state.json"
             self.store = ConnectionLedger(self.state_path, legacy)
             self.load_ledger()
+            self.needs_pairing = self.state.get("reasonCode") == "connection_expired"
             if not auth.get("stateVersion"):
                 write_private(self.auth_path, {**auth, "stateVersion": 1})
 
@@ -316,50 +348,71 @@ class Bridge:
         self.state_path = state_path
         self.store = store
         self.load_ledger()
+        self.needs_pairing = False
+        if not self.state.get("status") and not self.state["automaticSince"]:
+            self.set_healthy("disabled")
         self.payments.clear()
         self.visible_payments = []
 
     def prepare_scope(self):
         previous = self.state.get("scope")
+        previous_restore = self.state.get("restoreGeneration")
         try:
             state = self.api(self.endpoint, "/v1/sync-state", self.token)
         except LegacySync:
             if previous:
-                raise BridgeError("服务暂未提供账本代际，已暂停记账") from None
-            return None
+                raise BridgeError("服务暂未提供账本代际，无法继续同步") from None
+            return None, None, False
         try:
             scope = {key: str(UUID(state[key])) for key in ("datasetId", "generation")}
+            restored = str(UUID(state["restoreGeneration"])) if "restoreGeneration" in state else None
             watermark = int(state["watermark"])
             if watermark < 0:
                 raise ValueError
         except (KeyError, TypeError, ValueError, AttributeError):
             raise BridgeError("无法确认当前账本，请刷新后再试") from None
-        if ((previous and previous != scope) or (not previous and state.get("scopeRequired"))
-                or int(self.category_cursor) > watermark):
-            self.save_state({**empty_state(), "scope": scope}, reset=True)
-            self.note = "账本已从备份恢复，微信自动记账已暂停。请先核对最近支付。"
-        elif previous != scope:
-            self.save_state({**self.state, "scope": scope})
-        return scope
+        changed = previous is not None and previous["generation"] != scope["generation"]
+        same_restore = restored is not None and previous_restore == restored
+        if int(self.category_cursor) > watermark:
+            self.record_incident("cursor_mismatch", "账本状态不一致，微信自动记账已暂停，请先核对最近支付。",
+                                 restored_scope=(scope, restored))
+            return scope, restored, False
+        elif (previous and previous["datasetId"] != scope["datasetId"]
+              or previous_restore and restored and previous_restore != restored
+              or changed and not same_restore
+              or not previous and state.get("scopeRequired") and (
+                  self.state["automaticSince"] or self.category_cursor != "0"
+              )):
+            self.record_incident("restore_paused", "账本已从备份恢复，微信自动记账已暂停。请先核对最近支付。",
+                                 restored_scope=(scope, restored))
+            return scope, restored, False
+        return scope, restored, changed
 
     def refresh_categories(self):
         if not self.token:
             return None
-        scope = self.prepare_scope()
+        try:
+            return self.read_categories()
+        except ScopeRejected:
+            return self.read_categories()
+
+    def read_categories(self):
+        scope, restored, rebuild = self.prepare_scope()
         query = "&" + urlencode(scope) if scope else ""
+        prior_cursor = self.category_cursor
+        prior_revision = int(prior_cursor)
+        cursor = "0" if rebuild else prior_cursor
+        categories = {} if rebuild else dict(self.known_categories)
+        confirmations = {}
         while True:
             response = self.api(
-                self.endpoint, "/v1/changes?cursor=" + self.category_cursor + "&limit=300" + query, self.token
+                self.endpoint, "/v1/changes?cursor=" + cursor + "&limit=300" + query, self.token
             )
-            cursor = response["nextCursor"]
-            if not isinstance(cursor, str) or not cursor.isascii() or not cursor.isdecimal() or (
-                int(cursor) < int(self.category_cursor)
-                or response["hasMore"] and int(cursor) == int(self.category_cursor)
+            after = response["nextCursor"]
+            if not isinstance(after, str) or not after.isascii() or not after.isdecimal() or (
+                int(after) < int(cursor) or response["hasMore"] and int(after) == int(cursor)
             ):
                 raise BridgeError("分类同步暂时无法继续")
-
-            categories = dict(self.known_categories)
-            confirmations = {}
             for change in response["changes"]:
                 item = change["entity"]
                 if item["type"] == "category":
@@ -367,30 +420,40 @@ class Bridge:
                         categories.pop(item["id"], None)
                     else:
                         categories[item["id"]] = {**item["data"], "id": item["id"]}
-                elif item["type"] == "expense" and not item["deleted"]:
+                elif (item["type"] == "expense" and not item["deleted"]
+                      and (not rebuild or int(change["revision"]) > prior_revision)):
                     confirmed = item["data"].get("wechatMerchantRule")
                     if isinstance(confirmed, list) and len(confirmed) in (3, 4):
                         confirmations[item["id"]] = confirmed
 
-            known = self.store.learned_rules(self.ledger, list(confirmations)) if confirmations else {}
-            learned = {key: rule for key, rule in confirmations.items() if known.get(key) != rule}
-            if cursor != self.category_cursor or categories != self.known_categories or learned:
-                state = {**self.state, "rules": dict(self.state["rules"])}
-                for confirmed in learned.values():
-                    merchant, category, _ = confirmed[:3]
-                    title = confirmed[3] if len(confirmed) == 4 else None
-                    self.remember_merchant(merchant, category, title, state=state)
-                self.save_state(state, cursor=cursor,
-                                categories=categories if categories != self.known_categories else None,
-                                learned=learned)
+            cursor = after
             if not response["hasMore"]:
-                return scope
+                break
+
+        known = self.store.learned_rules(self.ledger, list(confirmations)) if confirmations else {}
+        learned = {key: rule for key, rule in confirmations.items() if known.get(key) != rule}
+        state = {**self.state, "rules": dict(self.state["rules"])}
+        if scope:
+            state["scope"] = scope
+        if restored:
+            state["restoreGeneration"] = restored
+        for confirmed in learned.values():
+            merchant, category, _ = confirmed[:3]
+            title = confirmed[3] if len(confirmed) == 4 else None
+            self.remember_merchant(merchant, category, title, state=state)
+        if cursor != prior_cursor or categories != self.known_categories or state != self.state or learned:
+            self.save_state(state, cursor=cursor, learned=learned,
+                            categories=categories if categories != self.known_categories else None)
+        return scope
 
     def scan(self, start, end=None, *, display=True):
         try:
             result = self.source(start, end)
         except WeChatSourceError as error:
-            raise BridgeError(str(error)) from None
+            sqlite_code = getattr(error.__cause__, "sqlite_errorname", "")
+            if sqlite_code.startswith(("SQLITE_BUSY", "SQLITE_LOCKED")):
+                raise BridgeError("微信支付通知库暂时被占用，请稍后重试") from None
+            raise SourceError(str(error)) from None
         except (OSError, RuntimeError, ValueError):
             raise BridgeError("暂时读不到本机微信支付通知，请检查微信记录是否已同步到 Mac") from None
         if display:
@@ -409,39 +472,48 @@ class Bridge:
             raise BridgeError("请刷新支付记录后重试")
         if not ids:
             return (0, 0)
-        scope = self.refresh_categories()
-        return self.apply_payments(ids, categories, remember, scope)
+        self.refresh_categories()
+        return self.apply_payments(ids, categories, remember)
 
-    def apply_payments(self, ids, categories, remember, scope):
+    def apply_payments(self, ids, categories, remember):
         added = existing = 0
         known_sent = self.sent_ids(ids)
+        ledger = self.ledger
         for key in ids:
-            payment = self.payments[key]
-            rule = self.merchant_rule(payment.merchant)
-            category_id = categories.get(key, rule["category"])
-            category = self.known_categories.get(category_id)
-            parent = category.get("parentId") if category else None
-            if parent and parent not in self.known_categories:
-                category = None
             if key in known_sent:
                 existing += 1
                 continue
-            command = command_for(payment, category, rule.get("title"))
-            if scope:
-                command["scope"] = scope
-            result = self.api(self.endpoint, "/v1/commands", self.token, command)
+            payment = self.payments[key]
+            for attempt in range(2):
+                rule = self.merchant_rule(payment.merchant)
+                category = self.known_categories.get(categories.get(key, rule["category"]))
+                parent = category.get("parentId") if category else None
+                if parent and parent not in self.known_categories:
+                    category = None
+                command = command_for(payment, category, rule.get("title"))
+                if scope := self.state.get("scope"):
+                    command["scope"] = scope
+                try:
+                    result = self.api(self.endpoint, "/v1/commands", self.token, command)
+                    break
+                except ScopeRejected:
+                    if attempt:
+                        raise
+                    self.read_categories()
+                    if self.ledger != ledger:
+                        return added, existing
             if result["outcome"] == "accepted":
                 added += 1
             elif result["outcome"] == "conflict":
                 current = result.get("current") or {}
                 if current.get("id") != command["entityId"] or current.get("type") != "expense":
-                    raise BridgeError("账单编号发生冲突，请核对此笔支付")
+                    raise PaymentConflict("账单编号发生冲突，请核对此笔支付")
                 data = current.get("data", {})
                 if not current.get("deleted") and (
                     data.get("amountMinor") != payment.amount_minor or data.get("day") != payment.day
                     or (data.get("wechatMerchant") and data["wechatMerchant"] != payment.merchant)
                 ):
-                    raise BridgeError("已有账单与微信支付内容不同，请核对金额、日期或商户")
+                    raise PaymentConflict("已有账单与微信支付内容不同，请核对金额、日期或商户")
                 existing += 1  # Includes a deleted expense; do not recreate it.
             else:
                 raise BridgeError("有一笔支付暂时未保存，稍后可重试")
@@ -456,7 +528,7 @@ class Bridge:
     def tick(self, now=None):
         if not self.state["automaticSince"] or not self.token:
             return
-        scope = self.refresh_categories()
+        self.refresh_categories()
         if not self.state["automaticSince"]:
             return
         now = now or datetime.now(UTC)
@@ -474,11 +546,124 @@ class Bridge:
         known_sent = self.sent_ids(candidates)
         upcoming = [key for key in candidates if key not in known_sent]
         for index in range(0, len(upcoming), BATCH):
-            self.apply_payments(upcoming[index:index+BATCH], {}, frozenset(), scope)
-        self.state["scanThrough"] = now.isoformat()
+            self.apply_payments(upcoming[index:index+BATCH], {}, frozenset())
+            if not self.state["automaticSince"]:
+                return
+        state = {**self.state, "scanThrough": now.isoformat()}
         if sweep:
-            self.state["lateSweepThrough"] = now.isoformat()
-        self.save_state()
+            state["lateSweepThrough"] = now.isoformat()
+        self.set_healthy("active", state=state)
+
+    def set_automatic(self, enabled):
+        state = {**self.state, "automaticSince": datetime.now(UTC).isoformat() if enabled else None}
+        state.pop("scanThrough", None)
+        state.pop("lateSweepThrough", None)
+        if enabled:
+            self.save_state(state)
+        else:
+            self.set_healthy("disabled", state=state)
+
+    def set_healthy(self, status, *, state=None):
+        state = dict(self.state if state is None else state)
+        clear_note = status == "active" and (self.state.get("reason") == self.note
+                                            or self.state.get("transientFailures", 0) > 0)
+        if state.get("status") != status:
+            log(f"微信记账状态更新为 {status}")
+            state.pop("reportedKey", None)
+        for key in ("reasonCode", "reason", "incidentId", "occurredAt", "notifiedKey"):
+            state.pop(key, None)
+        state.update(status=status, transientFailures=0)
+        if status == "active":
+            state["lastOkAt"] = state["scanThrough"]
+            self.needs_pairing = False
+        self.save_state(state)
+        if clear_note:
+            self.note = ""
+
+    def record_incident(self, code, reason, *, restored_scope=None, failures=0):
+        status = "paused" if restored_scope else "error"
+        existing = self.state.get("reasonCode") == code and self.state.get("status") == status
+        state = dict(self.state)
+        if restored_scope:
+            scope, restored = restored_scope
+            state = {**empty_state(), "scope": scope, **{
+                key: self.state[key] for key in (*STATUS_FIELDS, "reportedKey", "notifiedKey") if key in self.state
+            }}
+            if restored:
+                state["restoreGeneration"] = restored
+        if not existing:
+            state.update(incidentId=str(uuid4()), occurredAt=datetime.now(UTC).isoformat())
+            state.pop("reportedKey", None)
+            state.pop("notifiedKey", None)
+            log(f"微信记账状态更新为 {status} ({code})：{reason}")
+        state.update(status=status, reasonCode=code, reason=reason, transientFailures=failures)
+        if restored_scope or state != self.state:
+            self.save_state(state, reset=bool(restored_scope))
+        self.note = reason
+
+    def record_failure(self, error, *, automatic=False):
+        code = getattr(error, "reason_code", None)
+        reason = str(error) if isinstance(error, BridgeError) else "自动同步暂时失败，会稍后重试"
+        log(f"微信记账失败 ({code or type(error).__name__})：{reason}")
+        self.note = reason
+        if isinstance(error, ConnectionExpired):
+            self.needs_pairing = True
+        if not self.store or self.state.get("status") == "paused" and not self.state["automaticSince"]:
+            return
+        if code:
+            self.record_incident(code, reason)
+        elif automatic:
+            failures = self.state.get("transientFailures", 0) + 1
+            if failures >= 3 and self.state.get("status") != "paused":
+                self.record_incident("sync_error", "微信自动记账暂时无法同步，请检查 Mac 和 SELF OS 连接。",
+                                     failures=failures)
+            else:
+                self.save_state({**self.state, "transientFailures": failures})
+
+    def deliver_health(self):
+        try:
+            with self.lock:
+                incident = self.state.get("incidentId")
+                pending = incident and incident != self.state.get("notifiedKey")
+                if pending:
+                    reason = self.state["reason"]
+                    self.save_state({**self.state, "notifiedKey": incident})
+            if pending:
+                try:
+                    self.notifier("SELF OS 微信记账", reason)
+                except (OSError, subprocess.SubprocessError):
+                    log("微信记账系统通知发送失败")
+        except (BridgeError, sqlite3.Error):
+            log("微信记账系统通知状态暂时无法保存")
+
+        with self.lock:
+            if not self.token or not self.state.get("status"):
+                return
+            report = {key: self.state[key] for key in STATUS_FIELDS if key in self.state}
+            key = [report["status"], report.get("incidentId"), report.get("lastOkAt")]
+            if key == self.state.get("reportedKey"):
+                return
+            try:
+                self.api(self.endpoint, STATUS_PATH, self.token, report, method="PUT")
+                self.save_state({**self.state, "reportedKey": key})
+            except ConnectionExpired:
+                self.needs_pairing = True
+                log("微信记账状态上报连接已失效，会稍后重试")
+            except (BridgeError, OSError, sqlite3.Error):
+                log("微信记账状态上报失败，会稍后重试")
+
+    def poll(self, now=None):
+        with self.lock:
+            try:
+                self.tick(now)
+                if self.token and not self.state["automaticSince"] and not self.state.get("status"):
+                    self.set_healthy("disabled")
+            except (BridgeError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+                try:
+                    self.record_failure(error, automatic=True)
+                except (BridgeError, sqlite3.Error):
+                    log("微信记账故障状态暂时无法保存")
+        self.deliver_health()
 
     def category_options(self, current):
         yield option("", "待分类", current)
@@ -499,10 +684,11 @@ def render(bridge, nonce=None):
     form = f'<input type="hidden" name="csrf" value="{token}">'
     if nonce:
         form += '<input type="hidden" name="embedded" value="1">'
-    notice = f'<p class="notice" role="status">{escape(bridge.note)}</p>' if bridge.note else ""
+    notices = dict.fromkeys((bridge.state.get("reason"), bridge.note))
+    notice = "".join(f'<p class="notice" role="status">{escape(message)}</p>' for message in notices if message)
     records = bridge.visible_payments
     enabled = bool(bridge.state["automaticSince"])
-    pair = "" if bridge.token else f"""
+    pair = "" if bridge.token and not bridge.needs_pairing else f"""
       <section><h2>连接 SELF OS</h2><form method="post" action="/pair" class="toolbar">
         {form}<input name="code" placeholder="输入一次性连接码" aria-label="连接码" required autocomplete="off"><button>连接</button>
       </form></section>"""
@@ -661,11 +847,14 @@ def run_server(bridge, port, browse):
                 try:
                     self.apply(fields)
                 except BridgeError as error:
-                    if isinstance(error, ConnectionExpired):
-                        bridge.token = ""
-                    bridge.note = str(error)
-                except (OSError, ValueError, KeyError, sqlite3.Error):
+                    try:
+                        bridge.record_failure(error)
+                    except (BridgeError, sqlite3.Error):
+                        log("微信记账故障状态暂时无法保存")
+                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+                    log(f"微信记账本机操作失败 ({type(error).__name__})")
                     bridge.note = "操作暂时失败，请稍后重试"
+            bridge.deliver_health()
             self.send_response(303)
             self.send_header("Location", "/embedded" if fields.get("embedded") == ["1"] else "/")
             self.end_headers()
@@ -702,10 +891,7 @@ def run_server(bridge, port, browse):
                 if not bridge.token:
                     raise BridgeError("请先连接 SELF OS")
                 active = not bridge.state["automaticSince"]
-                bridge.state["automaticSince"] = datetime.now(UTC).isoformat() if active else None
-                bridge.state.pop("scanThrough", None)
-                bridge.state.pop("lateSweepThrough", None)
-                bridge.save_state()
+                bridge.set_automatic(active)
                 bridge.note = "已开启，从现在起同步新支付" if active else "已关闭自动同步"
             elif self.path == "/forget":
                 bridge.state["rules"].pop(fields.get("merchant", [""])[0], None)
@@ -726,15 +912,7 @@ def run_server(bridge, port, browse):
     def poll():
         import time
         while True:
-            with bridge.lock:
-                try:
-                    bridge.tick()
-                except BridgeError as error:
-                    if isinstance(error, ConnectionExpired):
-                        bridge.token = ""
-                    bridge.note = str(error)
-                except (OSError, ValueError, KeyError, sqlite3.Error):
-                    bridge.note = "自动同步暂时失败，会稍后重试"
+            bridge.poll()
             time.sleep(300)
 
     Thread(target=poll, daemon=True).start()
@@ -758,6 +936,7 @@ def main():
     )
     if args.pair_stdin:
         bridge.pair(sys.stdin.readline(64).strip())
+        bridge.deliver_health()
         print("微信支付记账已连接 SELF OS")
         return
     run_server(bridge, args.port, args.browse)

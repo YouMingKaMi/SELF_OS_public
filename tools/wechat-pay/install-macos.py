@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+from bridge import STATE
 
 LABEL = "org.personalcouncil.wechat-pay"
 
@@ -17,6 +18,14 @@ def main():
     bridge = Path(__file__).resolve().with_name("bridge.py")
     agent = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     agent.parent.mkdir(parents=True, exist_ok=True)
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    STATE.chmod(0o700)
+    log_path = STATE / "bridge.log"
+    fd = os.open(log_path, os.O_CREAT | os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
     target = f"gui/{os.getuid()}"
     launchctl = "/bin/launchctl"
     subprocess.run([launchctl, "bootout", f"{target}/{LABEL}"], capture_output=True)
@@ -30,8 +39,8 @@ def main():
         "ProcessType": "Background",
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
-        "StandardOutPath": "/dev/null",
-        "StandardErrorPath": "/dev/null",
+        "StandardOutPath": str(log_path),
+        "StandardErrorPath": str(log_path),
     }
     if wechat_state := os.environ.get("WECHAT_CLI_STATE"):
         config["EnvironmentVariables"]["WECHAT_CLI_STATE"] = str(Path(wechat_state).expanduser().resolve())

@@ -370,7 +370,7 @@ struct AccountScreen: View {
   var body: some View {
     let wallet = studio.record(walletId, in: "wallet")
     let entries = studio.all("walletEntry").filter { $0.text("walletId") == walletId }
-    let scoped = studio.treasuryReport(wallets: wallet.map { [$0] } ?? [], entries: entries)
+    let scoped = studio.treasuryReport(walletId: walletId)
     let assets = studio.all("asset").filter { (scoped.assets[$0.id]?.byWallet[walletId] ?? 0) != 0 }
     List {
       Section {

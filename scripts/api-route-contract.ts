@@ -1,9 +1,11 @@
 import { quoteIdPattern } from "../packages/contracts/quotes.ts";
+import { weChatPayStatusPath } from "../packages/contracts/wechat-pay-status.ts";
 
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({
   type: "object", properties, required,
 });
 const json = (schema: object) => ({ "application/json": { schema } });
+const ref = (name: string) => ({ $ref: "#/components/schemas/" + name });
 const success = (description: string, schema: object) => ({ description, content: json(schema) });
 const text = { type: "string" };
 const error = (description: string) => success(description, object({ error: text }));
@@ -15,6 +17,21 @@ const quote = object({ id: { ...text, pattern: quoteIdPattern }, name: text, pri
   timeSource: { enum: ["market", "retrieved"] } }, ["id", "name", "price", "currency", "priceCNY", "at"]);
 
 export const supportingPaths = {
+  [weChatPayStatusPath]: {
+    get: { operationId: "readWeChatPayStatus", responses: {
+      200: success("Current WeChat Pay bridge status for the account.", ref("WeChatPayStatus")), ...authFailure,
+    } },
+    put: {
+      operationId: "reportWeChatPayStatus",
+      requestBody: { required: true, content: json(ref("WeChatPayStatusReport")) },
+      responses: {
+        200: success("Saved WeChat Pay bridge status.", ref("WeChatPayStatus")),
+        400: error("Invalid status report."),
+        401: authFailure[401],
+        403: error("The credential is not a CLI device."),
+      },
+    },
+  },
   "/v1/pair": { post: {
     operationId: "pairDevice", security: [],
     requestBody: { required: true, content: json(object({ code: { ...text, minLength: 4, maxLength: 32 } })) },

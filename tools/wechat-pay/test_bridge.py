@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from contextlib import closing
 import json
@@ -7,7 +7,8 @@ import sqlite3
 import tempfile
 import unittest
 
-from bridge import Bridge, BridgeError, command_for, endpoint_url, render, write_private
+from bridge import Bridge, BridgeError, ConnectionExpired, ScopeRejected, command_for, endpoint_url, render, write_private
+from source import WeChatSourceError
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,8 @@ class Payment:
 
 CATEGORY = "00000000-0000-4000-a000-000000000001"
 CHILD = "00000000-0000-4000-a000-000000000002"
+PURGED_GENERATION = "00000000-0000-4000-a000-000000000011"
+RESTORE_GENERATION = "00000000-0000-4000-a000-000000000020"
 
 
 class MockAPI:
@@ -30,14 +33,27 @@ class MockAPI:
         self.posts = 0
         self.fail_next = False
         self.generation = "00000000-0000-4000-a000-000000000010"
+        self.restore_generation = RESTORE_GENERATION
         self.scope_required = False
+        self.watermark = "3"
+        self.status_failure = None
+        self.reports = []
 
-    def __call__(self, endpoint, path, token="", body=None):
+    def __call__(self, endpoint, path, token="", body=None, *, method=None):
         if path == "/v1/pair":
             return {"credential": "test-credential"}
         if path == "/v1/sync-state":
-            return {"datasetId": CATEGORY, "generation": self.generation,
-                    "scopeRequired": self.scope_required, "watermark": "3"}
+            state = {"datasetId": CATEGORY, "generation": self.generation,
+                     "scopeRequired": self.scope_required, "watermark": self.watermark}
+            if self.restore_generation is not None:
+                state["restoreGeneration"] = self.restore_generation
+            return state
+        if path == "/v1/wechat-pay/status":
+            assert method == "PUT"
+            self.reports.append(body)
+            if self.status_failure:
+                raise self.status_failure
+            return body
         if path.startswith("/v1/changes"):
             self.last_query = path
             changed = [
@@ -74,6 +90,7 @@ class BridgeTests(unittest.TestCase):
         self.repeat = Payment("repeat", "大学食堂", "1550")
         self.unknown = Payment("unknown", "公共缴费", "100")
         self.rows = [self.old]
+        self.notices = []
         self.bridge = self.client()
         self.bridge.pair("ABC-123")
         self.bridge.scan(datetime.now(timezone.utc))
@@ -82,7 +99,12 @@ class BridgeTests(unittest.TestCase):
         return self.rows
 
     def client(self, directory=None):
-        return Bridge("https://example.test", directory or self.directory, self.source, self.api)
+        def notify(title, reason):
+            self.assertFalse(bridge.lock.locked())
+            self.notices.append((title, reason))
+
+        bridge = Bridge("https://example.test", directory or self.directory, self.source, self.api, notifier=notify)
+        return bridge
 
     def test_manual_import_and_confirmed_merchant_for_new_notifications(self):
         self.assertEqual(self.bridge.import_selected(["old"], {"old": CHILD}, {"old"}), (1, 0))
@@ -118,7 +140,9 @@ class BridgeTests(unittest.TestCase):
         self.bridge.api = lambda *args, **kwargs: {"credential": "separate-ledger"}
         self.bridge.pair("XYZ-456")
         self.assertTrue(old_state.exists())
-        self.assertEqual(self.bridge.state, {"rules": {}, "automaticSince": None})
+        self.assertEqual(self.bridge.state, {
+            "rules": {}, "automaticSince": None, "status": "disabled", "transientFailures": 0,
+        })
         self.assertEqual(self.bridge.visible_payments, [])
         self.assertEqual(self.client().state, self.bridge.state)
 
@@ -146,6 +170,10 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(BridgeError, "已有账单"):
             second.import_selected(["old"], {})
         self.assertNotIn("old", second.sent_ids(["old"]))
+        second.set_automatic(True)
+        second.poll()
+        self.assertEqual(self.api.reports[-1]["reasonCode"], "payment_conflict")
+        self.assertEqual(len(self.notices), 1)
         record["deleted"] = True
         self.assertEqual(second.import_selected(["old"], {}), (0, 1))
         self.assertTrue(record["deleted"])
@@ -206,17 +234,24 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("categoryId", unknown)
 
     def test_restore_pauses_auto_import_until_explicit_review(self):
-        self.bridge.state["automaticSince"] = datetime.now(timezone.utc).isoformat()
-        self.bridge.tick()
+        self.bridge.set_automatic(True)
+        self.bridge.poll()
         self.assertEqual(self.api.posts, 1)
         self.assertIn("generation=" + self.api.generation, self.api.last_query)
-        self.api.generation = "00000000-0000-4000-a000-000000000011"
+        self.api.generation = PURGED_GENERATION
+        self.api.restore_generation = "00000000-0000-4000-a000-000000000021"
         self.api.scope_required = True
         self.api.created.clear()  # The first payment did not exist in the restored backup.
-        self.bridge.tick()
+        self.api.status_failure = BridgeError("404")
+        self.bridge.poll()
         self.assertEqual(self.api.posts, 1)
         self.assertIsNone(self.bridge.state["automaticSince"])
         self.assertIn("已暂停", self.bridge.note)
+        paused = self.api.reports[-1]
+        self.assertEqual(paused["status"], "paused")
+        self.assertEqual(paused["reasonCode"], "restore_paused")
+        self.assertEqual(self.bridge.state["incidentId"], paused["incidentId"])
+        self.assertEqual(len(self.notices), 1)
         with closing(sqlite3.connect(self.bridge.state_path)) as db:
             archived = [
                 (ledger, json.loads(state))
@@ -227,10 +262,205 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT source_id FROM sent WHERE ledger_id=?", (archived[0][0],)).fetchall(),
                              [("old",)])
         self.assertNotIn("old", self.bridge.sent_ids(["old"]))
+        restarted = self.client()
+        self.assertIn("已暂停", render(restarted))
+        self.api.status_failure = None
+        restarted.poll()
+        restarted.poll()
+        self.assertEqual(self.api.reports, [self.api.reports[0], paused, paused])
+        self.assertEqual(restarted.state["status"], "paused")
+        self.assertEqual(len(self.notices), 1)
+        self.bridge = restarted
         self.bridge.scan(datetime.now(timezone.utc))
         self.assertEqual(self.bridge.import_selected(["old"], {}), (1, 0))
         saved = self.api.created[command_for(self.old)["entityId"]]
         self.assertEqual(saved["scope"]["generation"], self.api.generation)
+        self.assertEqual(self.bridge.state["status"], "paused")
+        self.bridge.set_automatic(True)
+        self.bridge.poll()
+        self.assertEqual(self.api.reports[-1]["status"], "active")
+
+    def test_cursor_ahead_pauses_and_reports_after_restart(self):
+        self.bridge.set_automatic(True)
+        self.bridge.poll()
+        self.api.watermark = "2"
+        self.api.status_failure = BridgeError("暂时连不上")
+        self.bridge.poll()
+        paused = self.api.reports[-1]
+        self.assertEqual(paused["status"], "paused")
+        self.assertEqual(paused["reasonCode"], "cursor_mismatch")
+        self.assertIn("账本状态不一致", paused["reason"])
+        self.assertIsNone(self.bridge.state["automaticSince"])
+        self.api.status_failure = None
+        restarted = self.client()
+        restarted.poll()
+        self.assertEqual(self.api.reports[-2:], [paused, paused])
+        self.assertEqual(restarted.state["status"], "paused")
+        self.assertEqual(len(self.notices), 1)
+
+    def test_upgrade_establishes_a_baseline_only_for_a_matching_scope(self):
+        self.api.restore_generation = None
+        self.bridge.set_automatic(True)
+        self.bridge.poll()
+        self.assertNotIn("restoreGeneration", self.bridge.state)
+        self.api.restore_generation = RESTORE_GENERATION
+        self.bridge.poll()
+        self.assertEqual(self.bridge.state["restoreGeneration"], RESTORE_GENERATION)
+        self.assertEqual(self.bridge.state["status"], "active")
+
+        # Recreate a legacy ledger that missed the server upgrade and a generation change.
+        state = {key: value for key, value in self.bridge.state.items() if key != "restoreGeneration"}
+        self.bridge.save_state(state)
+        self.api.generation = PURGED_GENERATION
+        self.bridge.poll()
+        self.assertEqual(self.bridge.state["reasonCode"], "restore_paused")
+
+    def test_trash_rebuild_commits_after_all_pages_and_keeps_rules_and_progress(self):
+        forgotten = ["大学食堂", CHILD, self.old.occurred_at]
+        self.bridge.set_automatic(True)
+        self.bridge.poll()
+        self.bridge.remember_merchant("固定交通", CATEGORY)
+        self.bridge.save_state(learned={"old-expense": forgotten})
+        old_state = self.bridge.store.read()
+        self.api.generation = PURGED_GENERATION
+        self.api.scope_required = True
+        self.api.watermark = "5"
+        self.rows = [self.old, self.repeat]
+        fail_second_page = True
+
+        def changes(endpoint, path, token="", body=None, **kwargs):
+            if not path.startswith("/v1/changes"):
+                return self.api(endpoint, path, token, body, **kwargs)
+            self.assertIn("generation=" + PURGED_GENERATION, path)
+            self.assertNotIn("restoreGeneration", path)
+            if "cursor=5&" in path:
+                return {"nextCursor": "5", "hasMore": False, "changes": []}
+            if "cursor=0&" in path:
+                return {"nextCursor": "3", "hasMore": True, "changes": [
+                    {"revision": "1", "entity": {"id": CATEGORY, "type": "category", "deleted": False,
+                                                 "data": {"name": "餐饮"}}},
+                    {"revision": "2", "entity": {"id": "old-expense", "type": "expense", "deleted": False,
+                                                 "data": {"wechatMerchantRule": forgotten}}},
+                ]}
+            self.assertIn("cursor=3&", path)
+            if fail_second_page:
+                raise BridgeError("second page failed")
+            return {"nextCursor": "5", "hasMore": False, "changes": [
+                {"revision": "5", "entity": {"id": "new-expense", "type": "expense", "deleted": False,
+                                             "data": {"wechatMerchantRule": [
+                                                 "公共缴费", CATEGORY, self.old.occurred_at,
+                                             ]}}},
+            ]}
+
+        self.bridge.api = changes
+        with self.assertRaisesRegex(BridgeError, "second page"):
+            self.bridge.tick()
+        self.assertEqual(self.bridge.store.read(), old_state)
+        self.assertEqual(self.bridge.sent_ids(["old", "repeat"]), {"old"})
+        self.assertEqual(self.bridge.store.learned_rules(self.bridge.ledger, ["old-expense"]),
+                         {"old-expense": forgotten})
+
+        fail_second_page = False
+        self.bridge.refresh_categories()
+        self.assertEqual(self.bridge.ledger, old_state[0])
+        for field in ("automaticSince", "scanThrough", "lateSweepThrough"):
+            self.assertEqual(self.bridge.state[field], old_state[2][field])
+        self.assertEqual(self.bridge.category_cursor, "5")
+        self.assertNotIn(CHILD, self.bridge.known_categories)
+        self.assertNotIn("大学食堂", self.bridge.state["rules"])
+        self.assertEqual(self.bridge.merchant_rule("固定交通"), {"category": CATEGORY})
+        self.assertEqual(self.bridge.merchant_rule("公共缴费"), {"category": CATEGORY})
+        self.assertEqual(self.bridge.store.learned_rules(self.bridge.ledger, ["old-expense"]),
+                         {"old-expense": forgotten})
+        now = datetime.fromisoformat(self.bridge.state["scanThrough"]) + timedelta(minutes=5)
+        self.rows.append(self.unknown)
+        self.api.status_failure = BridgeError("404")
+        self.bridge.poll(now)
+        self.assertEqual(self.api.posts, 3)
+        self.assertEqual(self.api.created[command_for(self.unknown)["entityId"]]["data"]["categoryId"], CATEGORY)
+        self.assertEqual(self.api.reports[-1]["status"], "active")
+        self.assertEqual(self.bridge.state["status"], "active")
+        self.api.status_failure = None
+        self.bridge.deliver_health()
+        self.assertEqual(self.api.reports[-2], self.api.reports[-1])
+        self.assertEqual(self.notices, [])
+
+    def test_generation_409_retries_in_changes_or_commands_without_an_alert(self):
+        for raced in ("/v1/changes", "/v1/commands"):
+            with self.subTest(raced=raced):
+                api = MockAPI()
+                bridge = self.client(self.directory / raced.rsplit("/", 1)[-1])
+                bridge.api = api
+                bridge.pair("ABC-123")
+                bridge.set_automatic(True)
+                bridge.refresh_categories()
+                rejected = False
+
+                def race(endpoint, path, token="", body=None, **kwargs):
+                    nonlocal rejected
+                    if not rejected and path.startswith(raced):
+                        rejected = True
+                        api.generation = PURGED_GENERATION
+                        api.scope_required = True
+                        raise ScopeRejected("GENERATION_MISMATCH")
+                    return api(endpoint, path, token, body, **kwargs)
+
+                bridge.api = race
+                bridge.poll()
+                self.assertTrue(rejected)
+                saved = api.created[command_for(self.old)["entityId"]]
+                self.assertEqual(saved["scope"], {"datasetId": CATEGORY, "generation": PURGED_GENERATION})
+                self.assertEqual(api.reports[-1]["status"], "active")
+                self.assertEqual(bridge.state["transientFailures"], 0)
+                self.assertEqual(self.notices, [])
+
+    def test_transient_errors_alert_on_third_failure_and_reset_after_success(self):
+        def offline(*_):
+            raise sqlite3.OperationalError("database is locked")
+
+        self.bridge.set_automatic(True)
+        self.bridge.poll()
+        self.bridge.source = offline
+        for attempt in range(1, 5):
+            self.bridge.poll()
+            self.assertEqual(self.bridge.state["transientFailures"], attempt)
+            self.assertEqual(len(self.notices), int(attempt >= 3))
+            self.assertEqual(len(self.api.reports), 1 + int(attempt >= 3))
+        self.assertEqual(self.api.reports[-1]["reasonCode"], "sync_error")
+        self.bridge = self.client()
+        self.bridge.poll()
+        self.assertEqual(self.bridge.state["transientFailures"], 0)
+        self.assertNotIn("notifiedKey", self.bridge.state)
+        self.assertNotIn("incidentId", self.api.reports[-1])
+        self.assertEqual(self.api.reports[-1]["status"], "active")
+        self.bridge.set_automatic(False)
+        self.bridge.poll()
+        self.assertEqual(self.api.reports[-1]["status"], "disabled")
+
+    def test_source_error_and_expired_connection_are_immediate(self):
+        self.bridge.set_automatic(True)
+
+        def broken_source(*_):
+            raise WeChatSourceError("本机读不到公众号消息库。")
+
+        self.bridge.source = broken_source
+        self.bridge.poll()
+        self.assertEqual(self.api.reports[-1]["reasonCode"], "source_error")
+        self.bridge = self.client()
+
+        def revoked(endpoint, path, token="", body=None, **kwargs):
+            if path == "/v1/sync-state":
+                raise ConnectionExpired("连接已失效")
+            return self.api(endpoint, path, token, body, **kwargs)
+
+        self.bridge.api = revoked
+        self.bridge.poll()
+        self.assertEqual(self.api.reports[-1]["reasonCode"], "connection_expired")
+        self.assertIn('action="/pair"', render(self.bridge))
+        self.assertEqual(len(self.notices), 2)
+
+    def test_notification_date_does_not_add_a_note(self):
+        self.assertNotIn("note", command_for(replace(self.old, used_notification_date=True))["data"])
 
     def test_retry_does_not_advance_when_server_did_not_accept(self):
         self.bridge.state["automaticSince"] = datetime.now(timezone.utc).isoformat()

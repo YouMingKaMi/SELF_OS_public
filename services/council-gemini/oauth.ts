@@ -212,8 +212,8 @@ export function mountOAuth(
           "DELETE FROM oauth_codes WHERE code=? AND client=? AND redirect=? AND challenge=? AND expires>? RETURNING code",
         ).get(hash(field(body, "code")), client, field(body, "redirect_uri"), hash(verifier), timestamp);
         if (!code) return reject("invalid_grant");
-        // A successful consent creates the one active Gemini grant for this deployment.
-        db.prepare("DELETE FROM oauth_grants").run();
+        // Fresh consent resets only this client's grant and scope.
+        db.prepare("DELETE FROM oauth_grants WHERE client=?").run(client);
       } else if (body.grant_type === "refresh_token") {
         const grant = db.prepare("SELECT refresh_expires FROM oauth_grants WHERE client=? AND refresh=? AND refresh_expires>?")
           .get(client, hash(field(body, "refresh_token")), timestamp);

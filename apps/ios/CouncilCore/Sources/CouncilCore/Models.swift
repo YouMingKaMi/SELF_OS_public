@@ -95,9 +95,14 @@ public enum BusinessDate {
   public static func day(_ date: Date = Date()) -> String {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
-    f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    f.timeZone = CivilDay.shanghai
     f.dateFormat = "yyyy-MM-dd"
     return f.string(from: date)
+  }
+
+  /// The next business day begins at this instant, independent of the device's display time zone.
+  public static func nextMidnight(after date: Date) -> Date? {
+    CalendarDays.calendar.dateInterval(of: .day, for: date)?.end
   }
 }
 

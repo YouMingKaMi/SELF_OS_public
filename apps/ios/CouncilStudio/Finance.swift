@@ -4,6 +4,8 @@ import SwiftUI
 
 struct FinanceScreen: View {
   @Environment(Studio.self) private var studio
+  @Environment(\.scenePhase) private var scenePhase
+  @AppStorage("studio-wechat-pay-dismissed-incident") private var dismissedWeChatIncident = ""
   // STUDIO_FINANCE=<view>:<yyyy-MM>[:ended] opens a view and month directly; used for device screenshots.
   private static let start = ProcessInfo.processInfo.environment["STUDIO_FINANCE"]?.split(separator: ":").map(String.init) ?? []
   @State private var month = start.count > 1 ? start[1] : String(Day.today.prefix(7))
@@ -17,8 +19,95 @@ struct FinanceScreen: View {
   @State private var editing: Record?
   @State private var adding = false
   @State private var form: EntityForm?
+  @State private var wechatStatusChecked = false
+  @State private var showWeChatAlert = false
   var expenses: [Record] { studio.all("expense") }
   var categories: [Record] { studio.all("category") }
+  var currentReviewCandidate: Record? {
+    view != "ledger" || categories.isEmpty ? nil : expenses.filter { $0.text("categoryId").isEmpty }
+      .max { $0.text("day") < $1.text("day") }
+  }
+  var wechatAlert: WeChatPayStatus? {
+    guard let status = studio.wechatPayStatus, status.status == .paused || status.status == .error else { return nil }
+    return status
+  }
+  var wechatIncidentKey: String? {
+    guard let alert = wechatAlert else { return nil }
+    if let id = alert.incidentId, !id.isEmpty { return id }
+    return "\(alert.status.rawValue):\(alert.reasonCode?.rawValue ?? ""):\(alert.occurredAt ?? "")"
+  }
+  var hasPendingWeChatPopup: Bool {
+    guard let key = wechatIncidentKey else { return false }
+    return dismissedWeChatIncident != key
+  }
+  var wechatAlertTitle: String {
+    wechatAlert?.status == .paused ? "微信自动记账已暂停" : "微信自动记账异常"
+  }
+  var wechatAlertMessage: String {
+    guard let alert = wechatAlert else { return "" }
+    var lines = [alert.reason ?? "微信自动记账已停止，新付款将不会自动写入账本。"]
+    if let occurred = Self.formatAlertTime(alert.occurredAt) { lines.append("发生时间：\(occurred)") }
+    if let lastOk = Self.formatAlertTime(alert.lastOkAt) { lines.append("最近正常同步：\(lastOk)") }
+    lines.append("请在 Mac 端打开 SELF OS「花销 → 微信支付」检查并恢复。")
+    return lines.joined(separator: "\n")
+  }
+  private static func formatAlertTime(_ iso: String?) -> String? {
+    guard let iso, !iso.isEmpty else { return nil }
+    let withFrac = ISO8601DateFormatter()
+    withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let plain = ISO8601DateFormatter()
+    plain.formatOptions = [.withInternetDateTime]
+    guard let date = withFrac.date(from: iso) ?? plain.date(from: iso) else { return nil }
+    let out = DateFormatter()
+    out.locale = Locale(identifier: "zh_CN")
+    out.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    out.dateFormat = "M月d日 HH:mm"
+    return out.string(from: date)
+  }
+  private func maybePresentWeChatAlert() -> Bool {
+    guard hasPendingWeChatPopup, !adding, form == nil, editing == nil, !showWeChatAlert else { return false }
+    showWeChatAlert = true
+    return true
+  }
+  private func maybePromptForPurpose() {
+    guard wechatStatusChecked, !hasPendingWeChatPopup, !showWeChatAlert,
+      !hasPromptedForPurpose, view == "ledger", !adding, form == nil,
+      editing == nil, let candidate = currentReviewCandidate else { return }
+    hasPromptedForPurpose = true
+    purposeOnly = true
+    editing = candidate
+  }
+  @ViewBuilder
+  private func wechatAlertBanner(_ alert: WeChatPayStatus) -> some View {
+    Section {
+      Button {
+        showWeChatAlert = true
+      } label: {
+        HStack(alignment: .top, spacing: 10) {
+          Image(systemName: "exclamationmark.circle.fill")
+            .foregroundStyle(Ink.danger)
+            .font(.system(size: 16))
+            .padding(.top, 1)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(wechatAlertTitle)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(Ink.text)
+            Text(alert.reason ?? "微信自动记账已停止，请在 Mac 端检查。")
+              .font(.caption)
+              .foregroundStyle(Ink.text2)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.right")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Ink.text3)
+            .padding(.top, 4)
+        }
+        .padding(.vertical, 2)
+      }
+      .buttonStyle(.plain)
+    }
+  }
   var filtered: [Record] {
     category.isEmpty ? expenses : expenses.filter { $0.text("categoryId") == category }
   }
@@ -29,9 +118,11 @@ struct FinanceScreen: View {
     let report = FinanceReport(expenses: expenses, filtered: filtered, month: month, basis: basis, asOf: asOf)
     let budget = studio.all("budget").first { $0.text("month") == month }
     let budgetMinor = budget.flatMap { FinanceRules.minor($0.text("amountMinor")) }
-    let reviewCandidate = view != "ledger" || categories.isEmpty ? nil : expenses.filter { $0.text("categoryId").isEmpty }
-      .max { $0.text("day") < $1.text("day") }
+    let reviewCandidateID = currentReviewCandidate?.id
     List {
+      if let alert = wechatAlert {
+        wechatAlertBanner(alert)
+      }
       Section {
         MonthBar(month: $month).listRowBackground(Color.clear)
           .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
@@ -81,18 +172,50 @@ struct FinanceScreen: View {
       }
     }
     .studioScreen("花销")
-    .onChange(of: reviewCandidate?.id, initial: true) { _, _ in
-      guard !hasPromptedForPurpose, view == "ledger", !adding, form == nil,
-        editing == nil, let reviewCandidate else { return }
-      hasPromptedForPurpose = true
-      purposeOnly = true
-      editing = reviewCandidate
+    .task {
+      await studio.refreshWeChatPayStatus()
+      wechatStatusChecked = true
+      if !maybePresentWeChatAlert() { maybePromptForPurpose() }
     }
-    .sheet(item: $editing, onDismiss: { purposeOnly = false }) {
+    .onChange(of: scenePhase) { _, phase in
+      guard phase == .active else { return }
+      Task {
+        await studio.refreshWeChatPayStatus()
+        if wechatAlert == nil && showWeChatAlert { showWeChatAlert = false }
+        if !maybePresentWeChatAlert() { maybePromptForPurpose() }
+      }
+    }
+    .onChange(of: wechatIncidentKey) { _, key in
+      if key == nil {
+        if showWeChatAlert { showWeChatAlert = false }
+        maybePromptForPurpose()
+      } else {
+        _ = maybePresentWeChatAlert()
+      }
+    }
+    .onChange(of: reviewCandidateID, initial: true) { _, _ in
+      maybePromptForPurpose()
+    }
+    .sheet(item: $editing, onDismiss: {
+      purposeOnly = false
+      _ = maybePresentWeChatAlert()
+    }) {
       ExpenseSheet(record: $0, purposeOnly: purposeOnly)
     }
-    .sheet(isPresented: $adding) { ExpenseSheet(record: nil) }
-    .sheet(item: $form) { EntityFormSheet(form: $0) }
+    .sheet(isPresented: $adding, onDismiss: {
+      _ = maybePresentWeChatAlert()
+    }) { ExpenseSheet(record: nil) }
+    .sheet(item: $form, onDismiss: {
+      _ = maybePresentWeChatAlert()
+    }) { EntityFormSheet(form: $0) }
+    .alert(wechatAlertTitle, isPresented: $showWeChatAlert) {
+      Button("我知道了", role: .cancel) {
+        if let key = wechatIncidentKey { dismissedWeChatIncident = key }
+        maybePromptForPurpose()
+      }
+    } message: {
+      Text(wechatAlertMessage)
+    }
   }
 
   // MARK: Summary
@@ -103,11 +226,12 @@ struct FinanceScreen: View {
     let monthDays = Double(HabitRules.days(in: month).count)
     let pace = monthDays > 0 ? days / monthDays : 0
     let isCurrent = month == String(Day.today.prefix(7))
-    let projected = isCurrent && days > 0 ? spent / Decimal(days) * Decimal(monthDays) : spent
+    let shown = report.summary.total
+    let projected = isCurrent && days > 0 ? shown / Decimal(days) * Decimal(monthDays) : shown
     return VStack(alignment: .leading, spacing: 16) {
       HStack(alignment: .top) {
         Figure(
-          value: Money.format(basis == .actual ? spent : report.summary.total),
+          value: Money.format(shown),
           caption: basis == .actual
             ? (isCurrent ? "按目前节奏，月底约 " + Money.format(projected) : "实际净付款")
             : "月度使用成本")

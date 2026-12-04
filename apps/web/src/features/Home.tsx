@@ -30,7 +30,7 @@ const ImportantSummary = React.lazy(() => import("./ImportantSummary.tsx"));
 
 import { money, net } from "./finance-model.ts";
 import type { Navigate, FeatureKey } from "../navigation.ts";
-import { useWorkspaceConfig } from "./workspace-config.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 const cards = [
   ["focus", "当下焦点"],
   ["schedule", "今日时间线"],
@@ -122,7 +122,7 @@ export function Home({
   const [expenseForm, setExpenseForm] = useState(false);
   const [draft, setDraft] = usePreference("home-chronicle-draft", "");
   const [raw, setRaw] = usePreference("home-raw-draft", "");
-  const ws = useWorkspaceConfig();
+  const { isEnabled } = useReleaseChannel();
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drag = useRef<CardKey | null>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -181,9 +181,7 @@ export function Home({
       ? "tasks"
       : key === "time"
         ? "practice"
-        : key === "chronicle"
-          ? "chronicle"
-          : key;
+        : key;
   }
   function move(source: CardKey, target: CardKey) {
     if (source === target) return;
@@ -194,7 +192,7 @@ export function Home({
     copy.splice(to, 0, copy.splice(from, 1)[0]);
     setLayout(copy);
   }
-  const visibleLayout = layout.filter((c) => ws.isEnabled(route(c.key)));
+  const visibleLayout = layout.filter((c) => isEnabled(route(c.key)));
   return (
     <>
       <Heading
@@ -212,65 +210,52 @@ export function Home({
           {editing ? "完成排版" : "调整布局"}
         </button>
       </Heading>
-      {(ws.isEnabled("chronicle") ||
-        ws.isEnabled("expenses") ||
-        ws.isEnabled("raw") ||
-        ws.isEnabled("ideas")) && (
-        <div className="home-quick-actions" aria-label="快速记录">
-          <span>快速记录</span>
-          {ws.isEnabled("chronicle") && (
-            <button
-              onClick={() => {
-                const field = grid.current?.querySelector<HTMLTextAreaElement>(
-                  '[aria-label="主页记录一件事"]',
-                );
-                if (field) {
-                  field.scrollIntoView({ block: "center", behavior: "smooth" });
-                  field.focus({ preventScroll: true });
-                } else navigate("chronicle");
-              }}
-            >
-              <Icon name="chronicle" size={16} />
-              记一件事
-            </button>
-          )}
-          {ws.isEnabled("expenses") && (
-            <button onClick={() => setExpenseForm(true)}>
-              <Icon name="expenses" size={16} />
-              记一笔花销
-            </button>
-          )}
-          {ws.isEnabled("raw") && (
-            <button
-              onClick={() => {
-                const field = grid.current?.querySelector<HTMLTextAreaElement>(
-                  '[aria-label="主页原料内容"]',
-                );
-                if (field) {
-                  field.scrollIntoView({ block: "center", behavior: "smooth" });
-                  field.focus({ preventScroll: true });
-                } else navigate("raw");
-              }}
-            >
-              <Icon name="raw" size={16} />
-              收集原料
-            </button>
-          )}
-          {ws.isEnabled("ideas") && (
-            <button onClick={() => navigate("ideas")}>
-              <Icon name="ideas" size={16} />
-              暂存想法
-            </button>
-          )}
-        </div>
-      )}
+      <div className="home-quick-actions" aria-label="快速记录">
+        <span>快速记录</span>
+        <button
+          onClick={() => {
+            const field = grid.current?.querySelector<HTMLTextAreaElement>(
+              '[aria-label="主页记录一件事"]',
+            );
+            if (field) {
+              field.scrollIntoView({ block: "center", behavior: "smooth" });
+              field.focus({ preventScroll: true });
+            } else navigate("chronicle");
+          }}
+        >
+          <Icon name="chronicle" size={16} />
+          记一件事
+        </button>
+        <button onClick={() => setExpenseForm(true)}>
+          <Icon name="expenses" size={16} />
+          记一笔花销
+        </button>
+        <button
+          onClick={() => {
+            const field = grid.current?.querySelector<HTMLTextAreaElement>(
+              '[aria-label="主页原料内容"]',
+            );
+            if (field) {
+              field.scrollIntoView({ block: "center", behavior: "smooth" });
+              field.focus({ preventScroll: true });
+            } else navigate("raw");
+          }}
+        >
+          <Icon name="raw" size={16} />
+          收集原料
+        </button>
+        <button onClick={() => navigate("ideas")}>
+          <Icon name="ideas" size={16} />
+          暂存想法
+        </button>
+      </div>
       {editing && (
         <div className="widget-catalog">
           <span>添加板块</span>
           {cards
             .filter(
               ([key]) =>
-                ws.isEnabled(route(key)) &&
+                isEnabled(route(key)) &&
                 !layout.some((c) => c.key === key),
             )
             .map(([key, label]) => (

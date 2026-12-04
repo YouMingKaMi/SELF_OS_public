@@ -3,7 +3,7 @@
  * every request then derives owner and device from that credential, never from the request body.
  */
 export type DeviceKind = "web" | "phone" | "cli";
-export type Caller = { owner: string; device: string };
+export type Caller = { owner: string; device: string; kind?: DeviceKind };
 export type Device = {
   id: string;
   owner: string;
@@ -113,7 +113,7 @@ export class IdentityService {
       now.getTime() - Date.parse(device.lastSeenAt) > 3_600_000
     )
       await this.store.touch(id, now);
-    return { owner: device.owner, device: device.id };
+    return { owner: device.owner, device: device.id, kind: device.kind };
   }
 
   devices(owner?: string) {

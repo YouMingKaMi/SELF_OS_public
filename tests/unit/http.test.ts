@@ -45,13 +45,22 @@ test("HTTP: scoped sync and snapshot endpoints validate identity and page positi
   try {
     const state = await server.inject({ method: "GET", url: "/v1/sync-state", headers });
     assert.equal(state.statusCode, 200);
-    const { datasetId, generation, watermark } = state.json();
+    const { datasetId, generation, watermark, restoreGeneration } = state.json();
     assert.equal(watermark, "0");
+    assert.match(restoreGeneration, /^[0-9a-f-]{36}$/);
     const missingPair = await server.inject({
       url: "/v1/changes?datasetId=" + datasetId, headers,
     });
     assert.equal(missingPair.statusCode, 400);
     const commandScope = { datasetId, generation };
+    const extended = { ...commandScope, restoreGeneration };
+    for (const invalid of [
+      { method: "POST", url: "/v1/snapshots", payload: extended },
+      { method: "POST", url: "/v1/commands", payload: command({ title: "Task", status: "pending" }, { scope: extended }) },
+      { method: "GET", url: "/v1/changes?" + new URLSearchParams(extended) },
+    ] as const) {
+      assert.equal((await server.inject({ ...invalid, headers })).statusCode, 400);
+    }
     const start = await server.inject({
       method: "POST", url: "/v1/snapshots", headers, payload: commandScope,
     });
@@ -60,6 +69,7 @@ test("HTTP: scoped sync and snapshot endpoints validate identity and page positi
     const page = await server.inject({ url: "/v1/snapshots/" + snapshotId, headers });
     assert.deepEqual(page.json().records, []);
     assert.equal(page.json().nextPosition, null);
+    assert.ok(!Object.hasOwn(start.json(), "restoreGeneration") && !Object.hasOwn(page.json(), "restoreGeneration"));
     const wrong = await server.inject({
       method: "POST", url: "/v1/commands", headers,
       payload: command({ title: "旧代际", status: "pending" }, {
@@ -168,7 +178,8 @@ test("HTTP: malformed envelopes are 400, reused operation ids are 409, cursors p
 });
 
 test("HTTP: purge validates the selection, requires auth and publishes only after deletion", async (t) => {
-  const sync = new SyncService(new MemoryStore(), composeRules());
+  const store = new MemoryStore();
+  const sync = new SyncService(store, composeRules());
   const hub = new ChangeHub();
   const server = buildApp(sync, developmentAuth(token, "owner"), { hub });
   t.after(() => server.close());
@@ -188,9 +199,18 @@ test("HTTP: purge validates the selection, requires auth and publishes only afte
   assert.equal((await send({ ...create, data: undefined, operationId: randomUUID(), action: "delete", baseVersion: 1 })).statusCode, 200);
   const notices: string[] = [];
   t.after(hub.subscribe("owner", (watermark) => notices.push(watermark)));
+  const before = await sync.state("owner");
   const response = await server.inject({ ...request, headers, payload: { items: [target] } });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json().purgedItems, [target]);
+  assert.ok(!Object.hasOwn(response.json().state, "restoreGeneration"));
+  const purged = await sync.state("owner");
+  assert.notEqual(purged.generation, before.generation);
+  assert.equal(purged.restoreGeneration, before.restoreGeneration);
+  await store.rotateRestoredGeneration();
+  const restored = await sync.state("owner");
+  assert.notEqual(restored.generation, purged.generation);
+  assert.notEqual(restored.restoreGeneration, purged.restoreGeneration);
   assert.deepEqual(notices, [response.json().state.watermark]);
   const empty = await server.inject({ ...request, headers, payload });
   assert.deepEqual(empty.json(), { purged: 0, purgedItems: [], skipped: [] });

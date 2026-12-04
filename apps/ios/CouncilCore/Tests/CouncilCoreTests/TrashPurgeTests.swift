@@ -150,7 +150,9 @@ private actor PurgeTransport {
       XCTAssertEqual(payload["items"] as? [[String: String]],
         [["entityType": trashed.type, "entityId": trashed.id]])
       let result = PurgeTrashResponse(purged: 1, skipped: [],
-        purgedItems: [.init(entityType: trashed.type, entityId: trashed.id)], state: state)
+        purgedItems: [.init(entityType: trashed.type, entityId: trashed.id)],
+        state: .init(datasetId: state.datasetId, generation: state.generation,
+          watermark: state.watermark, scopeRequired: true))
       return (try encoder.encode(result), 200)
     case "/v1/sync-state":
       let oldRow = try await store.record(type: trashed.type, id: trashed.id)

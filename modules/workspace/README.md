@@ -1,7 +1,7 @@
 # workspace
 
-拥有自定义部门（`department`）和跨端定制配置（`workspaceConfig`）。每个账号通过固定 `WORKSPACE_CONFIG_ID` 读写一条配置，沿用 v1 命令和变更流。没有配置时按全功能预设展示。模块开关使用黑名单，首页、部门、发现和设置始终可用。快捷布局字段缺省或为空时由客户端使用本机默认布局。
+工作区拥有部门文件夹（`department`）和每个账号一条的同步配置（`workspaceConfig`）。配置使用固定的 `WORKSPACE_CONFIG_ID`，沿用 v1 命令与变更流。
 
-`index.ts` 公开预设、功能键、内置部门常量和纯规则。iPhone 的对应入口是 `CouncilCore.WorkspaceRules`。根据实际开关与隐藏部门调用 `detectWorkspacePreset` 判定预设。应用预设时写入该预设的两个列表，保留别名与布局字段。
+Web 通过 `index.ts` 使用 `resolveDepartmentFolders`，iPhone 使用 `CouncilCore.WorkspaceRules.resolveDepartmentFolders`。内置部门使用固定 UUID。首次编辑时按该 UUID 写入实体，删除时把内置键写入 `workspaceConfig.hiddenDepartments`。清空回收站后仍按该列表隐藏已删除的内置部门。存量记录可继承默认图标，也可保存 `letter` 显示首字。
 
-服务端验证开关和部门键，规范化别名 JSON，并依据首次出现的顺序去重列表。布局最多接收 40 项，修剪后单项最多 60 个 UTF-16 代码单元，空项丢弃。别名修剪后最多 40 个 UTF-16 代码单元。现有配置使用 `patch` 更新，传 `null` 可清除任意可选字段，空别名对象也会清除该字段。
+现行客户端按发布通道决定测试功能的可见性。v1 继续接收和同步已发布客户端写入的预设、模块开关、别名和布局字段，并执行原有校验。现有配置可用 `patch` 更新，传 `null` 可清除可选字段。

@@ -15,6 +15,8 @@ import WidgetKit
   static let shared = Studio()
   var pending: [PendingOperation] = []
   var syncState: SyncState = .idle
+  var wechatPayStatus: WeChatPayStatus?
+  private var wechatPayStatusSeq = 0
   var error: String?
   private var syncing = false
   private var syncAgain = false
@@ -246,10 +248,10 @@ import WidgetKit
     }
     return result
   }
-  func treasuryReport(wallets: [Record]? = nil, assets: [Record]? = nil, entries: [Record]? = nil) -> TreasuryReport {
+  func treasuryReport(assets: [Record]? = nil, entries: [Record]? = nil, walletId: String? = nil) -> TreasuryReport {
     TreasuryRules.report(
-      wallets: wallets ?? all("wallet"), assets: assets ?? all("asset"), entries: entries ?? all("walletEntry"),
-      prices: all("assetPrice"), live: livePrices, now: Date())
+      wallets: all("wallet"), assets: assets ?? all("asset"), entries: entries ?? all("walletEntry"),
+      prices: all("assetPrice"), live: livePrices, now: Date(), walletId: walletId)
   }
 
   /// Injected at build time (`COUNCIL_ENDPOINT=https://…` on the xcodebuild command line, via Info.plist);
@@ -405,6 +407,19 @@ import WidgetKit
       return res
     }
     return try await store.purgeLocalTrash(targets: targets)
+  }
+  func refreshWeChatPayStatus() async {
+    wechatPayStatusSeq += 1
+    let seq = wechatPayStatusSeq
+    guard canSync, let url = URL(string: endpoint) else {
+      wechatPayStatus = nil
+      return
+    }
+    if let status = await coordinator.fetchWeChatPayStatus(baseURL: url, token: token),
+      seq == wechatPayStatusSeq
+    {
+      wechatPayStatus = status
+    }
   }
   enum JournalTransferFailure: Error {
     case changed(String)
@@ -667,9 +682,9 @@ enum DayRule {
           actual.month == month, actual.day == 1, actual.isLeapMonth == leap else { return nil }
     return lunar.date(byAdding: .day, value: min(day, days) - 1, to: first)
   }
-  static func daysUntil(_ record: Record) -> Int? {
-    guard let date = next(record) else { return nil }
-    return solar.dateComponents([.day], from: solar.startOfDay(for: Date()), to: date).day
+  static func daysUntil(_ record: Record, from: Date = Date()) -> Int? {
+    guard let date = next(record, from: from) else { return nil }
+    return solar.dateComponents([.day], from: solar.startOfDay(for: from), to: date).day
   }
   static func lunarText(_ date: Date) -> String {
     let parts = lunar.dateComponents([.month, .day], from: date)

@@ -293,7 +293,7 @@ struct ExcerptsScreen: View {
       }
     }
     .studioList()
-    .navigationTitle(studio.featureName(.excerpts))
+    .navigationTitle(Feature.excerpts.name)
     .toolbarBackground(Ink.bg, for: .navigationBar)
     .searchable(text: $query, prompt: "搜索金句、书名、作者、批注…")
     .toolbar {

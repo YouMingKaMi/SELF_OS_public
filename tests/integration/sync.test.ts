@@ -2,6 +2,8 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { compose } from "../../services/api/compose.ts";
+import { buildApp, deviceAuth } from "../../services/api/app.ts";
+import { weChatPayStatusPath } from "../../packages/contracts/wechat-pay-status.ts";
 import {
   migrate,
   purgeOwner,
@@ -12,7 +14,7 @@ import { trashTarget } from "../../packages/contracts/trash-order.ts";
 import { client } from "../support.ts";
 
 // Real PostgreSQL (infra/compose.yaml). Each test uses its own owner and removes it afterwards.
-const { pool, sync } = await compose(process.env.DATABASE_URL);
+const { pool, sync, identity, weChatPayStatus } = await compose(process.env.DATABASE_URL);
 const owners: string[] = [];
 function owner(label: string) {
   const id = label + "-" + randomUUID();
@@ -50,6 +52,42 @@ test("migrations are recorded once and the live database matches the entity sche
     }
 });
 
+test("WeChat Pay health follows the reporting CLI through revocation and re-pairing", async (t) => {
+  const account = owner("wechat-health");
+  const app = buildApp(sync, deviceAuth(identity), { identity, weChatPayStatus });
+  t.after(() => app.close());
+  const pair = async (kind: "cli" | "phone") => {
+    const { code } = await identity.createPairing({ owner: account, name: "Fixture", kind });
+    const result = await identity.pair(code);
+    assert.ok(result);
+    return { id: result.device.id, headers: { authorization: "Bearer " + result.credential } };
+  };
+  const first = await pair("cli");
+  const phone = await pair("phone");
+  const read = () => app.inject({ url: weChatPayStatusPath, headers: phone.headers });
+  const write = (device: typeof first, payload: object) =>
+    app.inject({ method: "PUT", url: weChatPayStatusPath, headers: device.headers, payload });
+  assert.deepEqual((await read()).json(), { status: "unconfigured" });
+  const lastOkAt = "2026-12-04T08:30:00.000Z";
+  assert.equal((await write(first, { status: "active", lastOkAt })).statusCode, 200);
+  assert.equal((await read()).json().lastOkAt, lastOkAt);
+  assert.equal(await identity.revoke(first.id), true);
+  const revokedAt = (await identity.devices(account)).find(({ id }) => id === first.id)?.revokedAt;
+  assert.ok(revokedAt);
+  const { updatedAt, ...revoked } = (await read()).json();
+  assert.ok(updatedAt);
+  assert.deepEqual(revoked, {
+    status: "error", reasonCode: "connection_expired", reason: "Mac 微信记账连接已失效，请重新配对。",
+    incidentId: `revoked:${first.id}:${revokedAt}`, occurredAt: revokedAt, lastOkAt,
+  });
+  assert.equal((await read()).json().incidentId, revoked.incidentId);
+  const replacement = await pair("cli");
+  assert.equal((await write(replacement, { status: "disabled" })).statusCode, 200);
+  assert.equal((await read()).json().status, "disabled");
+  assert.equal(await identity.revoke(replacement.id), true);
+  assert.equal((await read()).json().status, "disabled");
+});
+
 test("an owner-scoped ID binds to one type and a rejected collision leaves no row or revision", async () => {
   const c = client(sync, owner("entity-binding"));
   const domain = await c.create("domain", { name: "领域" });
@@ -71,7 +109,8 @@ test("snapshots are private fixed-watermark pages and a recovery rejects old sco
   });
   const another = await c.create("domain", { name: "已删除的领域" });
   const tombstone = await c.remove(another);
-  const { watermark, ...scope } = await sync.state(c.owner);
+  const { watermark, datasetId, generation, restoreGeneration } = await sync.state(c.owner);
+  const scope = { datasetId, generation };
   const snapshot = await sync.snapshot(c.owner, scope);
   assert.equal(snapshot.watermark, watermark);
   assert.equal(snapshot.total, 2);
@@ -96,6 +135,7 @@ test("snapshots are private fixed-watermark pages and a recovery rejects old sco
   const recovered = await sync.state(c.owner);
   assert.equal(recovered.datasetId, scope.datasetId);
   assert.notEqual(recovered.generation, scope.generation);
+  assert.notEqual(recovered.restoreGeneration, restoreGeneration);
   assert.equal(recovered.scopeRequired, true);
   await assert.rejects(sync.snapshotPage(c.owner, snapshot.snapshotId), /SNAPSHOT_EXPIRED/);
   await assert.rejects(sync.changes(c.owner, watermark, 10, scope), /GENERATION_MISMATCH/);
@@ -429,6 +469,8 @@ test("trash purge deletes actual PostgreSQL rows and heads in FK order without e
   assert.ok(result.state);
   assert.equal(result.state.watermark, before.watermark);
   assert.notEqual(result.state.generation, before.generation);
+  assert.ok(!Object.hasOwn(result.state, "restoreGeneration"));
+  assert.equal((await sync.state(c.owner)).restoreGeneration, before.restoreGeneration);
   for (const table of ["storage_boxes", "storage_items", "sync_heads", "sync_snapshots"])
     assert.equal((await pool.query(`SELECT 1 FROM ${table} WHERE owner_id=$1`, [c.owner])).rowCount, 0);
   assert.equal((await sync.snapshotPage(peer.owner, peerSnapshot.snapshotId)).total, 1);

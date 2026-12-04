@@ -17,6 +17,7 @@ import {
   treasury,
   treasuryTrend,
   formatDecimal,
+  holdingValueCents,
   type AssetTotal,
   type EntryChange,
   type TreasuryReport,
@@ -474,6 +475,7 @@ export function MobileTreasury() {
       ) : detail?.kind === "account" && activeAccount ? (
         <AccountDetailView
           account={activeAccount}
+          wallets={wallets}
           assets={assets}
           entries={entries}
           prices={prices}
@@ -1184,10 +1186,7 @@ function AssetDetailView({
                 total && total.quantity > 0n && q > 0n
                   ? Number((q * 1000n) / total.quantity) / 1000
                   : null;
-              const val =
-                total?.price != null
-                  ? (q * total.price * 100n) / 10n ** 24n
-                  : null;
+              const val = holdingValueCents(q, total?.price);
               return (
                 <React.Fragment key={walletId}>
                   {idx > 0 && <InkHairline />}
@@ -1471,6 +1470,7 @@ function WalletDetailView({
 
 function AccountDetailView({
   account,
+  wallets,
   assets,
   entries,
   prices,
@@ -1484,6 +1484,7 @@ function AccountDetailView({
   onEditAccount,
 }: {
   account: Entity;
+  wallets: Entity[];
   assets: Entity[];
   entries: Entity[];
   prices: Entity[];
@@ -1503,18 +1504,19 @@ function AccountDetailView({
     () => entries.filter((e) => e.data.walletId === account.id),
     [entries, account.id],
   );
-  const now = useMemo(() => new Date().toISOString(), [accountEntries, prices, livePrices]);
+  const now = useMemo(() => new Date().toISOString(), [entries, prices, livePrices]);
   const scoped = useMemo(
     () =>
       treasury({
-        wallets: [account],
+        wallets,
         assets,
-        entries: accountEntries,
+        entries,
         prices,
         live: livePrices,
         now,
+        walletId: account.id,
       }),
-    [account, assets, accountEntries, prices, livePrices, now],
+    [account.id, wallets, assets, entries, prices, livePrices, now],
   );
 
   const heldAssets = useMemo(
@@ -1567,8 +1569,7 @@ function AccountDetailView({
             {heldAssets.map((asset, idx) => {
               const qty = scoped.assets[asset.id]?.byWallet[account.id] ?? 0n;
               const price = scoped.assets[asset.id]?.price;
-              const val =
-                price != null ? (qty * price * 100n) / 10n ** 24n : null;
+              const val = holdingValueCents(qty, price);
               const q = quoteOf(asset);
               const symbol = str(asset, "symbol");
               return (

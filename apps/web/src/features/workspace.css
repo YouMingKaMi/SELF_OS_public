@@ -21,28 +21,21 @@
 .domain-card:hover {
   border-color: var(--line-3);
 }
-button.department-card,
-.department-open {
+button.department-card {
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
   gap: 6px;
   height: auto;
-  min-height: 108px;
+  min-height: 96px;
   padding: 14px;
-  border: 0;
-  border-radius: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
   text-align: left;
   white-space: normal;
   color: var(--text);
 }
-button.department-card {
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  min-height: 96px;
-}
 .department-card span,
-.department-open span,
 .shortcut-grid button span {
   display: grid;
   place-items: center;
@@ -53,7 +46,6 @@ button.department-card {
   color: var(--text-2);
 }
 .department-card span .icon,
-.department-open span .icon,
 .shortcut-grid button span .icon {
   width: 16px;
   height: 16px;
@@ -62,38 +54,9 @@ button.department-card {
   font-size: var(--fs);
   margin-top: 4px;
 }
-.department-card p {
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  line-height: 1.5;
-}
 .department-card small {
   margin-top: auto;
   font-size: var(--fs-micro);
-}
-.department-card footer {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px 6px 4px 14px;
-  border-top: 1px solid var(--line);
-  font-size: var(--fs-micro);
-  color: var(--text-3);
-}
-.department-card footer span {
-  margin-right: auto;
-  white-space: nowrap;
-}
-.department-card footer button {
-  height: 24px;
-  border: 0;
-  background: transparent;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-}
-.department-card footer button:hover:not(:disabled) {
-  background: transparent;
-  color: var(--text);
 }
 .domain-card {
   gap: 4px;
@@ -249,8 +212,7 @@ button.department-card {
 }
 
 /* Department cards: mark + name, feature chips underneath. */
-.dept-grid,
-.department-grid:has(> .dept-card) {
+.dept-grid {
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 12px;
 }
@@ -360,165 +322,6 @@ button.department-card {
 .dept-features .icon {
   width: 13px;
   height: 13px;
-}
-
-/* Workspace Config (synced presets, module toggles & aliases) */
-.ws-config-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ws-config-count {
-  font: 11px var(--mono);
-  color: var(--text-3);
-}
-.ws-preset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 10px;
-}
-.ws-preset-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 6px;
-  height: auto;
-  padding: 13px 14px;
-  text-align: left;
-  white-space: normal;
-  border-radius: var(--r-lg);
-  border: 1px solid var(--line-2);
-  background: var(--bg);
-  color: var(--text);
-  transition: border-color 0.14s, background 0.14s;
-}
-.ws-preset-card:hover {
-  border-color: var(--line-3);
-  background: var(--surface-2);
-}
-.ws-preset-card.active {
-  border-color: var(--text);
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--text);
-}
-.ws-preset-head {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.ws-preset-head strong {
-  font-size: var(--fs);
-  font-weight: 600;
-}
-.ws-preset-head small {
-  font: 11px var(--mono);
-  color: var(--text-3);
-}
-.ws-preset-card > span {
-  font-size: var(--fs-xs);
-  line-height: 1.45;
-  color: var(--text-3);
-}
-.ws-custom-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: 6px;
-}
-.ws-custom-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ws-custom-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.ws-custom-head strong {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-2);
-}
-.ws-module-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 8px;
-}
-.ws-module-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--bg);
-}
-.ws-module-row.off {
-  opacity: 0.62;
-}
-.ws-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 118px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--line-2);
-  background: var(--surface);
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-  flex: none;
-  justify-content: space-between;
-}
-.ws-switch.on {
-  border-color: var(--line-3);
-  background: var(--surface-2);
-  color: var(--text);
-}
-.ws-switch small {
-  font: 600 10px var(--mono);
-  padding: 1px 5px;
-  border-radius: 99px;
-  background: var(--bg);
-  color: var(--text-3);
-}
-.ws-switch.on small {
-  background: var(--text);
-  color: var(--bg);
-}
-.ws-alias-input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  font-size: var(--fs-xs);
-  padding: 0 8px;
-}
-.ws-io-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.ws-io-msg {
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-}
-.ws-import-box {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-.ws-import-box textarea {
-  width: 100%;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
 }
 
 /* Department folder editor modal */

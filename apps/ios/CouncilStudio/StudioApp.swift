@@ -5,6 +5,8 @@ import UIKit
 @main struct StudioApp: App {
   @UIApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
   @State private var studio = Studio.shared
+  @State private var today = BusinessDate.day()
+  @State private var midnightSchedule = 0
   @Environment(\.scenePhase) private var phase
 
   init() {
@@ -13,7 +15,7 @@ import UIKit
   }
   var body: some Scene {
     WindowGroup {
-      RootView().environment(studio).preferredColorScheme(.dark).tint(Ink.text)
+      RootView(today: today).environment(studio).preferredColorScheme(.dark).tint(Ink.text)
         .task {
           await studio.bootstrap()
           await studio.applyWidgetCompletions()
@@ -26,14 +28,19 @@ import UIKit
           }
         }
         .task { await studio.listen() }
+        .task(id: midnightSchedule) { await followBusinessDay() }
         .task(id: studio.revision("importantDay")) { await studio.scheduleReminders() }
         .onChange(of: phase) { _, value in
           if value == .active {
+            rescheduleBusinessDay()
             Task {
               await studio.applyWidgetCompletions()
               await studio.sync()
             }
           }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+          rescheduleBusinessDay()
         }
         .alert(
           "没能完成",
@@ -43,6 +50,24 @@ import UIKit
         } message: {
           Text(studio.error ?? "")
         }
+    }
+  }
+
+  private func rescheduleBusinessDay() {
+    today = BusinessDate.day()
+    midnightSchedule += 1
+  }
+
+  private func followBusinessDay() async {
+    while !Task.isCancelled {
+      let now = Date()
+      today = BusinessDate.day(now)
+      guard let midnight = BusinessDate.nextMidnight(after: now) else { return }
+      do {
+        try await Task.sleep(for: .seconds(max(0, midnight.timeIntervalSinceNow)), tolerance: .zero)
+      } catch {
+        return
+      }
     }
   }
 }
@@ -147,6 +172,7 @@ private enum TaskListShortcut: Hashable { case today }
 
 struct RootView: View {
   @Environment(Studio.self) private var studio
+  let today: String
   @State private var systemEntry = SystemEntry.shared
   @State private var systemSheet: SystemDestination?
   @State private var tab: RootTab = .today
@@ -157,7 +183,7 @@ struct RootView: View {
     TabView(selection: $tab) {
       Tab("今日", systemImage: "square.grid.2x2.fill", value: RootTab.today) {
         NavigationStack(path: $todayPath) {
-          TodayScreen { todayPath.append($0) }
+          TodayScreen(today: today) { todayPath.append($0) }
             .navigationDestination(for: Feature.self) { $0.screen }
             .navigationDestination(for: TaskListShortcut.self) { _ in
               TasksScreen(initialFilter: "today")

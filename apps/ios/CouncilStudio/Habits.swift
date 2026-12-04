@@ -51,7 +51,7 @@ struct HabitLine: View {
             }.accessibilityLabel("减少 " + habit.title)
             // Tap the number to type an exact value, decimals included (3.6 km).
             Button {
-              typed = value.map(number) ?? ""
+              typed = value.map { String($0) } ?? ""
               typing = true
             } label: {
               Text(number(value ?? 0)).font(.system(size: 16, weight: .semibold, design: .rounded))

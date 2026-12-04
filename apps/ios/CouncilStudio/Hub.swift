@@ -18,7 +18,7 @@ struct ShortcutsScreen: View {
       IconGrid {
         ForEach(keys) { feature in
           NavigationLink(value: feature) {
-            AppIcon(symbol: feature.symbol, name: studio.featureName(feature), live: feature == .practice && studio.runningSession != nil)
+            AppIcon(symbol: feature.symbol, name: feature.name, live: feature == .practice && studio.runningSession != nil)
           }.buttonStyle(.icon)
             .contextMenu {
               Text(glance(feature))
@@ -95,7 +95,7 @@ struct ShortcutEditor: View {
     NavigationStack {
       List {
         Section("已添加") {
-          ForEach(list) { f in Label(studio.featureName(f), systemImage: f.symbol).listRowBackground(Ink.raised) }
+          ForEach(list) { f in Label(f.name, systemImage: f.symbol).listRowBackground(Ink.raised) }
             .onMove { list.move(fromOffsets: $0, toOffset: $1) }
             .onDelete { list.remove(atOffsets: $0) }
         }
@@ -104,7 +104,7 @@ struct ShortcutEditor: View {
             Button {
               list.append(f)
             } label: {
-              Label(studio.featureName(f), systemImage: f.symbol)
+              Label(f.name, systemImage: f.symbol)
             }.listRowBackground(Ink.raised)
           }
         }
@@ -129,20 +129,17 @@ struct DepartmentInfo: Identifiable {
   let id: String
   let builtinKey: String?
   let name: String
-  let symbol: String
   let features: [Feature]
   let folder: WorkspaceRules.DepartmentFolder
 }
 
 extension Studio {
   var departments: [DepartmentInfo] {
-    let symbols = ["执行部": "bolt.horizontal", "财政部": "yensign", "档案库": "archivebox", "中科院": "atom"]
-    return departmentFolders.map { folder in
+    departmentFolders.map { folder in
       DepartmentInfo(
         id: folder.id,
         builtinKey: folder.builtinKey,
         name: folder.name,
-        symbol: folder.builtinKey.flatMap { symbols[$0] } ?? "folder",
         features: folder.features.compactMap(Feature.init(rawValue:)).filter { isFeatureEnabled($0) },
         folder: folder
       )
@@ -153,7 +150,7 @@ extension Studio {
 struct DepartmentsScreen: View {
   @Environment(Studio.self) private var studio
   @AppStorage("studio-common-departments") private var commonStored =
-    "d0000000-0000-4000-8000-000000000001,d0000000-0000-4000-8000-000000000002,d0000000-0000-4000-8000-000000000003,d0000000-0000-4000-8000-000000000004"
+    WorkspaceRules.builtinDepartmentSpecs.map(\.id).joined(separator: ",")
   @State private var scope = "all"
   @State private var creatingFolder = false
   @State private var editingFolder: WorkspaceRules.DepartmentFolder?
@@ -260,7 +257,7 @@ struct DepartmentDetail: View {
       IconGrid {
         ForEach(department?.features ?? []) { feature in
           NavigationLink(value: feature) {
-            AppIcon(symbol: feature.symbol, name: studio.featureName(feature))
+            AppIcon(symbol: feature.symbol, name: feature.name)
           }.buttonStyle(.icon)
         }
       }.padding(.top, 8)
@@ -368,9 +365,6 @@ struct AppIcon: View {
 struct DepartmentIcon: View {
   let department: DepartmentInfo
   var pinned = false
-  static let marks: [String: String] = [
-    "执行部": "scope", "财政部": "yensign", "档案库": "books.vertical", "中科院": "atom",
-  ]
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
     VStack(spacing: 7) {
