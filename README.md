@@ -16,8 +16,8 @@
 | **国库** | 管理资产：人民币按钱包，加密货币和美股 / 港股 / A 股按标的跨账户合计，实时行情折算、历史曲线与外部只读余额自动同步 API（附欧易 OKX / 币安 Binance 连接器） |
 | **自由指南灯** | 手里的钱 ÷ 日均花销 = 已经买下的自由天数，用一张人生方格图与趋势曲线展示 |
 | **储物箱** | 像 MC 箱子一样记录实体物品位置：支持箱内分区/子箱、180 枚纯黑白线框图标（Web Lucide + iOS SF Symbols）、取出提醒、一键归位，以及手机端相册式多选与拖拽整理 |
-| **记录、回忆录与成就** | 编年史、回忆录（人生阶段回忆）、想法暂存、未加工原料、Markdown 资料笔记（含全文搜索与流式导出）、月报、每日指标、双历法重要日子与里程碑成就 |
-| **工作区与模块定制** | 跨端自动同步的工作区配置（`workspaceConfig`）：内置三套预设，支持按需隐藏模块、自定义任意模块和内置部门名称，以及配置 JSON 导入/导出 |
+| **记录、阅读金句、回忆录与成就** | 编年史、回忆录（人生阶段回忆）、阅读金句、想法暂存、未加工原料、Markdown 资料笔记（含全文搜索与流式导出）、月报、每日指标、双历法重要日子与里程碑成就 |
+| **部门与文件夹** | 跨端自动同步的极简部门文件夹：支持自由新建、重命名、删除、星标重点，以及 24 枚统一黑白线框图标（Web + iOS 同步） |
 
 <p>
   <img src="docs/images/phone-today.jpg" width="24%" alt="iPhone 今日">
@@ -30,15 +30,6 @@
 
 截图里都是演示数据。
 
-## 灵活工作区定制（跨端自动同步）
-
-SELF OS 默认保留完整的「个人内阁」19 个功能模块与默认命名；同时为了适配不同人的使用习惯，在 **设置 → 工作区与模块定制**（Web / macOS 与 iPhone 跨端自动同步）可以随时调整：
-
-- **三套预设一键切换**：**个人内阁**（全 19 项开启）、**常规生活**（精选 9 项：任务、习惯、花销、编年史、想法、笔记、重要日子、储物箱、成就）、**极简起步**（核心 5 项：任务、习惯、花销、编年史、笔记）；全新空白工作区的首页也会直接提供一键选型入口。
-- **按需开关模块（不丢数据）**：隐藏不需要的模块后，侧边栏、导航、首页卡片与手机快捷入口会自动收起，数据本身原封不动，随时重新打开。
-- **自定义模块与部门名称**：默认名称保持不变，但任意模块和 4 个内置部门（执行部 / 财政部 / 档案库 / 中科院）都支持自定义显示名，不需要的内置部门也可以隐藏。
-- **配置导出 / 导入**：Web 端支持将工作区定制导出为 JSON 备份或导入复用。
-
 ## 特点
 
 - **数据是你自己的。** 部署在你自己的服务器上，没有第三方账号，也不上传到任何别的地方。
@@ -49,18 +40,42 @@ SELF OS 默认保留完整的「个人内阁」19 个功能模块与默认命名
 
 ## 在自己电脑上试用
 
-需要 [Node.js 24](https://nodejs.org) 和 [Docker](https://www.docker.com/products/docker-desktop/)。
+前置环境：
+- **[Node.js 24](https://nodejs.org)**（运行 `node -v` 确认是 `v24.x`；Node 20/22 无法直接执行源码里的 `.ts` 文件）
+- **PostgreSQL 18**：任选下面的 **方式 A（Docker）** 或 **方式 B（本机直装）**
+
+### 方式 A：使用 Docker 启动数据库（推荐）
+
+先确认已启动 Docker Desktop / Docker 服务，再依次执行：
 
 ```bash
 git clone https://github.com/YouMingKaMi/SELF_OS_public.git
 cd SELF_OS_public
 npm ci
-docker compose -f infra/compose.yaml up -d   # 启动本机数据库
-npm run seed                                  # 可选：放入一些演示数据
-npm run dev                                   # 构建并启动
+docker compose -f infra/compose.yaml up -d --wait   # 启动并等待数据库就绪（127.0.0.1:55439）
+npm run seed                                         # 可选：放入演示数据
+npm run dev                                          # 自动预检端口与数据库，构建并启动
 ```
 
-打开 http://127.0.0.1:8900 就能用了。这是本机试用模式，不需要配对，数据存在本机的 Docker 数据库里。
+### 方式 B：直接连接本机已安装的 PostgreSQL（不用 Docker）
+
+确保本机 PostgreSQL 服务已启动并建好数据库（例如 `council_next`），通过 `DATABASE_URL` 指定连接串：
+
+```bash
+git clone https://github.com/YouMingKaMi/SELF_OS_public.git
+cd SELF_OS_public
+npm ci
+DATABASE_URL="postgres://用户名:密码@127.0.0.1:5432/council_next" npm run seed   # 可选：放入演示数据
+DATABASE_URL="postgres://用户名:密码@127.0.0.1:5432/council_next" npm run dev    # 构建并启动
+```
+
+打开 http://127.0.0.1:8900 就能用了。这是本机试用模式，不需要配对。
+
+> **端口冲突提示**：`npm run dev` 默认使用 `8900`（网页）和 `8899`（API），启动前会自动检测端口占用与数据库连接状态并给出具体提示。如果端口被其他程序占用，可直接指定空端口启动：
+> ```bash
+> COUNCIL_WEB_PORT=8901 COUNCIL_API_PORT=8902 npm run dev
+> ```
+> Windows PowerShell 下设置环境变量请改用分号写法，例如：`$env:DATABASE_URL="postgres://用户名:密码@127.0.0.1:5432/council_next"; npm run dev` 或 `$env:COUNCIL_WEB_PORT="8901"; npm run dev`。
 
 ## 正式使用
 
@@ -84,9 +99,9 @@ CouncilStudio 工程包含一个今日任务小组件：在桌面查看今天和
 
 ## 现在的状态
 
-这是作者自己每天在用的完整版本，现在已与个人仓库同步统一，并通过跨端「工作区与模块定制」让所有人都能按自己的方式裁剪功能、重命名模块和部门。目前仍需了解的限制：
+这是作者自己每天在用的完整版本，支持按部门文件夹自由归类应用与图标、国库外部只读 API 自动同步等能力。目前仍需了解的限制：
 
-- 界面目前只有中文（支持通过自定义名称修改模块与部门显示名）。
+- 界面目前只有中文（支持自定义部门文件夹名称与图标）。
 - iPhone App 没有上架 App Store，需要用 Mac + Xcode 自行安装；免费 Apple 账号签名的 App 每 7 天需要续签（仓库已附带 Mac 无线自动续签脚本）。
 - Android 端为原生 Kotlin 安全壳 APK（`apps/android/`），内置完整 19 个移动端页面，支持「仅本机使用（无需服务器）」+ JSON 备份导出/导入恢复与「连接我的服务器」二合一，可在 [GitHub Releases](https://github.com/YouMingKaMi/SELF_OS_public/releases) 下载正式版 APK 或自行运行 `sh scripts/build-android-apk.sh` 构建（详见 [docs/android.md](docs/android.md)）。
 - 只支持单人使用，没有多人协作。

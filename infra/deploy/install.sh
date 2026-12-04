@@ -3,6 +3,12 @@
 # PostgreSQL 18 (official PGDG packages) and a pinned Node.js (official tarball, checksum verified).
 set -eu
 NODE_VERSION=24.21.0
+machine=$(uname -m)
+case "$machine" in
+  x86_64) node_arch=x64 ;;
+  aarch64|arm64) node_arch=arm64 ;;
+  *) echo "Unsupported architecture for Node.js: $machine" >&2; exit 1 ;;
+esac
 
 if [ ! -x /usr/lib/postgresql/18/bin/postgres ]; then
   apt-get update
@@ -27,7 +33,7 @@ su postgres -c "psql -XtAc \"SELECT 1 FROM pg_database WHERE datname='council_ne
 
 if [ "$(/opt/council-next/node/bin/node -v 2>/dev/null || true)" != "v$NODE_VERSION" ]; then
   work=$(mktemp -d)
-  file=node-v$NODE_VERSION-linux-x64.tar.xz
+  file=node-v$NODE_VERSION-linux-$node_arch.tar.xz
   curl -fsSL -o "$work/$file" "https://nodejs.org/dist/v$NODE_VERSION/$file"
   curl -fsSL -o "$work/SHASUMS256.txt" "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt"
   (cd "$work" && grep " $file\$" SHASUMS256.txt | sha256sum -c -)
@@ -40,4 +46,6 @@ fi
 install -d -m 755 /opt/council-next /opt/council-next/app /opt/council-next/web /opt/council-next/bin
 install -d -m 750 -o root -g council /etc/council-next
 install -d -m 700 -o postgres -g postgres /var/backups/council-next
+install -d -m 755 /etc/caddy/self-os-connectors
+install -d -m 750 -o "$(id -u caddy 2>/dev/null || id -u)" /var/log/caddy
 echo "install ok: $(/opt/council-next/node/bin/node -v), $(su postgres -c 'psql -XtAc "SHOW server_version"')"

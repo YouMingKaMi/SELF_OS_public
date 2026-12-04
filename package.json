@@ -14,7 +14,7 @@
     "test:integration": "node --test --test-concurrency=1 \"tests/integration/*.test.ts\"",
     "web": "vite --config apps/web/vite.config.ts",
     "build:web": "vite build --config apps/web/vite.config.ts",
-    "dev": "npm run build:web && node scripts/dev.mjs",
+    "dev": "node scripts/dev.mjs",
     "contracts:generate": "node scripts/generate-contracts.ts",
     "contracts:check": "node scripts/generate-contracts.ts --check && node scripts/generate-migration.ts --check",
     "test:browser": "playwright test tests/browser --workers=1",

@@ -32,7 +32,17 @@ const fixtureRecords: unknown[] = [];
 // Seeds go through the same use case as any client, so they obey every rule.
 const { pool, sync } = exportOnly
   ? { pool: null, sync: null }
-  : await compose(process.env.DATABASE_URL);
+  : await compose(process.env.DATABASE_URL).catch((error: NodeJS.ErrnoException) => {
+      const connectionError = /^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|08\w{3}|28\w{3}|3D000|57P03)$/;
+      if (error.syscall !== "connect" &&
+          !connectionError.test(error.code ?? "") &&
+          !error.message.startsWith("Connection terminated"))
+        throw error;
+      console.error(
+        "无法连接 PostgreSQL，未写入演示数据。请运行 docker compose -f infra/compose.yaml up -d --wait，或启动本机 PostgreSQL 并检查 DATABASE_URL。",
+      );
+      process.exit(1);
+    });
 try {
   async function seed(type: EntityType, key: string, data: Data) {
     fixtureRecords.push({

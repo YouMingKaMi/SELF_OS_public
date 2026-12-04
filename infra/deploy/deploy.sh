@@ -32,6 +32,8 @@ if "$infra"; then
     infra/deploy/council-next-backup.timer "$COUNCIL_SSH:/etc/systemd/system/"
   sed "s#COUNCIL_SITE#$COUNCIL_SITE#" infra/deploy/council.caddy | $SSH "$COUNCIL_SSH" '
     set -eu
+    install -d -m 755 /etc/caddy/self-os-connectors
+    install -d -m 750 -o "$(id -u caddy 2>/dev/null || id -u)" /var/log/caddy
     target=/etc/caddy/council.caddy
     if [ -f "$target" ]; then cp "$target" "$target.rollback"; fi
     cat > "$target.new"
@@ -41,6 +43,7 @@ if "$infra"; then
       exit 1
     fi
     systemctl daemon-reload
+    systemctl enable council-next-api
     systemctl enable --now council-next-backup.timer
   '
 fi

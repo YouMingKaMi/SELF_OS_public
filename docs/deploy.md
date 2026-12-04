@@ -6,13 +6,13 @@
 
 ## 1. 准备服务器
 
-在自己电脑的项目目录里执行，把安装脚本送到服务器上运行。它会安装 PostgreSQL 18 和 Node.js，创建运行用的系统用户、数据库和目录，可以重复执行：
+在自己电脑的项目目录里执行，把安装脚本送到服务器上运行。它会自动识别服务器架构（`x86_64` / `arm64`），安装 PostgreSQL 18 和 Node.js 24，并创建运行用的系统用户、数据库和目录，可以重复执行：
 
 ```bash
 ssh root@你的服务器 'sh -s' < infra/deploy/install.sh
 ```
 
-再在服务器上安装 [Caddy](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)，并在 `/etc/caddy/Caddyfile` 末尾加一行：
+再在服务器上安装 [Caddy](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)，并在 `/etc/caddy/Caddyfile` 末尾加一行（此时先不要手动重载 Caddy，等第 3 步 `deploy.sh` 自动生成 `/etc/caddy/council.caddy` 后会自动校验并重载）：
 
 ```
 import /etc/caddy/council.caddy
