@@ -32,7 +32,10 @@ COUNCIL_SITE=os.example.com
 
 ## 3. 部署
 
+首次部署前，先在自己电脑上安装 Node.js 24，并在仓库根目录安装构建依赖（部署脚本会在本机用 Vite 构建网页，服务器端的 API 运行依赖由部署脚本自动安装）：
+
 ```bash
+npm ci --include=dev
 sh infra/deploy/deploy.sh          # 全量部署，也支持 api / web / infra / monitor 分步部署
 ```
 
@@ -66,7 +69,15 @@ sh infra/deploy/install-backup-agent.sh
 ## 换服务器或恢复数据
 
 1. 在新服务器上重复第 1、2 步。
-2. 把一份备份传上去并恢复：`su postgres -c "pg_restore -d council_next --no-owner --exit-on-error /路径/council-xxx.dump"`
+2. 把一份备份传到新服务器，以 `root` 执行恢复到安装脚本建好的空库 `council_next`（由 `council` 经本机套接字完成 peer 认证并持有应用对象，出错时整体回滚）：
+
+```bash
+runuser -u council -- /usr/lib/postgresql/18/bin/pg_restore \
+  --host=/var/run/postgresql --username=council --dbname=council_next \
+  --no-owner --no-privileges --single-transaction < /路径/council-xxx.dump
+```
+
+恢复后请按 [RECOVERY.md](RECOVERY.md) 执行恢复代际切换，再开放客户端连接。
 3. 执行第 3 步部署，把域名指向新服务器。
 
 备份里包含已配对的设备，域名不变的话，手机和浏览器不用重新配对。

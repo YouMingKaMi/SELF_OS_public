@@ -110,8 +110,8 @@ export function Treasury() {
   const plain = wallets.filter((w) => !isAccount(w));
   const accounts = wallets.filter(isAccount);
   const assetsOf = (kind: AssetKind) => assets.filter((a) => a.data.kind === kind);
-  const heldIn = (walletId: string) => assets.filter((a) => (report.assets[a.id]?.byWallet[walletId] ?? 0n) > 0n);
-  const walletsHolding = (assetId: string) => Object.values(report.assets[assetId]?.byWallet ?? {}).filter((q) => q > 0n).length;
+  const heldIn = (walletId: string) => assets.filter((a) => (report.assets[a.id]?.byWallet[walletId] ?? 0n) !== 0n);
+  const walletsHolding = (assetId: string) => Object.values(report.assets[assetId]?.byWallet ?? {}).filter((q) => q !== 0n).length;
   const lastEntry = (walletId: string) =>
     entries.filter((e) => e.data.walletId === walletId).reduce((at, e) => (str(e, "at") > at ? str(e, "at") : at), "");
   const sum = (values: (bigint | null | undefined)[]) => values.reduce<bigint>((n, v) => n + (v ?? 0n), 0n);
@@ -656,8 +656,8 @@ function AssetDetail({
   onNewAccount: () => void;
 }) {
   const symbol = str(asset, "symbol");
-  const byWallet = Object.entries(total?.byWallet ?? {}).filter(([, q]) => q > 0n).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0));
-  const others = accounts.filter((w) => (total?.byWallet[w.id] ?? 0n) <= 0n);
+  const byWallet = Object.entries(total?.byWallet ?? {}).filter(([, q]) => q !== 0n).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0));
+  const others = accounts.filter((w) => (total?.byWallet[w.id] ?? 0n) === 0n);
   const priceCents = total?.price != null ? (total.price * 100n) / 10n ** 12n : null;
   const assetTitle = (() => {
     const name = str(asset, "name").trim();
@@ -706,13 +706,13 @@ function AssetDetail({
       <div className="dense-list holdings">
         {byWallet.map(([walletId, q]) => {
           const value = total?.price != null ? (q * total.price * 100n) / 10n ** 24n : null;
-          const part = total && total.quantity > 0n ? Number((q * 1000n) / total.quantity) / 10 : 0;
+          const part = total && total.quantity > 0n && q > 0n ? Number((q * 1000n) / total.quantity) / 10 : null;
           return (
             <div key={walletId}>
               <span className="row-main">
                 <strong>{walletName(walletId)}</strong>
                 <small>
-                  {qty(q)} {symbol} · 占 {part.toFixed(1)}%
+                  {qty(q)} {symbol}{part !== null ? ` · 占 ${part.toFixed(1)}%` : ""}
                 </small>
               </span>
               <strong className="mono">{show(value, unit)}</strong>

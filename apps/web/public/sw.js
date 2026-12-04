@@ -1,5 +1,6 @@
 const CACHE='council-task-shell-v1';
-self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(PRECACHE)));self.skipWaiting();});
+// Let the previous worker serve its build until its clients close.
+self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(PRECACHE))));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
  const stale=(await caches.keys()).filter(name=>name.startsWith('council-task-shell-')&&name!==CACHE);
  await Promise.all(stale.map(name=>caches.delete(name)));

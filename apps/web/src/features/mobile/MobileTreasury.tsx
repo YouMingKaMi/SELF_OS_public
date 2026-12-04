@@ -368,7 +368,7 @@ export function MobileTreasury() {
       .reduce((at, e) => (str(e, "at") > at ? str(e, "at") : at), "");
 
   const heldIn = (walletId: string) =>
-    assets.filter((a) => (report.assets[a.id]?.byWallet[walletId] ?? 0n) > 0n);
+    assets.filter((a) => (report.assets[a.id]?.byWallet[walletId] ?? 0n) !== 0n);
 
   const breakdownItems = useMemo(() => {
     const all = [
@@ -565,7 +565,7 @@ export function MobileTreasury() {
                         const aTotal = report.assets[asset.id];
                         const q = quoteOf(asset);
                         const aUnit = unitOf(asset);
-                        const wCount = Object.values(aTotal?.byWallet ?? {}).filter((q) => q > 0n).length;
+                        const wCount = Object.values(aTotal?.byWallet ?? {}).filter((q) => q !== 0n).length;
                         const symbol = str(asset, "symbol");
                         return (
                           <React.Fragment key={asset.id}>
@@ -1098,12 +1098,12 @@ function AssetDetailView({
   const holders = useMemo(
     () =>
       Object.entries(total?.byWallet ?? {})
-        .filter(([, q]) => q > 0n)
+        .filter(([, q]) => q !== 0n)
         .sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0)),
     [total],
   );
   const otherAccounts = useMemo(
-    () => accounts.filter((w) => (total?.byWallet[w.id] ?? 0n) <= 0n),
+    () => accounts.filter((w) => (total?.byWallet[w.id] ?? 0n) === 0n),
     [accounts, total],
   );
   const orderedEntries = useMemo(
@@ -1181,9 +1181,9 @@ function AssetDetailView({
           <div className="mt-list">
             {holders.map(([walletId, q], idx) => {
               const part =
-                total && total.quantity > 0n
+                total && total.quantity > 0n && q > 0n
                   ? Number((q * 1000n) / total.quantity) / 1000
-                  : 0;
+                  : null;
               const val =
                 total?.price != null
                   ? (q * total.price * 100n) / 10n ** 24n
@@ -1204,10 +1204,10 @@ function AssetDetailView({
                         {showMoney(val, unit)}
                       </span>
                     </span>
-                    <InkMeter progress={part} />
+                    {part !== null && <InkMeter progress={part} />}
                     <span className="mt-holding-meta">
                       {showQty(q)}
-                      {symbol ? ` ${symbol}` : ""} · {(part * 100).toFixed(1)}%
+                      {symbol ? ` ${symbol}` : ""}{part !== null ? ` · ${(part * 100).toFixed(1)}%` : ""}
                     </span>
                   </button>
                 </React.Fragment>
@@ -1520,7 +1520,7 @@ function AccountDetailView({
   const heldAssets = useMemo(
     () =>
       assets.filter(
-        (a) => (scoped.assets[a.id]?.byWallet[account.id] ?? 0n) > 0n,
+        (a) => (scoped.assets[a.id]?.byWallet[account.id] ?? 0n) !== 0n,
       ),
     [assets, scoped, account.id],
   );
@@ -2262,7 +2262,7 @@ function HoldingFormSheet({
   const initialQty = (() => {
     if (entity) {
       const raw = str(entity, "quantity");
-      return raw.startsWith("-") ? raw.slice(1) : raw;
+      return entity.data.mode === "delta" && raw.startsWith("-") ? raw.slice(1) : raw;
     }
     if (walletId && assetId) {
       const cur = report.assets[assetId]?.byWallet[walletId];
@@ -2272,7 +2272,7 @@ function HoldingFormSheet({
   })();
 
   const [negative, setNegative] = useState(
-    entity ? str(entity, "quantity").startsWith("-") : false,
+    entity ? entity.data.mode === "delta" && str(entity, "quantity").startsWith("-") : false,
   );
   const [quantity, setQuantity] = useState(initialQty);
   const [reason, setReason] = useState(entity ? str(entity, "reason") : "");
@@ -2510,12 +2510,12 @@ function PlainEntrySheet({
   });
 
   const [negative, setNegative] = useState(
-    entity ? str(entity, "quantity").startsWith("-") : false,
+    entity ? entity.data.mode !== "set" && str(entity, "quantity").startsWith("-") : false,
   );
   const [quantity, setQuantity] = useState(() => {
     if (!entity) return "";
     const raw = str(entity, "quantity");
-    return raw.startsWith("-") ? raw.slice(1) : raw;
+    return entity.data.mode !== "set" && raw.startsWith("-") ? raw.slice(1) : raw;
   });
   const [reason, setReason] = useState(entity ? str(entity, "reason") : "");
   const [atLocal, setAtLocal] = useState(() =>

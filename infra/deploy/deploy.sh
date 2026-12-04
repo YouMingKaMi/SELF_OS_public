@@ -33,12 +33,13 @@ if "$infra"; then
   sed "s#COUNCIL_SITE#$COUNCIL_SITE#" infra/deploy/council.caddy | $SSH "$COUNCIL_SSH" '
     set -eu
     install -d -m 755 /etc/caddy/self-os-connectors
-    install -d -m 750 -o "$(id -u caddy 2>/dev/null || id -u)" /var/log/caddy
+    install -d -m 750 -o caddy -g caddy /var/log/caddy
+    if [ -f /var/log/caddy/council-next.log ]; then chown caddy:caddy /var/log/caddy/council-next.log; fi
     target=/etc/caddy/council.caddy
     if [ -f "$target" ]; then cp "$target" "$target.rollback"; fi
     cat > "$target.new"
     mv "$target.new" "$target"
-    if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile || ! systemctl reload caddy; then
+    if ! runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile || ! systemctl reload caddy; then
       if [ -f "$target.rollback" ]; then mv "$target.rollback" "$target"; else rm -f "$target"; fi
       exit 1
     fi

@@ -41,7 +41,7 @@
 ## 在自己电脑上试用
 
 前置环境：
-- **[Node.js 24](https://nodejs.org)**（运行 `node -v` 确认是 `v24.x`；Node 20/22 无法直接执行源码里的 `.ts` 文件）
+- **[Node.js 24](https://nodejs.org)**（项目要求 Node.js 24，请先运行 `node -v` 确认是 `v24.x`）
 - **PostgreSQL 18**：任选下面的 **方式 A（Docker）** 或 **方式 B（本机直装）**
 
 ### 方式 A：使用 Docker 启动数据库（推荐）

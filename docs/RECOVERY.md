@@ -24,8 +24,12 @@
 ## 情况二：服务器丢失
 
 1. 新开一台 Debian 12 服务器，`ssh root@新地址 'sh -s' < infra/deploy/install.sh`。
-2. 把 iCloud 里最新的 `council-*.dump` 传上去，恢复：
-   `su postgres -c "pg_restore -d council_next --no-owner --exit-on-error /路径/council-xxx.dump"`
+2. 把 iCloud 里最新的 `council-*.dump` 传上去，以 `root` 执行（由 `council` 经本机套接字完成 peer 认证并持有恢复后的表）：
+   ```sh
+   runuser -u council -- /usr/lib/postgresql/18/bin/pg_restore \
+     --host=/var/run/postgresql --username=council --dbname=council_next \
+     --no-owner --no-privileges --single-transaction < /路径/council-xxx.dump
+   ```
 3. 写 `/etc/council-next/api.env`（模板 `infra/deploy/api.env.example`），装 Caddy，`site.env` 改成新地址。部署阶段先保持客户端的访问关闭。
 4. 使用 Node 24 在仓库根目录运行 `node scripts/rotate-restored-generation.ts`，通过 `DATABASE_URL` 显式指定刚恢复的数据库。脚本先执行兼容迁移，再切换恢复代际和清理旧快照。
 5. 用支持恢复的新版本打开网页或 iPhone，并同步一次。设备会完整暂存服务端快照，再一次性切换已确认记录和同步位置。打开「设置」查看恢复前的本机修改，可选择重新提交或采用恢复出的记录。如果网页升级时其他旧标签页仍打开，关闭旧标签页后重新打开新版网页。

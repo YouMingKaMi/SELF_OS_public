@@ -110,7 +110,7 @@ struct TreasuryScreen: View {
               NavigationLink { AssetScreen(assetId: asset.id) } label: {
                 AssetRow(
                   asset: asset, total: report.assets[asset.id], quote: studio.quotes[asset.text("quoteId")],
-                  unit: studio.unit(of: asset), wallets: report.assets[asset.id]?.byWallet.values.filter { $0 > 0 }.count ?? 0)
+                  unit: studio.unit(of: asset), wallets: report.assets[asset.id]?.byWallet.values.filter { $0 != 0 }.count ?? 0)
               }.buttonStyle(.row)
             }
           }
@@ -122,11 +122,11 @@ struct TreasuryScreen: View {
           NavigationLink { AccountScreen(walletId: wallet.id) } label: {
             TreasuryRow(
               title: wallet.title,
-              detail: assets.filter { (report.assets[$0.id]?.byWallet[wallet.id] ?? 0) > 0 }
+              detail: assets.filter { (report.assets[$0.id]?.byWallet[wallet.id] ?? 0) != 0 }
                 .map { $0.text("symbol").contains { $0.isLetter } ? $0.text("symbol") : $0.title }.joined(separator: " · ")
                 .ifEmpty("暂无持仓"),
               value: report.balances[wallet.id]?.value,
-              unit: studio.unit(of: assets.filter { (report.assets[$0.id]?.byWallet[wallet.id] ?? 0) > 0 }))
+              unit: studio.unit(of: assets.filter { (report.assets[$0.id]?.byWallet[wallet.id] ?? 0) != 0 }))
           }.buttonStyle(.row)
         }
         Button { sheet = .account(nil) } label: {
@@ -283,8 +283,8 @@ struct AssetScreen: View {
     let total = scoped.assets[assetId]
     let quote = asset.flatMap { studio.quotes[$0.text("quoteId")] }
     let wallets = studio.all("wallet")
-    let holders = (total?.byWallet ?? [:]).filter { $0.value > 0 }.sorted { $0.value > $1.value }
-    let others = wallets.filter { isAccount($0) && (total?.byWallet[$0.id] ?? 0) <= 0 }
+    let holders = (total?.byWallet ?? [:]).filter { $0.value != 0 }.sorted { $0.value > $1.value }
+    let others = wallets.filter { isAccount($0) && (total?.byWallet[$0.id] ?? 0) == 0 }
     List {
       Section {
         ValueHero(
@@ -302,7 +302,9 @@ struct AssetScreen: View {
       }
       Section {
         ForEach(holders, id: \.key) { walletId, quantity in
-          let part = (total?.quantity ?? 0) > 0 ? NSDecimalNumber(decimal: quantity / total!.quantity).doubleValue : 0
+          let part: Double? = (total?.quantity ?? 0) > 0 && quantity > 0
+            ? NSDecimalNumber(decimal: quantity / total!.quantity).doubleValue
+            : nil
           Button { sheet = .holding(walletId: walletId, assetId: assetId) } label: {
             VStack(alignment: .leading, spacing: 7) {
               HStack {
@@ -312,8 +314,8 @@ struct AssetScreen: View {
                   .font(.system(size: 15, weight: .semibold, design: .rounded))
                   .monospacedDigit().foregroundStyle(Ink.text)
               }
-              Meter(value: part, height: 3)
-              Text(Yuan.quantity(quantity) + " " + (asset?.text("symbol") ?? "") + String(format: " · %.1f%%", part * 100))
+              if let part { Meter(value: part, height: 3) }
+              Text(Yuan.quantity(quantity) + " " + (asset?.text("symbol") ?? "") + (part.map { String(format: " · %.1f%%", $0 * 100) } ?? ""))
                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
             }
           }.buttonStyle(.plain).cardRow()
@@ -369,7 +371,7 @@ struct AccountScreen: View {
     let wallet = studio.record(walletId, in: "wallet")
     let entries = studio.all("walletEntry").filter { $0.text("walletId") == walletId }
     let scoped = studio.treasuryReport(wallets: wallet.map { [$0] } ?? [], entries: entries)
-    let assets = studio.all("asset").filter { (scoped.assets[$0.id]?.byWallet[walletId] ?? 0) > 0 }
+    let assets = studio.all("asset").filter { (scoped.assets[$0.id]?.byWallet[walletId] ?? 0) != 0 }
     List {
       Section {
         ValueHero(title: wallet?.title ?? "账户", report: scoped, range: $range, unit: studio.unit(of: assets))

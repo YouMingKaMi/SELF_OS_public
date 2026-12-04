@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-time, idempotent server preparation (Debian 12, run as root). Installs nothing but
+# One-time, idempotent server preparation (Debian 12, run as root). Installs deployment tools,
 # PostgreSQL 18 (official PGDG packages) and a pinned Node.js (official tarball, checksum verified).
 set -eu
 NODE_VERSION=24.21.0
@@ -10,9 +10,10 @@ case "$machine" in
   *) echo "Unsupported architecture for Node.js: $machine" >&2; exit 1 ;;
 esac
 
+apt-get update
+apt-get install -y rsync curl xz-utils
 if [ ! -x /usr/lib/postgresql/18/bin/postgres ]; then
-  apt-get update
-  apt-get install -y postgresql-common rsync curl xz-utils
+  apt-get install -y postgresql-common
   /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
   apt-get install -y postgresql-18
 fi
