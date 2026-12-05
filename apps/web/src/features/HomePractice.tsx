@@ -1,8 +1,12 @@
-import React, { useState } from "react";
-import { put, type AnyEntity as Entity } from "../data/entities.ts";
-import { perform, str, today, usePreference } from "../ui/shared.tsx";
+import React, { useEffect, useState } from "react";
+import { isPomodoro } from "../../../../modules/practice/index.ts";
+import type { AnyEntity as Entity } from "../data/entities.ts";
+import { perform, str, usePreference } from "../ui/shared.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { Timer, controlSession } from "./PracticeTimer.tsx";
+import { PracticeTimerModePicker, Timer, controlSession, startPracticeSession } from "./PracticeTimer.tsx";
+import {
+  bindPracticeShortcut, hasMacPracticeShortcut, observePracticeShortcutBinding, practiceShortcutTarget, samePracticeTarget,
+} from "./mac-practice-shortcut.ts";
 import type { Navigate } from "../navigation.ts";
 
 export function HomePractice({
@@ -22,6 +26,17 @@ export function HomePractice({
   const [problemId, setProblem] = useState("");
   const [solutionId, setSolution] = useState("");
   const [saving, setSaving] = useState(false);
+  const [bound, setBound] = useState(practiceShortcutTarget);
+  useEffect(() => observePracticeShortcutBinding(() => setBound(practiceShortcutTarget())), []);
+  const target = domain ? {
+    domainId: domain.id,
+    ...(activityId ? { activityId } : {}),
+    ...(problemId ? { problemId } : {}),
+    ...(solutionId ? { solutionId } : {}),
+  } : null;
+  const selected = entities.find((e) => e.id === (solutionId || problemId || activityId));
+  const title = selected ? str(selected, "title", str(selected, "name")) : str(domain, "name");
+  const isBound = Boolean(bound && target && samePracticeTarget(bound, target));
   const activities = entities.filter(
     (e) =>
       e.type === "activity" &&
@@ -59,29 +74,10 @@ export function HomePractice({
     return names.join(" / ");
   }
   async function start() {
-    if (!domain || running || saving) return;
+    if (!target || running || saving) return;
     setSaving(true);
-    const selected = entities.find(
-      (e) => e.id === (solutionId || problemId || activityId),
-    );
-    const timestamp = new Date().toISOString();
     try {
-      await put("session", {
-        domainId: domain.id,
-        ...(activityId ? { activityId } : {}),
-        ...(problemId ? { problemId } : {}),
-        ...(solutionId ? { solutionId } : {}),
-        title: selected
-          ? str(selected, "title", str(selected, "name"))
-          : str(domain, "name"),
-        day: today(),
-        startedAt: timestamp,
-        runningSince: timestamp,
-        elapsedSeconds: 0,
-        segments: [],
-        status: "running",
-        manual: false,
-      });
+      await startPracticeSession(target, title);
     } finally {
       setSaving(false);
     }
@@ -90,7 +86,7 @@ export function HomePractice({
     <div className="home-session">
       <div className="session-label">
         <span className="status-dot" />
-        {running.data.status === "running" ? "正在推进" : "已暂停"}
+        {running.data.status === "paused" ? "已暂停" : isPomodoro(running) ? "番茄钟" : "正在推进"}
         <span>
           {str(
             entities.find((e) => e.id === running.data.domainId),
@@ -117,9 +113,9 @@ export function HomePractice({
         <button onClick={() => perform(controlSession(running, "finish"))}>
           结束
         </button>
-        <button onClick={() => perform(controlSession(running, "cancel"))}>
+        {!isPomodoro(running) && <button onClick={() => perform(controlSession(running, "cancel"))}>
           取消误触
-        </button>
+        </button>}
         <button className="muted" onClick={() => navigate("practice")}>
           记录进展
         </button>
@@ -205,6 +201,7 @@ export function HomePractice({
             </label>
           </div>
           <div className="form-actions">
+            <PracticeTimerModePicker />
             <button
               className="primary"
               disabled={saving}
@@ -216,6 +213,11 @@ export function HomePractice({
             <button className="muted" onClick={() => navigate("practice")}>
               完整推进台
             </button>
+            {hasMacPracticeShortcut() && target && (
+              <button className="muted" disabled={isBound} onClick={() => bindPracticeShortcut(target, str(domain, "name") || title)}>
+                {isBound ? "已绑定 ⌃⇧T" : "绑定 ⌃⇧T"}
+              </button>
+            )}
           </div>
         </>
       ) : (

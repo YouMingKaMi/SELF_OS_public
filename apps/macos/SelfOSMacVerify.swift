@@ -302,6 +302,99 @@ private func runWebKitAndWindowChecks(
     )
     check(controller.window.styleMask.contains(.fullSizeContentView), "window uses fullSizeContentView unified chrome")
     check(controller.window.toolbarStyle == .unifiedCompact, "window uses unifiedCompact toolbar style")
+    _ = evalJS(controller.webView, """
+        window.__selfOSPracticeShortcut = async () => {
+          window.__practicePresses = (window.__practicePresses || 0) + 1;
+          return [
+            {kind: "started", text: "开始计时 · 自动化"},
+            {kind: "paused", text: "已暂停 · 自动化 · 00:00:12"},
+            {kind: "resumed", text: "继续计时 · 自动化"}
+          ][window.__practicePresses - 1];
+        };
+        true;
+        """)
+    let priorKeyWindow = NSApp.keyWindow
+    controller.togglePracticeTimer()
+    let hint = { NSApp.windows.first { $0 is NSPanel && $0.isVisible && $0.ignoresMouseEvents } }
+    check(waitUntil { hint() != nil }, "WKWebView async acknowledgement shows a mouse-transparent hint")
+    check(hint()?.styleMask.contains(.nonactivatingPanel) == true, "practice hint does not activate app")
+    check(NSApp.keyWindow === priorKeyWindow, "practice hint preserves the key window")
+    check(evalJS(controller.webView, "window.__practicePresses") as? Int == 1, "one invocation per action")
+    let visibleHintLabels: () -> [String] = {
+        func collect(_ view: NSView?) -> [String] {
+            guard let view else { return [] }
+            let own = (view as? NSTextField).map { [$0.stringValue] } ?? []
+            return own + view.subviews.flatMap { collect($0) }
+        }
+        return collect(hint()?.contentView)
+    }
+    check(waitUntil { visibleHintLabels() == ["开始计时", "自动化"] }, "start acknowledgement renders action and domain")
+    controller.togglePracticeTimer()
+    check(waitUntil { visibleHintLabels() == ["已暂停", "自动化 · 00:00:12"] }, "pause acknowledgement renders domain and elapsed time")
+    controller.togglePracticeTimer()
+    check(waitUntil { visibleHintLabels() == ["继续计时", "自动化"] }, "resume acknowledgement renders action and domain")
+    check(waitUntil(timeout: 3) { hint() == nil }, "practice hint dismisses itself")
+    let completion = {
+        NSApp.windows.first { $0.isVisible && $0.title == "番茄钟完成 · 已记录 25 分钟" }
+    }
+    _ = evalJS(controller.webView, """
+        window.addEventListener("selfos-pomodoro-deadline", () => { window.__nativeDeadlineFired = true; });
+        window.__alarm = {sessionID: "native-fixture", deadline: Date.now() + 250, sound: false};
+        window.webkit.messageHandlers.selfOSPractice.postMessage({kind: "pomodoroSchedule", alarm: window.__alarm});
+        true;
+        """)
+    check(waitUntil { completion() != nil }, "native deadline presents the hint without a web completion")
+    check(waitUntil { evalJS(controller.webView, "window.__nativeDeadlineFired === true") as? Bool == true },
+          "native deadline also asks the web store to reconcile")
+    check(completion()?.collectionBehavior.contains(.canJoinAllSpaces) == true &&
+          completion()?.collectionBehavior.contains(.canJoinAllApplications) == true &&
+          completion()?.collectionBehavior.contains(.fullScreenAuxiliary) == true,
+          "completion participates in other spaces and fullscreen applications")
+    check(completion()?.ignoresMouseEvents == false, "completion is clickable")
+    check(NSApp.keyWindow === priorKeyWindow, "completion does not take keyboard focus")
+    sleepRunLoop(2)
+    check(completion() != nil, "completion remains after regular hints would have disappeared")
+    func closeButton(_ view: NSView?) -> NSButton? {
+        guard let view else { return nil }
+        if let button = view as? NSButton, button.accessibilityLabel() == "关闭番茄钟提醒" { return button }
+        return view.subviews.lazy.compactMap(closeButton).first
+    }
+    if let button = closeButton(completion()?.contentView) {
+        button.performClick(nil)
+    } else {
+        check(false, "completion exposes a close button")
+    }
+    check(waitUntil { completion() == nil }, "clicking the completion dismisses it")
+    _ = evalJS(controller.webView, """
+        window.webkit.messageHandlers.selfOSPractice.postMessage({kind: "pomodoroExpired", ...window.__alarm});
+        true;
+        """)
+    sleepRunLoop(0.25)
+    check(completion() == nil, "late web acknowledgement does not repeat a dismissed native completion")
+    _ = evalJS(controller.webView, """
+        window.webkit.messageHandlers.selfOSPractice.postMessage({
+          kind: "pomodoroSchedule", alarm: {sessionID: "paused-fixture", deadline: Date.now() + 350, sound: false}
+        });
+        window.webkit.messageHandlers.selfOSPractice.postMessage({kind: "pomodoroSchedule", alarm: null});
+        true;
+        """)
+    sleepRunLoop(0.6)
+    check(completion() == nil, "clearing a paused countdown cancels its native alarm")
+    final class TestAlarm: PracticeAlarmPlayer {
+        var numberOfLoops = 0
+        var playing = false
+        func play() -> Bool { playing = true; return true }
+        func stop() { playing = false }
+    }
+    let alarm = TestAlarm()
+    let controls = MacPracticeControls(loadAlarm: { alarm }) {}
+    controls.showCompletion(sound: true)
+    check(alarm.playing && alarm.numberOfLoops == -1, "with sound selected, the alarm loops")
+    closeButton(completion()?.contentView)?.performClick(nil)
+    check(!alarm.playing && completion() == nil, "clicking stops the alarm and closes the window")
+    controls.showCompletion(sound: false)
+    check(!alarm.playing && completion() != nil, "silent mode still displays the completion")
+    controls.dismissCompletion()
     let fsOptions = controller.window(controller.window, willUseFullScreenPresentationOptions: [.fullScreen])
     check(
         fsOptions.contains(.fullScreen) && fsOptions.contains(.autoHideMenuBar) && fsOptions.contains(.autoHideToolbar),

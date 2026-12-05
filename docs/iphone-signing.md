@@ -19,7 +19,7 @@
 3. 如果 Xcode 提示需要设置签名，在 **Xcode → Settings → Accounts** 登录原来的 Apple 账号。在项目的 **Signing & Capabilities** 中，给 `CouncilStudio` 和 `CouncilWidgets` 都选同一个 **Personal Team**，勾选 **Automatically manage signing**。保留原有 App 标识。
 4. 按 **⌘R**。Xcode 会构建并覆盖安装。等待 SELF OS 在 iPhone 上打开。
 
-构建前核对工程版本与手机上的版本。当前正式工程版本为 0.3.14 (20)。续签时优先使用上面的 Mac 专用入口。
+构建前核对工程版本与手机上的版本。当前正式工程、已装 iPhone 版本与专用续签基线都是 0.3.29 (35)。续签时优先使用上面的 Mac 专用入口。
 
 以后如果 Xcode 仍保留签名设置，连接并解锁手机后，打开工程直接按 **⌘R** 即可。
 

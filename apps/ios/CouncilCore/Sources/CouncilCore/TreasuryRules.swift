@@ -125,7 +125,7 @@ public enum TreasuryRules {
       return row.updatedAt >= current.updatedAt ? row : current
     })
     let rows = (Array(uniqueEntries.values) + prices).compactMap { row -> (record: Record, at: Date)? in
-      guard !row.deleted, let at = instant(row.text("at")),
+      guard !row.deleted, !TreasuryCostRules.isCostOnlyEntry(row), let at = instant(row.text("at")),
             last.map({ at <= $0 }) ?? true, before.map({ at < $0 }) ?? true else { return nil }
       let asset = row.text("assetId")
       if row.type == "assetPrice" {

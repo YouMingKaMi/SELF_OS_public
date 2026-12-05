@@ -88,6 +88,30 @@ test("tasks: a discarded task must be reopened before it can be completed", asyn
     (await c.update(reopened, { status: "completed" })).data.completedAt,
   );
 });
+test("practice: an older client cannot overrun or discard a running Pomodoro", async () => {
+  const c = setup();
+  const domain = await c.create("domain", { name: "A" });
+  const startedAt = "2026-12-05T12:00:00.000Z";
+  const data = {
+    domainId: domain.id, title: "Run", day: "2026-12-05", startedAt,
+  };
+  const start = () => c.create("session", { ...data, runningSince: startedAt, status: "running", timerMode: "pomodoro" });
+  const late = await c.update(await start(), {
+    ...data, status: "paused", elapsedSeconds: 3600,
+    segments: [startedAt + "/2026-12-05T13:00:00.000Z"],
+  });
+  assert.equal(late.data.timerMode, "pomodoro");
+  assert.equal(late.data.status, "finished");
+  assert.equal(late.data.elapsedSeconds, 1500);
+  assert.equal(late.data.endedAt, "2026-12-05T12:25:00.000Z");
+  assert.deepEqual(late.data.segments, [startedAt + "/" + late.data.endedAt]);
+  const early = await c.update(await start(), {
+    ...data, status: "cancelled", endedAt: "2026-12-05T12:02:00.000Z",
+  });
+  assert.equal(early.data.status, "finished");
+  assert.equal(early.data.elapsedSeconds, 120);
+});
+
 test("practice: records sit on one consistent branch and solutions form a tree", async () => {
   const c = setup();
   const a = await c.create("domain", { name: "A" }),

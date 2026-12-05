@@ -3,13 +3,13 @@ import { formatDecimal, parseDecimal } from "../../modules/treasury/index.ts";
 export type ExchangeHolding = { symbol: string; quantity: string };
 
 const exchangeDecimals = 36n;
-const exchangeScale = 10n ** exchangeDecimals;
+export const exchangeScale = 10n ** exchangeDecimals;
 const usdStablecoins = new Set(["USD", "USDT", "USDC", "FDUSD", "USDE", "DAI", "PYUSD", "TUSD", "USDP", "BUSD"]);
 const contractDecimals = 12;
 const roundingUnit = 10n ** (exchangeDecimals - BigInt(contractDecimals));
 const exchangeDecimal = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?)0*(\d{1,9}))?$/;
 
-function parseExchangeDecimal(value: unknown): bigint | null {
+export function parseExchangeDecimal(value: unknown): bigint | null {
   const match = typeof value === "string" ? exchangeDecimal.exec(value.trim()) : null;
   if (!match) return null;
   const [, sign, integer, fraction = "", exponentSign = "", exponentDigits = "0"] = match;

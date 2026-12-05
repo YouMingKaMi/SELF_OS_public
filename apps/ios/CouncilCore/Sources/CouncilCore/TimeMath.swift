@@ -8,6 +8,24 @@ public struct TimeSummary: Sendable {
   public var totalSeconds: Double { daily.values.reduce(0, +) }
 }
 public enum TimeMath {
+  public static let pomodoroSeconds: Double = 25 * 60
+
+  public static func isPomodoro(_ session: Record) -> Bool {
+    session.text("timerMode") == "pomodoro" && !session.flag("manual")
+  }
+
+  public static func pomodoroDeadline(_ session: Record) -> Date? {
+    guard isPomodoro(session), session.text("status") == "running",
+      let start = instant(session.text("runningSince")) else { return nil }
+    let remaining = max(0, pomodoroSeconds - recordedSeconds(session))
+    return start.addingTimeInterval((remaining * 1000).rounded() / 1000)
+  }
+
+  private static func recordedSeconds(_ session: Record) -> Double {
+    let elapsed = session.number("elapsedSeconds")
+    return elapsed.isFinite ? max(0, elapsed) : 0
+  }
+
   struct Interval {
     var start: Date
     var end: Date
@@ -16,25 +34,37 @@ public enum TimeMath {
     -> (ranges: [Interval], total: Double, manual: Double, unlocated: Double)
   {
     if session.text("status") == "cancelled" { return ([], 0, 0, 0) }
-    let elapsed = session.number("elapsedSeconds")
-    let recorded = elapsed.isFinite ? max(0, elapsed) : 0
+    let recorded = recordedSeconds(session)
     if session.flag("manual") { return ([], recorded, recorded, 0) }
 
-    var ranges = (session.data["segments"]?.strings ?? []).compactMap { segment -> Interval? in
+    let limit = isPomodoro(session) ? pomodoroSeconds : .infinity
+    var ranges: [Interval] = []
+    var closed = 0.0
+    for segment in session.data["segments"]?.strings ?? [] {
+      if closed >= limit { break }
       let parts = segment.split(separator: "/")
       guard parts.count == 2, let start = instant(String(parts[0])),
-        let end = instant(String(parts[1])), end > start else { return nil }
-      return Interval(start: start, end: end)
+        let end = instant(String(parts[1])), end > start else { continue }
+      let available = limit - closed
+      let cappedEnd = available.isFinite ? min(end, start.addingTimeInterval((available * 1000).rounded() / 1000)) : end
+      ranges.append(Interval(start: start, end: cappedEnd))
+      closed += cappedEnd.timeIntervalSince(start)
     }
-    let closed = ranges.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
-    let remainder = recorded - closed
+    let remainder = min(recorded, limit) - closed
     let unlocated = remainder > 0.001 ? remainder : 0
     var running = 0.0
-    if session.text("status") == "running", let start = instant(session.text("runningSince")), now > start {
-      ranges.append(Interval(start: start, end: now))
-      running = now.timeIntervalSince(start)
+    if session.text("status") == "running", let start = instant(session.text("runningSince")) {
+      var end = now
+      if let deadline = pomodoroDeadline(session) {
+        let available = max(0, limit - closed - unlocated)
+        end = min(end, deadline, start.addingTimeInterval((available * 1000).rounded() / 1000))
+      }
+      if end > start {
+        ranges.append(Interval(start: start, end: end))
+        running = end.timeIntervalSince(start)
+      }
     }
-    return (ranges, closed + unlocated + running, 0, unlocated)
+    return (ranges, min(limit, closed + unlocated + running), 0, unlocated)
   }
   private static let iso = Date.ISO8601FormatStyle.iso8601
   private static let fractionalISO = iso.time(includingFractionalSeconds: true)

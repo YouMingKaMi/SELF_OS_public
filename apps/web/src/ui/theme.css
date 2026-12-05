@@ -1212,6 +1212,31 @@ button.row-main:hover strong {
 }
 
 /* Feedback */
+.pomodoro-notice {
+  position: fixed;
+  inset: 12px 0 auto;
+  z-index: 1000;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.pomodoro-notice button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 9px 27px;
+  border: 1px solid var(--line-3);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-2) 88%, transparent);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 26%);
+  color: var(--text);
+  pointer-events: auto;
+}
+.pomodoro-notice span {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
 .toast {
   position: fixed;
   left: 50%;

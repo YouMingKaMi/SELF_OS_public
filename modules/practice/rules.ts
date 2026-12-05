@@ -1,5 +1,6 @@
 import type { Rules } from "../kernel/index.ts";
 import type { AnyEntity } from "../../packages/contracts/entities.ts";
+import { isPomodoro, pomodoroDeadline, pomodoroSeconds, sessionElapsedSeconds } from "./domain/time.ts";
 
 type Placement = {
   domainId?: string;
@@ -75,7 +76,31 @@ export const rules: Rules = {
   },
   // The contract's focusId ref is resolved by the sync kernel to a live, same-owner focus.
   // A focus may change placement without rewriting historical practice records.
-  session: placed,
+  session: {
+    ...placed,
+    prepare({ data, current, occurredAt }) {
+      if (!current || !isPomodoro(current) ||
+          !["paused", "finished", "cancelled"].includes(data.status) ||
+          !["running", "paused"].includes(current.data.status)) return data;
+      // An older client can still pause or cancel an active countdown without knowing its mode.
+      const deadline = pomodoroDeadline(current);
+      const lastSegment = data.segments?.at(-1)?.split("/");
+      const stopped = Date.parse(data.endedAt ?? (
+        lastSegment?.[0] === current.data.runningSince ? lastSegment?.[1] ?? occurredAt : occurredAt
+      ));
+      if (!Number.isFinite(stopped)) return data;
+      const expired = deadline !== undefined && deadline <= stopped;
+      if (!expired && data.status !== "cancelled") return data;
+      const start = current.data.runningSince;
+      const end = new Date(expired ? deadline : stopped).toISOString();
+      const segments = [...(current.data.segments ?? [])];
+      if (start && Date.parse(start) < Date.parse(end)) segments.push(start + "/" + end);
+      return {
+        ...data, segments, status: "finished", endedAt: end, runningSince: undefined,
+        elapsedSeconds: expired ? pomodoroSeconds : sessionElapsedSeconds(current, stopped),
+      };
+    },
+  },
   progress: placed,
   solution: {
     /** A parent must be a live solution of the same problem, and the tree must stay a tree. */

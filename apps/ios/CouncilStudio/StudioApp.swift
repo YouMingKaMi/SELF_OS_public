@@ -30,6 +30,32 @@ import UIKit
         .task { await studio.listen() }
         .task(id: midnightSchedule) { await followBusinessDay() }
         .task(id: studio.revision("importantDay")) { await studio.scheduleReminders() }
+        .task(id: studio.revision("session") + String(describing: phase)) {
+          await studio.followPomodoroDeadline()
+        }
+        .overlay(alignment: .top) {
+          if studio.pomodoroNotice {
+            Button {
+              studio.pomodoroNotice = false
+            } label: {
+              VStack(spacing: 2) {
+                Text("番茄钟完成").font(.subheadline.weight(.semibold))
+                Text("已记录 25 分钟").font(.caption).foregroundStyle(.secondary)
+              }
+              .padding(.horizontal, 22)
+              .padding(.vertical, 8)
+              .background(.regularMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("轻点关闭")
+            .task {
+              do {
+                try await Task.sleep(for: .seconds(20))
+                studio.pomodoroNotice = false
+              } catch {}
+            }
+          }
+        }
         .onChange(of: phase) { _, value in
           if value == .active {
             rescheduleBusinessDay()

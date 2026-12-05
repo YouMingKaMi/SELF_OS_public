@@ -73,6 +73,7 @@ swiftc \
   -framework WebKit \
   "$SRC_DIR/SelfOSMacCore.swift" \
   "$SRC_DIR/SelfOSMacApp.swift" \
+  "$SRC_DIR/SelfOSMacPractice.swift" \
   -o "$MACOS_DIR/SelfOSMac"
 
 codesign --force --deep --sign - "$APP_BUNDLE"

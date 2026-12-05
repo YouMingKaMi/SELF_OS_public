@@ -2,7 +2,8 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { compose } from "../../services/api/compose.ts";
-import { buildApp, deviceAuth } from "../../services/api/app.ts";
+import { buildApp, deviceAuth, sessionCookie } from "../../services/api/app.ts";
+import type { Changes, Command } from "../../packages/contracts/entities.ts";
 import { weChatPayStatusPath } from "../../packages/contracts/wechat-pay-status.ts";
 import {
   migrate,
@@ -50,6 +51,63 @@ test("migrations are recorded once and the live database matches the entity sche
         type === "timestamptz" ? "timestamp with time zone" : type,
       );
     }
+});
+
+test("one Pomodoro follows paired Web, Mac, iPhone and Android clients", async (t) => {
+  const account = owner("pomodoro");
+  const app = buildApp(sync, deviceAuth(identity), { identity });
+  t.after(() => app.close());
+  async function headers(name: string, kind: "web" | "phone") {
+    const { code } = await identity.createPairing({ owner: account, name, kind });
+    const paired = await identity.pair(code);
+    assert.ok(paired);
+    return kind === "web"
+      ? { cookie: sessionCookie + "=" + paired.credential, "x-council-request": "1" }
+      : { authorization: "Bearer " + paired.credential };
+  }
+  const web = await headers("Web", "web");
+  const mac = await headers("Mac", "web");
+  const phone = await headers("iPhone", "phone");
+  const android = await headers("Android", "web");
+  const domain = await client(sync, account).create("domain", { name: "Pomodoro fixture" });
+  const id = randomUUID();
+  const start = "2026-12-05T12:00:00.000Z";
+  const end = "2026-12-05T12:25:00.000Z";
+  const command: Command = {
+    operationId: randomUUID(), entityType: "session", entityId: id, action: "put", baseVersion: 0,
+    occurredAt: start, data: {
+      title: "Same session", day: "2026-12-05", domainId: domain.id, timerMode: "pomodoro",
+      startedAt: start, runningSince: start, elapsedSeconds: 0, segments: [], manual: false, status: "running",
+    },
+  };
+  const post = (headers: Record<string, string | undefined>, payload: Command) =>
+    app.inject({ method: "POST", url: "/v1/commands", headers, payload });
+  async function read(headers: Record<string, string | undefined>) {
+    const response = await app.inject({ url: "/v1/changes?cursor=0", headers });
+    assert.equal(response.statusCode, 200);
+    return response.json<Changes>().changes.filter(({ entity }) => entity.type === "session").map(({ entity }) => entity);
+  }
+  const created = await post(web, command);
+  assert.equal(created.statusCode, 200);
+  assert.equal(created.json().outcome, "accepted");
+  const original = (await read(phone))[0];
+  assert.equal(original?.data.timerMode, "pomodoro");
+  assert.equal(original?.data.runningSince, start);
+  const finish: Command = {
+    ...command, operationId: randomUUID(), baseVersion: original.version, action: "patch", occurredAt: end,
+    data: { status: "finished", endedAt: end, runningSince: null, elapsedSeconds: 1500, segments: [start + "/" + end] },
+  };
+  const finished = await post(phone, finish);
+  assert.equal(finished.json().outcome, "accepted");
+  assert.equal((await post(phone, finish)).json().revision, finished.json().revision);
+  for (const device of [web, mac, phone, android]) {
+    const sessions = await read(device);
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].id, id);
+    assert.equal(sessions[0].data.timerMode, "pomodoro");
+    assert.equal(sessions[0].data.elapsedSeconds, 1500);
+    assert.equal(sessions[0].data.endedAt, end);
+  }
 });
 
 test("WeChat Pay health follows the reporting CLI through revocation and re-pairing", async (t) => {

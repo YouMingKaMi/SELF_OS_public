@@ -7,6 +7,11 @@
  */
 type Row = { id: string; updatedAt: string; version?: number; deleted?: boolean; data: Record<string, unknown> };
 export const SCALE = 1_000_000_000_000n; // 12 fraction digits, the contract's decimal precision
+export function isCostOnlyEntry(entry: { data: Record<string, unknown> }): boolean {
+  const { mode, quantity, costKind, costSourceId } = entry.data;
+  return mode === "delta" && quantity === "0" && Boolean(costKind || costSourceId);
+}
+
 const VALUE_SCALE = SCALE ** 3n; // quantity × unit price × exchange rate
 const text = (row: Row, key: string) => {
   const value = row.data[key];
@@ -170,7 +175,7 @@ export function treasury(input: {
   }
   const rows = [
     ...Array.from(entries.values()).filter((row) => {
-      if (row.deleted) return false;
+      if (row.deleted || isCostOnlyEntry(row)) return false;
       const wallet = text(row, "walletId");
       const asset = text(row, "assetId");
       return asset ? walletIds.has(wallet) && held.has(asset) : plain.has(wallet);

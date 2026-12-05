@@ -1974,6 +1974,99 @@
               ]
             },
             "maxItems": 200
+          },
+          "costTrackedSymbols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            },
+            "maxItems": 200
+          },
+          "costUnverifiedSymbols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            },
+            "maxItems": 200
+          },
+          "costEvents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "quantity": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^okx:recurring:[A-Za-z0-9_.-]{1,32}:[0-9]+:[0-9]+$",
+                  "maxLength": 120
+                },
+                "amount": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                }
+              },
+              "required": [
+                "symbol",
+                "at",
+                "quantity",
+                "sourceId",
+                "amount"
+              ]
+            }
+          },
+          "earnYields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "quantity": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^okx:earn:[A-Za-z0-9_.-]{1,32}:[A-Z0-9]{1,32}:[0-9]+$",
+                  "maxLength": 120
+                }
+              },
+              "required": [
+                "symbol",
+                "at",
+                "quantity",
+                "sourceId"
+              ]
+            }
           }
         },
         "required": [],
@@ -2174,6 +2267,72 @@
                 "previous",
                 "requested",
                 "reason"
+              ]
+            }
+          },
+          "costReconciliation": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "assetId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "costBasisAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "enum": [
+                    "none",
+                    "reconciled",
+                    "unreconciled"
+                  ]
+                },
+                "averageCost": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "coveredQuantity": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                },
+                "actualQuantity": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                },
+                "walletQuantity": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                },
+                "unreconciledDelta": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$"
+                }
+              },
+              "required": [
+                "symbol",
+                "status",
+                "averageCost",
+                "coveredQuantity",
+                "actualQuantity",
+                "walletQuantity",
+                "unreconciledDelta"
               ]
             }
           },
@@ -3385,6 +3544,11 @@
             "type": "string",
             "format": "date-time"
           },
+          "timerMode": {
+            "enum": [
+              "pomodoro"
+            ]
+          },
           "status": {
             "enum": [
               "running",
@@ -4245,6 +4409,18 @@
             "type": "string",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
           },
+          "costBasisAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "costBasisQuantity": {
+            "type": "string",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
+          "costBasisAmount": {
+            "type": "string",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
           "order": {
             "type": "number",
             "minimum": 0,
@@ -4323,6 +4499,25 @@
           "exchangeRate": {
             "type": "string",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
+          "costKind": {
+            "enum": [
+              "buy",
+              "sell",
+              "yield"
+            ]
+          },
+          "costQuantity": {
+            "type": "string",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
+          "costAmount": {
+            "type": "string",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
+          "costSourceId": {
+            "type": "string",
+            "maxLength": 120
           }
         }
       },

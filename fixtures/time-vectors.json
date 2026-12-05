@@ -65,6 +65,18 @@
     "unlocatedSeconds": 600
   },
   {
+    "name": "pomodoro paused gap and time after its deadline never count across business midnight",
+    "now": "2026-11-07T02:00:00Z",
+    "sessions": [
+      { "status": "running", "timerMode": "pomodoro", "elapsedSeconds": 300,
+        "runningSince": "2026-11-06T15:58:00.500Z",
+        "segments": ["2026-11-06T15:05:00Z/2026-11-06T15:10:00Z"] }
+    ],
+    "daily": { "2026-11-06": 419.5, "2026-11-07": 1080.5 },
+    "overlapSeconds": 0,
+    "manualSeconds": 0
+  },
+  {
     "name": "explicit intervals before the Unix epoch merge without including unrelated time",
     "now": "1965-01-02T00:00:00Z",
     "sessions": [

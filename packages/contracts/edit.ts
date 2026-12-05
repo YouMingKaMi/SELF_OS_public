@@ -1,10 +1,12 @@
 import type { Data, Value } from "./entities.ts";
 
 const legacyOptionalFields: Readonly<Record<string, readonly string[]>> = {
+  asset: ["costBasisAt", "costBasisQuantity", "costBasisAmount"],
+  walletEntry: ["costKind", "costQuantity", "costAmount", "costSourceId"],
   domain: ["goal"],
   problem: ["note"],
   document: ["tags"],
-  session: ["eventId", "focusId"],
+  session: ["eventId", "focusId", "timerMode"],
   progress: ["eventId", "focusId"],
   task: ["focusId", "scheduleDuration"],
   achievement: ["autoSource", "sourceHabitId", "sourceFocusId"],

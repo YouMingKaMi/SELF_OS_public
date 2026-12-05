@@ -83,6 +83,12 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
     private var activeDownloads: [ObjectIdentifier: (download: WKDownload, staged: StagedExport)] = [:]
     private var pendingSaveQueue: [StagedExport] = []
     private var isPresentingSavePanel = false
+    lazy var practiceControls = MacPracticeControls(onPomodoroDeadline: { [weak self] in
+        guard let self, let appOrigin = self.appOrigin, let url = self.webView.url,
+              OriginKey(url: url) == appOrigin else { return }
+        self.webView.evaluateJavaScript("window.dispatchEvent(new Event('selfos-pomodoro-deadline'));")
+    }) { [weak self] in self?.togglePracticeTimer() }
+    private var isInvokingPracticeShortcut = false
 
     init(
         websiteDataStore: WKWebsiteDataStore? = nil,
@@ -136,7 +142,11 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
         self.exportStaging = try? ExportStagingManager(baseRootDir: exportBaseRootDir)
         super.init()
 
-        let shellMarkerJS = "document.documentElement.setAttribute('data-shell', 'macos');"
+        let shellMarkerJS = """
+        document.documentElement.setAttribute('data-shell', 'macos');
+        document.documentElement.setAttribute('data-pomodoro-alarm', 'native');
+        document.documentElement.setAttribute('data-pomodoro-scheduler', 'native');
+        """
         config.userContentController.addUserScript(
             WKUserScript(source: shellMarkerJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
@@ -170,6 +180,7 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
         let weakSelf = WeakScriptHandler(self)
         config.userContentController.add(weakSelf, name: "selfOSTheme")
         config.userContentController.add(weakSelf, name: "selfOSShell")
+        config.userContentController.add(weakSelf, name: "selfOSPractice")
         config.userContentController.addUserScript(
             WKUserScript(source: shellBridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
@@ -281,6 +292,31 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
         webView.evaluateJavaScript("window.dispatchEvent(new Event('selfos-toggle-sidebar'));", completionHandler: nil)
     }
 
+    @objc func togglePracticeTimer() {
+        guard !isInvokingPracticeShortcut else { return }
+        guard let appOrigin, let url = webView.url, OriginKey(url: url) == appOrigin, !webView.isLoading else {
+            practiceControls.show(kind: "blocked", text: "SELF OS 尚未准备好，请稍候")
+            return
+        }
+        isInvokingPracticeShortcut = true
+        webView.callAsyncJavaScript(
+            "return window.__selfOSPracticeShortcut ? await window.__selfOSPracticeShortcut() : null;",
+            arguments: [:], in: nil, in: .page
+        ) { [weak self] result in
+            guard let self else { return }
+            self.isInvokingPracticeShortcut = false
+            guard self.appOrigin == appOrigin, let url = self.webView.url,
+                  OriginKey(url: url) == appOrigin else { return }
+            guard case .success(let value) = result,
+                  let feedback = value as? [String: String],
+                  let kind = feedback["kind"], let text = feedback["text"] else {
+                self.practiceControls.show(kind: "blocked", text: "推进快捷键尚未就绪，请重新载入 SELF OS")
+                return
+            }
+            if kind != "completed" { self.practiceControls.show(kind: kind, text: text) }
+        }
+    }
+
     private func syncFullScreenState(_ isFullScreen: Bool) {
         webView.evaluateJavaScript(
             "document.documentElement.setAttribute('data-fullscreen', '\(isFullScreen ? "true" : "false")');",
@@ -363,10 +399,40 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
               let senderOrigin = OriginKey(securityOrigin: message.frameInfo.securityOrigin),
-              senderOrigin == appOrigin,
-              let action = message.body as? String
+              senderOrigin == appOrigin
         else { return }
 
+        if message.name == "selfOSPractice" {
+            if let status = message.body as? String, let state = MacPracticeControls.State(rawValue: status) {
+                practiceControls.setState(state)
+            } else if let feedback = message.body as? [String: Any] {
+                switch feedback["kind"] as? String {
+                case "bound":
+                    if let text = feedback["text"] as? String {
+                        practiceControls.show(kind: "bound", text: text)
+                    }
+                case "completed":
+                    if let sound = feedback["sound"] as? Bool { practiceControls.showCompletion(sound: sound) }
+                case "pomodoroSchedule":
+                    if feedback["alarm"] is NSNull {
+                        practiceControls.setPomodoroAlarm(nil)
+                    } else if let alarm = feedback["alarm"] as? [String: Any],
+                              let deadline = MacPracticeControls.PomodoroAlarm(message: alarm) {
+                        practiceControls.setPomodoroAlarm(deadline)
+                    }
+                case "pomodoroExpired":
+                    if let deadline = MacPracticeControls.PomodoroAlarm(message: feedback) {
+                        practiceControls.completePomodoro(deadline)
+                    }
+                case "dismissCompleted":
+                    practiceControls.dismissCompletion()
+                default:
+                    break
+                }
+            }
+            return
+        }
+        guard let action = message.body as? String else { return }
         switch message.name {
         case "selfOSTheme":
             applyTheme(action)
@@ -765,6 +831,7 @@ final class SelfOSAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = SelfOSWindowController()
         installController(controller)
+        controller.practiceControls.install()
         controller.showAndLoadIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -781,6 +848,7 @@ final class SelfOSAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        mainController?.practiceControls.uninstall()
         mainController?.cleanupTemporaryDownloads()
     }
 
@@ -828,6 +896,9 @@ final class SelfOSAppDelegate: NSObject, NSApplicationDelegate {
         toggleSide.keyEquivalentModifierMask = [.command, .shift]
         toggleSide.target = controller
         viewMenu.addItem(toggleSide)
+        let timer = NSMenuItem(title: "开始、暂停或继续推进计时", action: #selector(SelfOSWindowController.togglePracticeTimer), keyEquivalent: "")
+        timer.target = controller
+        viewMenu.addItem(timer)
         viewMenu.addItem(.separator())
         let reload = NSMenuItem(title: "重新加载页面", action: #selector(SelfOSWindowController.reloadPage), keyEquivalent: "r")
         reload.target = controller

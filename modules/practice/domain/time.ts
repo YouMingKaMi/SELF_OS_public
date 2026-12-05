@@ -1,6 +1,25 @@
 /** Time intervals use explicit ISO instants; the caller supplies now and business timezone. */
 export type Interval = { start: number; end: number };
 export type TimeSession = { id: string; data: Record<string, unknown> };
+export const pomodoroSeconds = 25 * 60;
+
+export function isPomodoro(session: TimeSession) {
+  return session.data.timerMode === "pomodoro" && !session.data.manual;
+}
+
+export function pomodoroDeadline(session: TimeSession) {
+  const d = session.data;
+  if (!isPomodoro(session) || d.status !== "running" || typeof d.runningSince !== "string") return;
+  const start = Date.parse(d.runningSince);
+  if (!Number.isFinite(start)) return;
+  return start + Math.round(Math.max(0, pomodoroSeconds - recordedSeconds(d)) * 1000);
+}
+
+function recordedSeconds(data: TimeSession["data"]) {
+  const elapsed = Number(data.elapsedSeconds);
+  return Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+}
+
 export function unionSeconds(intervals: Interval[]): number {
   const sorted = intervals
     .filter(
@@ -21,32 +40,35 @@ export function unionSeconds(intervals: Interval[]): number {
 function sessionTime(session: TimeSession, now: number) {
   const d = session.data;
   const ranges: Interval[] = [];
-  const elapsed = Number(d.elapsedSeconds);
-  const recorded = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+  const recorded = recordedSeconds(d);
   if (d.status === "cancelled")
     return { ranges, total: 0, manual: 0, unlocated: 0 };
   if (d.manual)
     return { ranges, total: recorded, manual: recorded, unlocated: 0 };
+  const limit = isPomodoro(session) ? pomodoroSeconds : Infinity;
+  let closed = 0;
   for (const segment of (d.segments as string[]) ?? []) {
     const [start, end] = segment.split("/").map(Date.parse);
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start)
-      ranges.push({ start, end });
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start && closed < limit) {
+      const cappedEnd = Math.min(end, start + Math.round((limit - closed) * 1000));
+      ranges.push({ start, end: cappedEnd });
+      closed += (cappedEnd - start) / 1000;
+    }
   }
   // Old sessions can have frozen duration without corresponding closed segments.
   // Keep that remainder on the recorded business day without inventing a time interval.
-  const closed =
-    ranges.reduce((sum, range) => sum + (range.end - range.start), 0) / 1000;
-  const remainder = recorded - closed;
+  const remainder = Math.min(recorded, limit) - closed;
   const unlocated = remainder > 0.001 ? remainder : 0;
   let running = 0;
   if (d.status === "running" && typeof d.runningSince === "string") {
     const start = Date.parse(d.runningSince);
-    if (Number.isFinite(start) && Number.isFinite(now) && now > start) {
-      ranges.push({ start, end: now });
-      running = (now - start) / 1000;
+    const end = Math.min(now, pomodoroDeadline(session) ?? Infinity, start + Math.round((limit - closed - unlocated) * 1000));
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      ranges.push({ start, end });
+      running = (end - start) / 1000;
     }
   }
-  return { ranges, total: closed + unlocated + running, manual: 0, unlocated };
+  return { ranges, total: Math.min(limit, closed + unlocated + running), manual: 0, unlocated };
 }
 export function intervalsFor(session: TimeSession, now: number): Interval[] {
   return sessionTime(session, now).ranges;

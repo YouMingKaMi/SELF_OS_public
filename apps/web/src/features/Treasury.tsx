@@ -1,11 +1,38 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "./treasury.css";
-import { useEntities, put, putKey, remove, type AnyEntity as Entity } from "../data/entities.ts";
+import { useEntities, put, putKey, remove, saveEdit, type AnyEntity as Entity, type Data } from "../data/entities.ts";
 import { useQuotes, searchQuotes, fetchQuotes } from "../data/quotes.ts";
 import { Heading, Panel, Empty, RecordForm, Stats, Chart, str, perform } from "../ui/shared.tsx";
 import { useMobileDetail } from "../ui/mobile-detail.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import { money } from "./finance-model.ts";
-import { treasury, treasuryTrend, formatDecimal, holdingValueCents } from "../../../../modules/treasury/index.ts";
+import {
+  treasury,
+  treasuryTrend,
+  treasuryCosts,
+  isCostOnlyEntry,
+  parseDecimal,
+  formatDecimal,
+  holdingValueCents,
+  type TreasuryCost,
+} from "../../../../modules/treasury/index.ts";
+import {
+  buildCostHistory,
+  costCurrencyOf,
+  costCurvePoints,
+  divideCostDecimal,
+  formatCostScaled,
+  formatReturnPct,
+  formatSignedQty,
+  fromLocalDateTimeValue,
+  isValidLocalDateTime,
+  isValidSignedDecimal,
+  isValidUnsignedDecimal,
+  multiplyCostDecimal,
+  normalizeSignedDecimal,
+  toLocalDateTimeValue,
+  useCostBasisDraft,
+} from "./treasury-cost-ui.ts";
 import type { AssetKind, Quote, QuoteMatch } from "../../../../packages/contracts/quotes.ts";
 
 type Selection =
@@ -46,6 +73,7 @@ const pct = (n: number | undefined) =>
   n === undefined ? null : <span className={n >= 0 ? "up" : "down"}>{(n >= 0 ? "+" : "") + n.toFixed(2)}%</span>;
 
 export function Treasury() {
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities("wallet", "walletEntry", "asset", "assetPrice");
   const { prices, wallets, entries, assets } = useMemo(() => ({
     prices: entities.filter((e) => e.type === "assetPrice"),
@@ -67,6 +95,28 @@ export function Treasury() {
     () => treasury({ wallets, assets, entries, prices, live: livePrices, now }),
     [wallets, assets, entries, prices, livePrices],
   );
+  const costLivePrices = useMemo(
+    () =>
+      Object.fromEntries(
+        assets.flatMap((a) => {
+          const q = quotes[str(a, "quoteId")];
+          return q && q.currency === costCurrencyOf(a) ? [[a.id, q.price]] : [];
+        }),
+      ),
+    [assets, quotes],
+  );
+  const costs = useMemo(
+    () =>
+      treasuryCosts({
+        assets,
+        entries,
+        actualQuantities: Object.fromEntries(
+          Object.entries(report.assets).map(([id, total]) => [id, total.quantity]),
+        ),
+        livePrices: costLivePrices,
+      }),
+    [assets, entries, report.assets, costLivePrices],
+  );
   /** An asset's own market currency, when a live quote tells us the rate. */
   const unitOf = (a: Entity): Unit => {
     const q = quoteOf(a);
@@ -83,11 +133,15 @@ export function Treasury() {
   const [modal, setModal] = useState<
     | { kind: "wallet"; entity?: Entity; category: string }
     | { kind: "asset"; entity?: Entity }
+    | { kind: "costBasis"; assetId: string }
     | { kind: "search" }
     | { kind: "entry"; walletId: string; assetId?: string; entity?: Entity }
     | null
   >(null);
   const close = () => setModal(null);
+  useEffect(() => {
+    if (!isBeta && modal?.kind === "costBasis") setModal(null);
+  }, [isBeta, modal]);
   // One click: fetch fresh quotes and keep one price observation per quoted asset, so history follows the market.
   const [refreshing, setRefreshing] = useState("");
   async function recordPrices() {
@@ -113,7 +167,9 @@ export function Treasury() {
   const heldIn = (walletId: string) => assets.filter((a) => (report.assets[a.id]?.byWallet[walletId] ?? 0n) !== 0n);
   const walletsHolding = (assetId: string) => Object.values(report.assets[assetId]?.byWallet ?? {}).filter((q) => q !== 0n).length;
   const lastEntry = (walletId: string) =>
-    entries.filter((e) => e.data.walletId === walletId).reduce((at, e) => (str(e, "at") > at ? str(e, "at") : at), "");
+    entries
+      .filter((e) => e.data.walletId === walletId && !isCostOnlyEntry(e) && !e.data.costSourceId)
+      .reduce((at, e) => (str(e, "at") > at ? str(e, "at") : at), "");
   const sum = (values: (bigint | null | undefined)[]) => values.reduce<bigint>((n, v) => n + (v ?? 0n), 0n);
   const groupValue: Record<Group, bigint> = {
     crypto: sum(assetsOf("crypto").map((a) => report.assets[a.id]?.value)),
@@ -165,7 +221,9 @@ export function Treasury() {
   })), [scoped.points, from, scope.unit.rate]);
   const firstPoint = points[0]?.y, lastPoint = points.at(-1)?.y;
   const change = points.length > 1 && firstPoint != null && lastPoint != null ? lastPoint - firstPoint : null;
-  const flow = entries.filter(scope.filter).sort((a, b) => str(b, "at").localeCompare(str(a, "at")));
+  const flow = entries
+    .filter((e) => !isCostOnlyEntry(e) && !e.data.costSourceId && scope.filter(e))
+    .sort((a, b) => str(b, "at").localeCompare(str(a, "at")));
   const walletName = (id: unknown) => str(wallets.find((w) => w.id === id), "name", "已删除钱包");
   const assetOf = (id: unknown) => assets.find((a) => a.id === id);
 
@@ -234,6 +292,7 @@ export function Treasury() {
                 {list.map((a) => {
                   const t = report.assets[a.id];
                   const n = walletsHolding(a.id);
+                  const cost = costs[a.id];
                   return row(
                     a.id,
                     sel.kind === "asset" && sel.id === a.id,
@@ -243,6 +302,10 @@ export function Treasury() {
                       {qty(t?.quantity)} {str(a, "symbol")}
                       {n > 0 ? ` · ${n} 个钱包` : " · 未持有"}
                       {quoteOf(a) && <> · {pct(quoteOf(a)!.changePercent)}</>}
+                      {isBeta && cost?.averageCost != null && (
+                        <> · 均价 {formatCostScaled(cost.averageCost, cost.currency, { unitPrice: true })}</>
+                      )}
+                      {isBeta && cost?.status === "unreconciled" && <> · <span className="cost-warn">待核对</span></>}
                     </>,
                     show(t?.value, unitOf(a)),
                   );
@@ -348,18 +411,29 @@ export function Treasury() {
           </Panel>
 
           {selectedAsset && (
-            <AssetDetail
-              asset={selectedAsset}
-              total={report.assets[selectedAsset.id]}
-              quote={quoteOf(selectedAsset)}
-              quoteStatus={str(selectedAsset, "quoteId") ? statusOf(str(selectedAsset, "quoteId")) : undefined}
-              unit={unitOf(selectedAsset)}
-              accounts={accounts}
-              walletName={walletName}
-              onRecord={(walletId) => setModal({ kind: "entry", walletId, assetId: selectedAsset.id })}
-              onEdit={() => setModal({ kind: "asset", entity: selectedAsset })}
-              onNewAccount={() => setModal({ kind: "wallet", category: "crypto" })}
-            />
+            <>
+              <AssetDetail
+                asset={selectedAsset}
+                total={report.assets[selectedAsset.id]}
+                quote={quoteOf(selectedAsset)}
+                quoteStatus={str(selectedAsset, "quoteId") ? statusOf(str(selectedAsset, "quoteId")) : undefined}
+                unit={unitOf(selectedAsset)}
+                accounts={accounts}
+                walletName={walletName}
+                onRecord={(walletId) => setModal({ kind: "entry", walletId, assetId: selectedAsset.id })}
+                onEdit={() => setModal({ kind: "asset", entity: selectedAsset })}
+                onNewAccount={() => setModal({ kind: "wallet", category: "crypto" })}
+              />
+              {isBeta && costs[selectedAsset.id] && (
+                <AssetCostPanel
+                  asset={selectedAsset}
+                  cost={costs[selectedAsset.id]}
+                  entries={entries}
+                  quote={quoteOf(selectedAsset)}
+                  onCalibrate={() => setModal({ kind: "costBasis", assetId: selectedAsset.id })}
+                />
+              )}
+            </>
           )}
           {selectedWallet && isAccount(selectedWallet) && (
             <Panel
@@ -427,6 +501,16 @@ export function Treasury() {
                 const deltaAbs = setDelta !== null ? formatDecimal(setDelta < 0n ? -setDelta : setDelta, 12) : "";
                 const afterText = change ? formatDecimal(change.after, 12) : amount;
                 const reason = str(e, "reason");
+                const costNote = (() => {
+                  if (!isBeta || !a || e.data.mode !== "delta") return "";
+                  const currency = costCurrencyOf(a);
+                  if (e.data.costKind === "buy") {
+                    const amt = parseDecimal(str(e, "costAmount"));
+                    return amt !== null ? ` · 买入成本 ${formatCostScaled(amt, currency)}` : "";
+                  }
+                  if (e.data.costKind === "sell") return " · 按原均价扣减成本";
+                  return "";
+                })();
                 const desc = set
                   ? hasSetDelta
                     ? setDelta! > 0n
@@ -465,6 +549,7 @@ export function Treasury() {
                       <strong>{a ? `${str(a, "name")} · ${walletName(e.data.walletId)}` : walletName(e.data.walletId)}</strong>
                       <small>
                         {desc}
+                        {costNote}
                         {reason ? " · " + reason : ""}
                       </small>
                     </span>
@@ -490,7 +575,7 @@ export function Treasury() {
         )}
       </div>
 
-      {modal && (
+      {modal && (modal.kind !== "costBasis" || isBeta) && (
         <div className="modal-backdrop">
           <div className="modal">
             <header>
@@ -499,9 +584,11 @@ export function Treasury() {
                   ? modal.category === "cny" ? "人民币 / 外部投资钱包" : "交易所 / 钱包 / 券商"
                   : modal.kind === "asset"
                     ? "标的"
-                    : modal.kind === "search"
-                      ? "添加标的"
-                      : modal.assetId ? "设定持仓" : "记录变化"}
+                    : modal.kind === "costBasis"
+                      ? "设置 / 校准成本基线"
+                      : modal.kind === "search"
+                        ? "添加标的"
+                        : modal.assetId ? "设定持仓" : "记录变化"}
               </h2>
               <button onClick={close}>×</button>
             </header>
@@ -538,14 +625,8 @@ export function Treasury() {
                 />
               ))}
             {modal.kind === "asset" && modal.entity && (
-              <RecordForm
-                type="asset"
+              <AssetEditForm
                 entity={modal.entity}
-                fields={[
-                  { key: "name", label: "名称", required: true },
-                  { key: "symbol", label: "代码" },
-                  { key: "manualPrice", label: "备用价格（人民币，行情不可用时使用）" },
-                ]}
                 onSaved={close}
                 onCancel={close}
               />
@@ -572,62 +653,31 @@ export function Treasury() {
                 }}
               />
             )}
+            {modal.kind === "costBasis" && isBeta && (() => {
+              const target = assets.find((a) => a.id === modal.assetId);
+              return target ? (
+                <CostBasisModal
+                  asset={target}
+                  actualQuantity={report.assets[target.id]?.quantity ?? 0n}
+                  onSaved={close}
+                  onCancel={close}
+                />
+              ) : null;
+            })()}
             {modal.kind === "entry" && (
-              <RecordForm
-                type="walletEntry"
+              <TreasuryEntryForm
+                wallets={wallets}
+                accounts={accounts}
+                assets={assets}
+                entries={entries}
+                report={report}
+                initialWalletId={modal.walletId}
+                initialAssetId={modal.assetId}
                 entity={modal.entity}
-                defaults={{
-                  walletId: modal.walletId,
-                  ...(modal.assetId ? { assetId: modal.assetId } : {}),
-                  mode: modal.assetId ? "set" : entries.some((e) => e.data.walletId === modal.walletId) ? "delta" : "set",
-                  quantity: modal.assetId ? formatDecimal(report.assets[modal.assetId]?.byWallet[modal.walletId] ?? 0n, 12) : "",
-                  at: new Date().toISOString(),
-                  reason: "",
-                  // Remember the price of the moment, so history stays valued without live data.
-                  ...(modal.assetId && report.assets[modal.assetId]?.price != null
-                    ? { unitPrice: formatDecimal(report.assets[modal.assetId].price!, 12), exchangeRate: "1" }
-                    : {}),
-                }}
-                fields={[
-                  ...(isAccount(wallets.find((w) => w.id === modal.walletId) ?? ({ data: {} } as Entity))
-                    ? [
-                        { key: "walletId", label: "钱包 / 账户", type: "select" as const, options: accounts.map((w) => [w.id, str(w, "name")] as [string, string]) },
-                        { key: "assetId", label: "标的", type: "select" as const, required: true, options: assets.map((a) => {
-                          const name = str(a, "name").trim();
-                          const sym = str(a, "symbol").trim();
-                          return [a.id, sym && sym.toLowerCase() !== name.toLowerCase() ? `${name} ${sym}` : name] as [string, string];
-                        }) },
-                      ]
-                    : []),
-                  {
-                    key: "mode",
-                    label: "记录方式",
-                    type: "select",
-                    options: [
-                      ["set", "直接设定数量"],
-                      ["delta", "增加 / 减少（负数）"],
-                    ],
-                  },
-                  { key: "quantity", label: "数量", required: true },
-                  { key: "at", label: "发生时间", type: "datetime-local", required: true },
-                  { key: "reason", label: "说明" },
-                ]}
+                showCostFields={isBeta}
                 onSaved={close}
                 onCancel={close}
               />
-            )}
-            {modal.kind === "entry" && modal.entity && (
-              <div className="form-actions">
-                <button
-                  className="danger"
-                  onClick={() => {
-                    perform(remove(modal.entity!));
-                    close();
-                  }}
-                >
-                  删除这条记录
-                </button>
-              </div>
             )}
           </div>
         </div>
@@ -820,6 +870,707 @@ function AssetSearch({
           找不到？手动添加「{q.trim()}」，自己填价格
         </button>
       )}
+    </form>
+  );
+}
+
+function AssetCostPanel({
+  asset,
+  cost,
+  entries,
+  quote,
+  onCalibrate,
+}: {
+  asset: Entity;
+  cost: TreasuryCost;
+  entries: Entity[];
+  quote: Quote | undefined;
+  onCalibrate: () => void;
+}) {
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const symbol = str(asset, "symbol") || str(asset, "name");
+  const assetTitle = (() => {
+    const name = str(asset, "name").trim();
+    const sym = str(asset, "symbol").trim();
+    return sym && sym.toLowerCase() !== name.toLowerCase() ? `${name} ${sym}` : name;
+  })();
+
+  const curvePoints = useMemo(() => costCurvePoints(cost), [cost]);
+  const validCurveCount = useMemo(
+    () => curvePoints.filter((p) => p.y !== null).length,
+    [curvePoints],
+  );
+  const history = useMemo(
+    () => buildCostHistory(asset, entries, cost.currency),
+    [asset, entries, cost.currency],
+  );
+  const matchingQuote = quote && quote.currency === cost.currency ? quote : undefined;
+
+  const statusText =
+    cost.status === "reconciled"
+      ? "已核对"
+      : cost.status === "unreconciled"
+        ? "待核对"
+        : "未设置基线";
+  const pnlClass =
+    cost.unrealizedPnl === null
+      ? ""
+      : cost.unrealizedPnl >= 0n
+        ? "up"
+        : "down";
+  const retClass =
+    cost.unrealizedReturnPct === null
+      ? ""
+      : cost.unrealizedReturnPct >= 0n
+        ? "up"
+        : "down";
+
+  const visibleHistory = showAllHistory ? history : history.slice(0, 8);
+
+  return (
+    <Panel
+      title={`成本与均价（${cost.currency}）`}
+      aside={
+        <span className="row-tools">
+          <span className={`cost-status-pill ${cost.status}`}>{statusText}</span>
+          <button onClick={onCalibrate}>
+            {cost.hasCost ? "校准基线" : "设置基线"}
+          </button>
+        </span>
+      }
+    >
+      {!cost.hasCost ? (
+        <div className="cost-empty-cta">
+          <span>
+            按标的本币（{cost.currency}）记录平均成本。设置起点持仓与均价后，手动买入与自动定投将滚动更新均价并绘制曲线。
+          </span>
+          <button className="primary" onClick={onCalibrate}>
+            设置成本基线
+          </button>
+        </div>
+      ) : (
+        <>
+          {cost.status === "unreconciled" && (
+            <div className="cost-alert" role="status">
+              成本待核对：已记录成本覆盖 {qty(cost.coveredQuantity)} {symbol}，当前实际持仓{" "}
+              {qty(cost.actualQuantity)} {symbol}（差 {formatSignedQty(cost.unreconciledDelta)}{" "}
+              {symbol}）。若存在漏拉定投、手动转入或历史变动，请先核对后再校准基线，系统不会将其按零成本摊薄。
+            </div>
+          )}
+
+          <div className="cost-metrics">
+            <div>
+              <small>当前均价（{cost.currency}）</small>
+              <strong>
+                {cost.averageCost === null
+                  ? "已清仓"
+                  : formatCostScaled(cost.averageCost, cost.currency, { unitPrice: true })}
+              </strong>
+            </div>
+            <div>
+              <small>累计投入</small>
+              <strong>{formatCostScaled(cost.totalCost, cost.currency)}</strong>
+            </div>
+            <div>
+              <small>持仓浮盈亏</small>
+              <strong className={pnlClass}>
+                {formatCostScaled(cost.unrealizedPnl, cost.currency, { signed: true })}
+              </strong>
+            </div>
+            <div>
+              <small>收益率</small>
+              <strong className={retClass}>{formatReturnPct(cost.unrealizedReturnPct)}</strong>
+            </div>
+          </div>
+
+          <div className="cost-curve-box">
+            {cost.points.length >= 2 && validCurveCount >= 1 ? (
+              <>
+                <div className="cost-curve-head">
+                  <span>当前均价曲线（{cost.currency}）</span>
+                  {matchingQuote && (
+                    <span className="mono">
+                      现价 {sign(matchingQuote.currency)}
+                      {Number(matchingQuote.price).toLocaleString("zh-CN", {
+                        maximumFractionDigits: Number(matchingQuote.price) < 1 ? 6 : 2,
+                      })}
+                    </span>
+                  )}
+                </div>
+                <Chart
+                  label={`${assetTitle} 均价`}
+                  unit={` ${cost.currency}`}
+                  points={curvePoints}
+                />
+              </>
+            ) : (
+              <div className="cost-curve-note">
+                {cost.averageCost !== null
+                  ? `已记录起点均价 ${formatCostScaled(cost.averageCost, cost.currency, { unitPrice: true })}，后续买入或定投后将自动绘制均价曲线。`
+                  : "当前持仓已清仓；下次买入或设置基线后重新开始计算均价曲线。"}
+              </div>
+            )}
+          </div>
+
+          {history.length > 0 && (
+            <div className="cost-history">
+              <div className="cost-history-title">成本明细（只读）</div>
+              <div className="dense-list">
+                {visibleHistory.map((item) => (
+                  <div key={item.id}>
+                    <span className="mono when">
+                      {new Date(item.at).toLocaleString("zh-CN", {
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                    <span className="row-main">
+                      <strong>
+                        {item.title}
+                        {item.badge && <span className="cost-tag">{item.badge}</span>}
+                      </strong>
+                      <small>{item.subtitle}</small>
+                    </span>
+                    <strong className="mono">{item.amountText}</strong>
+                  </div>
+                ))}
+              </div>
+              {history.length > 8 && (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => setShowAllHistory((v) => !v)}
+                >
+                  {showAllHistory ? "收起明细" : `展开全部 ${history.length} 条`}
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function CostBasisModal({
+  asset,
+  actualQuantity,
+  onSaved,
+  onCancel,
+}: {
+  asset: Entity;
+  actualQuantity: bigint;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const draft = useCostBasisDraft(asset, actualQuantity);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (await draft.save()) onSaved();
+  }
+
+  async function clearBaseline() {
+    if (await draft.clear()) onSaved();
+  }
+
+  return (
+    <form className="record-form" onSubmit={(e) => void submit(e)}>
+      <label>
+        <span>当前平均成本（{draft.currency}）</span>
+        <input
+          autoFocus
+          type="text"
+          inputMode="decimal"
+          required
+          placeholder={`输入 ${draft.currency} 均价，如 85000`}
+          value={draft.unitPrice}
+          onChange={(e) => draft.setUnitPrice(e.target.value)}
+        />
+      </label>
+      <label>
+        <span>基准持仓数量（{draft.symbol}）</span>
+        <div className="cost-qty-row">
+          <input
+            type="text"
+            inputMode="decimal"
+            required
+            placeholder="当时持有的总数量"
+            value={draft.quantity}
+            onChange={(e) => draft.setQuantity(e.target.value)}
+          />
+          {actualQuantity > 0n && (
+            <button type="button" onClick={draft.fillCurrentHolding}>
+              填入当前持仓
+            </button>
+          )}
+        </div>
+      </label>
+      {draft.totalScaled !== null && (
+        <div className="cost-form-preview">
+          折算总投入：{formatCostScaled(draft.totalScaled, draft.currency)}（仅统计该时间点之后的买入与收益）
+        </div>
+      )}
+      <label>
+        <span>基准时间</span>
+        <input
+          type="datetime-local"
+          required
+          value={draft.atLocal}
+          onChange={(e) => draft.onChangeAtLocal(e.target.value)}
+        />
+      </label>
+      {draft.error && (
+        <p role="alert" className="inline-error">
+          {draft.error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button className="primary" disabled={!draft.valid}>
+          {draft.saving ? "保存中…" : "保存基线"}
+        </button>
+        <button type="button" onClick={onCancel}>
+          取消
+        </button>
+        {draft.hasExisting && (
+          <button
+            type="button"
+            className="muted"
+            disabled={draft.saving}
+            onClick={() => void clearBaseline()}
+          >
+            清除基线
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function TreasuryEntryForm({
+  wallets,
+  accounts,
+  assets,
+  entries,
+  report,
+  initialWalletId,
+  initialAssetId,
+  entity,
+  showCostFields,
+  onSaved,
+  onCancel,
+}: {
+  wallets: Entity[];
+  accounts: Entity[];
+  assets: Entity[];
+  entries: Entity[];
+  report: ReturnType<typeof treasury>;
+  initialWalletId: string;
+  initialAssetId?: string;
+  entity?: Entity;
+  showCostFields: boolean;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const [baseEntity] = useState<Entity | undefined>(() => entity);
+  const initialQtyStr = baseEntity ? str(baseEntity, "quantity") : "";
+  const initialQtyScaled =
+    baseEntity && isValidSignedDecimal(initialQtyStr) ? parseDecimal(initialQtyStr) : null;
+  const initialAssetIdVal = baseEntity ? str(baseEntity, "assetId") : initialAssetId ?? "";
+  const initialCostKind = baseEntity?.data.mode === "delta" ? str(baseEntity, "costKind") : "";
+  const initialCostAmount = initialCostKind === "buy" ? str(baseEntity, "costAmount") : "";
+  const initialCostQuantity = baseEntity ? str(baseEntity, "costQuantity") : "";
+  const initialBuyPrice =
+    initialCostKind === "buy"
+      ? divideCostDecimal(initialCostAmount, initialCostQuantity || initialQtyStr)
+      : "";
+
+  const [walletId, setWalletId] = useState(
+    baseEntity ? str(baseEntity, "walletId") : initialWalletId,
+  );
+  const [assetId, setAssetId] = useState(initialAssetIdVal);
+  const wallet = wallets.find((w) => w.id === walletId);
+  const accountMode = wallet ? isAccount(wallet) : false;
+
+  const [mode, setMode] = useState<"set" | "delta">(() => {
+    if (baseEntity) return baseEntity.data.mode === "delta" ? "delta" : "set";
+    if (initialAssetId) return "set";
+    return entries.some((e) => e.data.walletId === initialWalletId && !isCostOnlyEntry(e)) ? "delta" : "set";
+  });
+  const [quantity, setQuantity] = useState(() => {
+    if (baseEntity) return initialQtyStr;
+    if (initialAssetId) {
+      return formatDecimal(report.assets[initialAssetId]?.byWallet[initialWalletId] ?? 0n, 12);
+    }
+    return "";
+  });
+  const [exactAtIso] = useState(() =>
+    baseEntity ? str(baseEntity, "at") : new Date().toISOString(),
+  );
+  const [atLocal, setAtLocal] = useState(() => toLocalDateTimeValue(exactAtIso));
+  const [atTouched, setAtTouched] = useState(false);
+  const [reason, setReason] = useState(baseEntity ? str(baseEntity, "reason") : "");
+  const [buyPrice, setBuyPrice] = useState(initialBuyPrice);
+  const [recordSell, setRecordSell] = useState(() => initialCostKind === "sell");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const selectedAsset = assets.find((a) => a.id === assetId);
+  const currency = selectedAsset ? costCurrencyOf(selectedAsset) : "USD";
+  const qtyNormalized = normalizeSignedDecimal(quantity);
+  const qtyValid = isValidSignedDecimal(qtyNormalized);
+  const parsedQty = qtyValid ? parseDecimal(qtyNormalized) : null;
+  const sameEntryQty =
+    parsedQty !== null && initialQtyScaled !== null && parsedQty === initialQtyScaled;
+  const showBuyCost =
+    showCostFields && accountMode && mode === "delta" && Boolean(selectedAsset) && parsedQty !== null && parsedQty > 0n;
+  const showSellCost =
+    showCostFields && accountMode && mode === "delta" && Boolean(selectedAsset) && parsedQty !== null && parsedQty < 0n;
+  const buyPriceTrim = buyPrice.trim();
+  const preserveCostQuantity =
+    Boolean(baseEntity) &&
+    assetId === initialAssetIdVal &&
+    sameEntryQty &&
+    Boolean(initialCostQuantity);
+  const effectiveBuyQty =
+    preserveCostQuantity && initialCostKind === "buy" ? initialCostQuantity : qtyNormalized;
+  const unchangedBuyCost =
+    Boolean(baseEntity) &&
+    initialCostKind === "buy" &&
+    assetId === initialAssetIdVal &&
+    sameEntryQty &&
+    buyPriceTrim === initialBuyPrice &&
+    Boolean(initialCostAmount);
+  const buyTotalStr = showBuyCost && buyPriceTrim
+    ? unchangedBuyCost
+      ? initialCostAmount
+      : multiplyCostDecimal(effectiveBuyQty, buyPriceTrim)
+    : null;
+  const buyPriceValid =
+    !showBuyCost || !buyPriceTrim || (isValidUnsignedDecimal(buyPriceTrim) && buyTotalStr !== null);
+  const buyTotalScaled = buyTotalStr ? parseDecimal(buyTotalStr) : null;
+  const atValid = !atTouched || isValidLocalDateTime(atLocal);
+  const isServerManaged = Boolean(baseEntity?.data.costSourceId);
+
+  const valid =
+    !isServerManaged &&
+    Boolean(walletId) &&
+    (!accountMode || Boolean(assetId)) &&
+    qtyValid &&
+    parsedQty !== null &&
+    buyPriceValid &&
+    atValid &&
+    !saving;
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!valid) return;
+    setSaving(true);
+    setError("");
+    try {
+      const data: Data = baseEntity ? { ...baseEntity.data } : {};
+      data.walletId = walletId;
+      if (accountMode && assetId) {
+        data.assetId = assetId;
+      } else {
+        delete data.assetId;
+      }
+      data.mode = mode;
+      data.quantity = qtyNormalized;
+      data.at = atTouched ? fromLocalDateTimeValue(atLocal) : exactAtIso;
+      if (reason.trim()) {
+        data.reason = reason.trim();
+      } else {
+        delete data.reason;
+      }
+
+      // Preserve CNY valuation snapshot for newly created account entries; never carry old asset's snapshot across asset switches.
+      if (!baseEntity && accountMode && assetId && report.assets[assetId]?.price != null) {
+        data.unitPrice = formatDecimal(report.assets[assetId].price!, 12);
+        data.exchangeRate = "1";
+      } else if (baseEntity && assetId !== initialAssetIdVal) {
+        delete data.unitPrice;
+        delete data.exchangeRate;
+      }
+
+      // Set or clear manual cost metadata strictly matching server validation rules.
+      if (showCostFields) {
+        delete data.costKind;
+        delete data.costAmount;
+        delete data.costQuantity;
+        delete data.costSourceId;
+        if (showBuyCost && buyTotalStr) {
+          data.costKind = "buy";
+          data.costAmount = buyTotalStr;
+          if (preserveCostQuantity && initialCostKind === "buy") {
+            data.costQuantity = initialCostQuantity;
+          }
+        } else if (showSellCost && recordSell) {
+          data.costKind = "sell";
+          if (preserveCostQuantity && initialCostKind === "sell") {
+            data.costQuantity = initialCostQuantity;
+          }
+        }
+      } else {
+        const keepHiddenCost =
+          Boolean(baseEntity) &&
+          accountMode &&
+          mode === "delta" &&
+          assetId === initialAssetIdVal &&
+          sameEntryQty &&
+          ((initialCostKind === "buy" && parsedQty !== null && parsedQty > 0n && Boolean(initialCostAmount)) ||
+            (initialCostKind === "sell" && parsedQty !== null && parsedQty < 0n));
+        if (!keepHiddenCost) {
+          delete data.costKind;
+          delete data.costAmount;
+          delete data.costQuantity;
+          delete data.costSourceId;
+        }
+      }
+
+      if (baseEntity) {
+        await saveEdit("walletEntry", baseEntity.id, baseEntity.data, data);
+      } else {
+        await put("walletEntry", data);
+      }
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "保存失败");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="record-form" onSubmit={(e) => void submit(e)}>
+      {accountMode && (
+        <>
+          <label>
+            <span>钱包 / 账户</span>
+            <select value={walletId} onChange={(e) => setWalletId(e.target.value)}>
+              {accounts.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {str(w, "name")}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>标的</span>
+            <select
+              required
+              value={assetId}
+              onChange={(e) => {
+                setAssetId(e.target.value);
+                setBuyPrice("");
+              }}
+            >
+              <option value="">请选择标的</option>
+              {assets.map((a) => {
+                const name = str(a, "name").trim();
+                const sym = str(a, "symbol").trim();
+                return (
+                  <option key={a.id} value={a.id}>
+                    {sym && sym.toLowerCase() !== name.toLowerCase() ? `${name} ${sym}` : name}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        </>
+      )}
+      <label>
+        <span>记录方式</span>
+        <select
+          value={mode}
+          onChange={(e) => setMode(e.target.value === "delta" ? "delta" : "set")}
+        >
+          <option value="set">直接设定数量</option>
+          <option value="delta">增加 / 减少（负数）</option>
+        </select>
+      </label>
+      <label>
+        <span>数量</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          required
+          value={quantity}
+          onChange={(e) => setQuantity(e.target.value)}
+        />
+      </label>
+      {showBuyCost && (
+        <>
+          <label>
+            <span>买入均价（{currency}，可选）</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={`填 ${currency} 成交单价自动更新均价；留空仅记数量`}
+              value={buyPrice}
+              onChange={(e) => setBuyPrice(e.target.value)}
+            />
+          </label>
+          {buyTotalScaled !== null && (
+            <div className="cost-form-preview">
+              折算本次投入：{formatCostScaled(buyTotalScaled, currency)}
+            </div>
+          )}
+          {!buyPriceValid && (
+            <p role="alert" className="inline-error">
+              买入均价需为非负数字（最多 12 位小数）
+            </p>
+          )}
+        </>
+      )}
+      {showSellCost && (
+        <label className="check-field">
+          <span>按卖出处理（同比例扣减成本；转钱包请不勾选）</span>
+          <input
+            type="checkbox"
+            checked={recordSell}
+            onChange={(e) => setRecordSell(e.target.checked)}
+          />
+        </label>
+      )}
+      <label>
+        <span>发生时间</span>
+        <input
+          type="datetime-local"
+          required
+          value={atLocal}
+          onChange={(e) => {
+            setAtLocal(e.target.value);
+            setAtTouched(true);
+          }}
+        />
+      </label>
+      <label>
+        <span>说明</span>
+        <input
+          type="text"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </label>
+      {error && (
+        <p role="alert" className="inline-error">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button className="primary" disabled={!valid}>
+          {saving ? "保存中…" : "记录"}
+        </button>
+        <button type="button" onClick={onCancel}>
+          取消
+        </button>
+        {baseEntity && !isServerManaged && (
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              perform(remove(baseEntity));
+              onCancel();
+            }}
+          >
+            删除这条记录
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function AssetEditForm({
+  entity,
+  onSaved,
+  onCancel,
+}: {
+  entity: Entity;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const [baseAsset] = useState<Entity>(() => entity);
+  const [name, setName] = useState(str(baseAsset, "name"));
+  const [symbol, setSymbol] = useState(str(baseAsset, "symbol"));
+  const [manualPrice, setManualPrice] = useState(str(baseAsset, "manualPrice"));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const priceTrim = manualPrice.trim();
+  const priceValid = !priceTrim || isValidUnsignedDecimal(priceTrim);
+  const valid = name.trim().length > 0 && priceValid && !saving;
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!valid) return;
+    setSaving(true);
+    setError("");
+    try {
+      const next: Data = {
+        ...baseAsset.data,
+        name: name.trim(),
+        symbol: symbol.trim(),
+      };
+      if (priceTrim) {
+        next.manualPrice = priceTrim;
+      } else {
+        delete next.manualPrice;
+      }
+      await saveEdit("asset", baseAsset.id, baseAsset.data, next);
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "保存失败");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="record-form" onSubmit={(e) => void submit(e)}>
+      <label>
+        <span>名称</span>
+        <input required value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label>
+        <span>代码</span>
+        <input value={symbol} onChange={(e) => setSymbol(e.target.value)} />
+      </label>
+      <label>
+        <span>备用价格（人民币，行情不可用时使用）</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={manualPrice}
+          onChange={(e) => setManualPrice(e.target.value)}
+        />
+      </label>
+      {!priceValid && (
+        <p role="alert" className="inline-error">
+          备用价格需为非负数字（最多 12 位小数）
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="inline-error">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button className="primary" disabled={!valid}>
+          {saving ? "保存中…" : "保存"}
+        </button>
+        <button type="button" onClick={onCancel}>
+          取消
+        </button>
+        <button
+          type="button"
+          className="muted"
+          onClick={() => perform(remove(baseAsset).then(() => onCancel()))}
+        >
+          移入回收站
+        </button>
+      </div>
     </form>
   );
 }

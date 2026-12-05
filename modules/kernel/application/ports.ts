@@ -34,6 +34,8 @@ export type Reader = {
  * Rules signal failure by throwing `Error("CODE")` or `Error("CODE:field")`.
  */
 export type EntityRule<T extends EntityType> = {
+  /** Rows reserved for trusted server plans, including edits and deletion. */
+  serverManaged?(data: EntityData<T>): boolean;
   /** Preserve live dependencies before tombstoning. A restore runs the ordinary write rules. */
   checkDelete?(current: Entity<T>, reader: Reader): Promise<void>;
   validate?(data: EntityData<T>): void;

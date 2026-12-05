@@ -20,7 +20,7 @@ SELF OS 提供独立的 Android 原生安全壳（`apps/android/`，Kotlin + And
 需要 **Node.js 20+**、**JDK 17 或 21** 与 **Android SDK（Platform 35 + Build Tools 35.0.0）**。
 
 ```bash
-# 构建二合一通用版正式签名 APK（自动构建 Web 并内置进 APK，默认不预填服务器地址，输出至 .build/android/SELF-OS-0.3.16-release.apk）
+# 构建二合一通用版正式签名 APK（自动构建 Web 并内置进 APK，默认不预填服务器地址，输出至 .build/android/SELF-OS-0.3.28-release.apk）
 sh scripts/build-android-apk.sh
 
 # 若 apps/web/dist 已最新，可跳过重复构建 Web：
@@ -44,4 +44,4 @@ sh scripts/build-android-apk.sh --with-site-env
 
 ## 安装到手机
 
-将 `.build/android/SELF-OS-0.3.16-release.apk` 传到 Android 手机点击安装（允许安装未知来源应用），或连接电脑通过 `adb install -r .build/android/SELF-OS-0.3.16-release.apk` 覆盖安装。打开后按需选择「仅本机使用（无需服务器）」直接离线使用，或选择「连接我的服务器」并完成一次性连接码配对。
+将 `.build/android/SELF-OS-0.3.28-release.apk` 传到 Android 手机点击安装（允许安装未知来源应用），或连接电脑通过 `adb install -r .build/android/SELF-OS-0.3.28-release.apk` 覆盖安装。打开后按需选择「仅本机使用（无需服务器）」直接离线使用，或选择「连接我的服务器」并完成一次性连接码配对。

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { timeSummary } from "../../../../../modules/practice/index.ts";
+import { isPomodoro, timeSummary } from "../../../../../modules/practice/index.ts";
 import {
   put,
   remove,
@@ -16,9 +16,11 @@ import {
 } from "../../ui/shared.tsx";
 import {
   EventTime,
+  PracticeTimerModePicker,
   Timer,
   controlSession,
   sessionSeconds,
+  startPracticeSession,
 } from "../PracticeTimer.tsx";
 import { readingLink } from "../reading-links.ts";
 import {
@@ -425,24 +427,15 @@ export function MobilePractice({
               : str(domain, "name")
     ).slice(0, 500);
 
-    const now = new Date().toISOString();
     setStarting(true);
     try {
-      await put("session", {
+      await startPracticeSession({
         domainId: domain.id,
         ...(actId ? { activityId: actId } : {}),
         ...(ev ? { eventId: ev.id } : {}),
         ...(prob ? { problemId: prob.id } : {}),
         ...(sol ? { solutionId: sol.id } : {}),
-        title,
-        day: today(),
-        startedAt: now,
-        runningSince: now,
-        elapsedSeconds: 0,
-        segments: [],
-        status: "running",
-        manual: false,
-      });
+      }, title);
     } finally {
       setStarting(false);
     }
@@ -493,7 +486,7 @@ export function MobilePractice({
       <InkCard>
         <div className="mp-live-status">
           <span className={"mp-live-dot" + (isRunning ? " active" : "")} />
-          <span>{isRunning ? "正在推进" : "已暂停"}</span>
+          <span>{isRunning ? isPomodoro(session) ? "番茄钟" : "正在推进" : "已暂停"}</span>
           {sessionDomain && (
             <span className="mp-live-domain">
               · {str(sessionDomain, "name")}
@@ -509,10 +502,13 @@ export function MobilePractice({
             <button
               type="button"
               className="mp-circle-btn subtle"
-              aria-label="本次计时选项"
-              onClick={() => setTimerMenuOpen(true)}
+              aria-label={isPomodoro(session) ? "提前结束并保存" : "本次计时选项"}
+              onClick={() => {
+                if (isPomodoro(session)) perform(controlSession(session, "finish"));
+                else setTimerMenuOpen(true);
+              }}
             >
-              <Icon name="ellipsis" size={18} />
+              <Icon name={isPomodoro(session) ? "stop" : "ellipsis"} size={18} />
             </button>
             <button
               type="button"
@@ -644,6 +640,7 @@ export function MobilePractice({
                 </button>
               )}
             </div>
+            {!running && <PracticeTimerModePicker />}
 
             <InkChipBar
               size="sm"
@@ -1504,6 +1501,7 @@ export function MobilePractice({
                   <Icon name="play" size={20} />
                 </button>
               </div>
+              <PracticeTimerModePicker />
 
               {activeActivities.length > 0 && (
                 <InkChipBar

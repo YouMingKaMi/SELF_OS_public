@@ -8,7 +8,7 @@ import type {
   EntityType,
 } from "../../../../packages/contracts/entities.ts";
 import type { Pending } from "./db.ts";
-import { pendingSnapshot, readAll, snapshot, subscribe } from "./store.ts";
+import { ensure, pendingSnapshot, readAll, ready, snapshot, subscribe } from "./store.ts";
 import { enqueue, statusSnapshot, type SyncState as WorkspaceSyncState, type SyncStatus as WorkspaceSyncStatus } from "./sync.ts";
 import { fieldPatch } from "../../../../packages/contracts/edit.ts";
 import { useDatedEntities } from "./dated-entities.ts";
@@ -32,6 +32,16 @@ export {
 export type { WorkspaceSyncState, WorkspaceSyncStatus };
 export type SyncState = Exclude<WorkspaceSyncState, "local">;
 export type SyncStatus = { state: SyncState; message: string };
+
+/** Headless consumers use the same local projection as feature screens. */
+export async function loadEntities(type: EntityType): Promise<AnyEntity[]> {
+  await Promise.all([ready, ensure(type)]);
+  return snapshot(type);
+}
+
+export function observeEntities(type: EntityType, listener: (rows: AnyEntity[]) => void) {
+  return subscribe([type], () => listener(snapshot(type)));
+}
 
 const combined = new Map<string, { parts: AnyEntity[][]; all: AnyEntity[] }>();
 /**

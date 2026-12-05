@@ -19,6 +19,7 @@ import { rules as metrics } from "../../modules/metrics/index.ts";
 import { rules as practice } from "../../modules/practice/index.ts";
 import { rules as storage } from "../../modules/storage/index.ts";
 import { rules as tasks } from "../../modules/tasks/index.ts";
+import { treasuryRules } from "../../modules/treasury/index.ts";
 import { rules as workspace } from "../../modules/workspace/index.ts";
 import { PostgresWeChatPayStatusStore } from "./wechat-pay-status.ts";
 
@@ -40,6 +41,7 @@ const modules: Record<string, Rules> = {
   practice,
   storage,
   tasks,
+  treasury: treasuryRules,
   workspace,
 };
 

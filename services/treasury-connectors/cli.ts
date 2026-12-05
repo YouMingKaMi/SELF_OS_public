@@ -8,13 +8,14 @@ import { treasurySyncDefaults, treasurySyncPath, type TreasurySyncRequest,
   type TreasurySyncResponse } from "../../packages/contracts/treasury-sync.ts";
 import { fetchBinanceBalances } from "./binance.ts";
 import { endpointOrigin, environmentProxy, httpJson, HttpStatusError } from "./http.ts";
-import { fetchOkxBalances } from "./okx.ts";
+import { fetchOkxBalances, fetchOkxSyncData } from "./okx.ts";
 
 type SelfOsDevice = { endpoint: string; deviceId: string; deviceName: string; credential: string };
 type Account = {
   id: string; provider: "okx" | "binance"; enabled: boolean;
   walletId?: string; walletName: string; apiKey: string; secretKey: string; passphrase?: string;
   reason?: string;
+  trackCostSymbols?: string[];
   baseUrl?: string; proxy?: string; zeroMissing?: boolean; minDeltaCny?: string; minValueUsd?: string; includeTradingEquity?: boolean;
 };
 type Config = {
@@ -79,6 +80,12 @@ function parseConfig(value: unknown): Config {
       throw new CliError("config.json 包含无效账户或重复账户 ID");
     if (!validDecimal(account.minValueUsd)) throw new CliError("config.json 的账户 minValueUsd 格式无效");
     if (!validReason(account.reason)) throw new CliError("config.json 的账户 reason 格式无效");
+    if (account.trackCostSymbols !== undefined &&
+        (account.provider !== "okx" || !Array.isArray(account.trackCostSymbols) ||
+          account.trackCostSymbols.length > 200 || !account.trackCostSymbols.every((symbol) =>
+            typeof symbol === "string" && /^[A-Za-z0-9]{1,32}$/.test(symbol.trim())) ||
+          (account.trackCostSymbols.length > 0 && account.id.length > 32)))
+      throw new CliError("config.json 的 OKX trackCostSymbols 或账户 ID 格式无效");
     seen.add(account.id);
   }
   if (config.selfos !== undefined) {
@@ -266,21 +273,42 @@ export async function runTreasuryCli(
       try {
         if (!account.apiKey || !account.secretKey || (account.provider === "okx" && !account.passphrase))
           throw new CliError("请填写账户的只读 API 凭证");
-        const at = new Date().toISOString();
+        const startedAt = new Date().toISOString();
         const exchange = {
           apiKey: account.apiKey, secretKey: account.secretKey, baseUrl: account.baseUrl,
           proxy: values.proxy ?? account.proxy ?? config.proxy,
           minValueUsd: account.minValueUsd ?? config.minValueUsd,
         };
         let missingSource: string | undefined;
-        const holdings = account.provider === "binance"
+        const binding = { walletId: account.walletId, walletName: account.walletName, category: "crypto" as const };
+        const costSymbols = [...new Set((account.trackCostSymbols ?? []).map((symbol) => symbol.trim().toUpperCase()))];
+        const okx = {
+          ...exchange, passphrase: account.passphrase!, includeTradingEquity: account.includeTradingEquity,
+          onStakingUnavailable: () => { missingSource = "OKX 链上赚币"; },
+        };
+        let costData: Awaited<ReturnType<typeof fetchOkxSyncData>> | undefined;
+        if (costSymbols.length) {
+          const baseline = jsonRecord(await selfOsPost(device.endpoint, treasurySyncPath, {
+            ...binding, holdings: [], dryRun: true, zeroMissing: false, costTrackedSymbols: costSymbols,
+          }, request, device));
+          const reconciliation = baseline.costReconciliation;
+          if (!Array.isArray(reconciliation)) throw new CliError("SELF OS 尚未提供国库成本同步");
+          const sinceMs = Math.min(...costSymbols.map((symbol) => {
+            const row = reconciliation.find((item: unknown) => jsonRecord(item).symbol === symbol);
+            if (!row) throw new CliError("SELF OS 返回的国库成本基线不完整");
+            const at = jsonRecord(row).costBasisAt;
+            if (at === undefined) return 0;
+            const time = typeof at === "string" ? Date.parse(at) : NaN;
+            if (!Number.isFinite(time)) throw new CliError("SELF OS 返回的国库成本基线无效");
+            return time;
+          }));
+          costData = await fetchOkxSyncData({ ...okx, accountId: account.id, costSymbols, sinceMs }, request);
+        }
+        const holdings = costData?.holdings ?? (account.provider === "binance"
           ? await fetchBinanceBalances({
             ...exchange, onFundingUnavailable: () => { missingSource = "Binance 资金钱包"; },
           }, request)
-          : await fetchOkxBalances({
-            ...exchange, passphrase: account.passphrase!, includeTradingEquity: account.includeTradingEquity,
-            onStakingUnavailable: () => { missingSource = "OKX 链上赚币"; },
-          }, request);
+          : await fetchOkxBalances(okx, request));
         if (missingSource) {
           const partial = missingSource + "未提供余额，快照可能少计同币种持仓";
           if (!dryRun && account.zeroMissing !== false)
@@ -288,15 +316,28 @@ export async function runTreasuryCli(
           printError(account.id + " · " + partial + "。本次保留缺失资产。");
         }
         const payload: TreasurySyncRequest = {
-          walletId: account.walletId, walletName: account.walletName, category: "crypto", at,
+          ...binding, at: costData?.at ?? startedAt,
+          ...(costData ? {
+            costTrackedSymbols: costSymbols, costEvents: costData.costEvents, earnYields: costData.earnYields,
+            costUnverifiedSymbols: [...new Set([...costData.inFlight, ...costData.unpricedFees])],
+          } : {}),
           reason: account.reason ?? config.reason ?? "",
           minDeltaCny: account.minDeltaCny ?? config.minDeltaCny ?? treasurySyncDefaults.minDeltaCny,
           zeroMissing: !missingSource && (account.zeroMissing ?? treasurySyncDefaults.zeroMissing),
           holdings, dryRun,
         };
-        const result = printableDiff(await selfOsPost(device.endpoint, treasurySyncPath, payload, request, device), dryRun);
+        const raw = jsonRecord(await selfOsPost(device.endpoint, treasurySyncPath, payload, request, device));
+        const result = printableDiff(raw, dryRun);
         print(account.id + " · " + (dryRun ? "预览" : "同步完成") + " · 更新 " + result.applied +
           " · 跳过 " + result.skipped + " · 新建标的 " + result.created);
+        if (Array.isArray(raw.costReconciliation)) {
+          for (const row of raw.costReconciliation as NonNullable<TreasurySyncResponse["costReconciliation"]>) {
+            const status = { none: "无成本记录", reconciled: "已核对", unreconciled: "待核对" };
+            print(account.id + " · " + row.symbol + " · " + status[row.status] +
+              " · 成本数量 " + row.coveredQuantity + " / 实际数量 " + row.actualQuantity +
+              " · 差额 " + row.unreconciledDelta + (row.averageCost === null ? "" : " · 均价 " + row.averageCost));
+          }
+        }
         if (dryRun) {
           print("钱包 " + result.wallet.name + (result.wallet.created
             ? "（待创建）" : " · " + result.wallet.id));

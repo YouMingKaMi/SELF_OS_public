@@ -181,6 +181,7 @@ test(
           "WebKit",
           path.join(root, "apps/macos/SelfOSMacCore.swift"),
           path.join(root, "apps/macos/SelfOSMacApp.swift"),
+          path.join(root, "apps/macos/SelfOSMacPractice.swift"),
           path.join(root, "apps/macos/SelfOSMacVerify.swift"),
           "-o",
           verifyBin,

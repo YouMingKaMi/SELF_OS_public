@@ -12,7 +12,7 @@ fail() {
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 project="$repo/apps/android"
 variant=${SELF_OS_ANDROID_VARIANT:-release}
-version=0.3.16
+version=0.3.28
 with_site_env=false
 skip_tests=false
 skip_web_build=false

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   IdentityService, MemoryIdentityStore, MemoryStore, nodeSecrets, SyncService,
 } from "../../modules/kernel/server.ts";
+import { treasuryRules } from "../../modules/treasury/index.ts";
 import type { Command } from "../../packages/contracts/entities.ts";
 import { treasurySyncPath, type TreasurySyncResponse } from "../../packages/contracts/treasury-sync.ts";
 import { buildApp, ChangeHub, developmentAuth, deviceAuth } from "../../services/api/app.ts";
@@ -19,7 +20,7 @@ const put = (entityType: Command["entityType"], data: Command["data"]): Command 
   entityType, data, entityId: randomUUID(), operationId: randomUUID(),
   baseVersion: 0, action: "put", occurredAt: first,
 });
-function setup(quotes?: QuoteService, sync = new SyncService(new MemoryStore(), {})) {
+function setup(quotes?: QuoteService, sync = new SyncService(new MemoryStore(), treasuryRules)) {
   const hub = new ChangeHub();
   const changes: string[] = [];
   const otherOwnerChanges: string[] = [];
@@ -183,4 +184,110 @@ test("treasury API rejects a stale plan when another device writes during quote 
   const view = await sync.readLive(owner, ["wallet", "asset", "walletEntry"]);
   assert.deepEqual(view.rows.map((row) => row.data.name), ["其他设备"]);
   assert.deepEqual(changes, []);
+});
+
+test("OKX writes verified costs before the balance, reconciles across wallets and retries late orders", async (t) => {
+  const { app, post, sync } = setup();
+  t.after(() => app.close());
+  const owned = (await post({ ...sample, holdings: [{ symbol: "BTC", quantity: "1", priceCny: "7" }] }))
+    .json<TreasurySyncResponse>();
+  await post({ ...sample, walletName: "冷钱包", holdings: [{ symbol: "BTC", quantity: "0.5", priceCny: "7" }] });
+  const id = owned.createdAssets[0].id;
+  const edit: Command = {
+    ...put("asset", { costBasisAt: second, costBasisQuantity: "1.5", costBasisAmount: "150" }),
+    entityId: id, action: "patch", baseVersion: 1,
+  };
+  await sync.execute(owner, "device", edit);
+  const preview = (await post({
+    walletId: owned.wallet.id, holdings: [], zeroMissing: false, dryRun: true, costTrackedSymbols: ["BTC"],
+  })).json<TreasurySyncResponse>();
+  assert.equal(preview.costReconciliation?.[0].costBasisAt, "2026-11-09T12:00:00.000Z");
+  assert.equal(preview.revision, undefined);
+
+  const cost = { symbol: "BTC", at: "2026-11-10T10:00:00.006Z", quantity: "0.0002", amount: "0.02",
+    sourceId: "okx:recurring:demo:1:2" };
+  const yieldEvent = { symbol: "BTC", at: "2026-11-10T11:00:00.007Z", quantity: "0.0001",
+    sourceId: "okx:earn:demo:BTC:" + Date.parse("2026-11-10T11:00:00.007Z") };
+  const payload = {
+    walletId: owned.wallet.id, costTrackedSymbols: ["BTC"], at: "2026-11-10T12:00:00Z",
+    holdings: [{ symbol: "BTC", quantity: "1.0007" }],
+    costEvents: [{ ...cost, at: second, sourceId: "okx:recurring:demo:1:1" }, cost],
+    earnYields: [yieldEvent, yieldEvent],
+  };
+  const written = await post(payload);
+  assert.equal(written.statusCode, 200, written.body);
+  const first = written.json<TreasurySyncResponse>();
+  const checked = first.costReconciliation![0];
+  assert.deepEqual([checked.status, checked.coveredQuantity, checked.actualQuantity, checked.walletQuantity, checked.unreconciledDelta],
+    ["unreconciled", "1.5003", "1.5007", "1.0007", "0.0004"]);
+  const changes = (await sync.changes(owner, String(BigInt(first.revision!) - 3n))).changes;
+  assert.deepEqual(changes.map(({ entity }) => [entity.data.mode, entity.data.costKind, entity.data.quantity]),
+    [["delta", "buy", "0"], ["delta", "yield", "0"], ["set", undefined, "1.0007"]]);
+  assert.match(changes[0].entity.id, /^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  await assert.rejects(sync.execute(owner, "device", {
+    ...put("walletEntry", { costSourceId: null }), entityId: changes[0].entity.id, baseVersion: 1, action: "patch",
+  }), /INVALID_FIELD:serverManaged/);
+  const forged = await post({ ...payload, earnYields: [{ ...yieldEvent, sourceId: yieldEvent.sourceId + "0" }] });
+  assert.deepEqual([forged.statusCode, forged.json().error], [400, "INVALID_FIELD:costSourceId"]);
+  const retry = (await post(payload)).json<TreasurySyncResponse>();
+  assert.equal(retry.revision, undefined);
+  assert.deepEqual(retry.costReconciliation, first.costReconciliation);
+
+  const late = { ...cost, at: "2026-11-10T10:30:00.000Z", sourceId: "okx:recurring:demo:1:3",
+    quantity: "0.0004", amount: "0.04" };
+  const completedPayload = { ...payload, costEvents: [...payload.costEvents, late] };
+  const completed = (await post(completedPayload)).json<TreasurySyncResponse>();
+  assert.equal(completed.costReconciliation![0].status, "reconciled");
+  assert.equal(completed.costReconciliation![0].unreconciledDelta, "0");
+  const inFlight = (await post({ ...completedPayload, costUnverifiedSymbols: ["BTC"] })).json<TreasurySyncResponse>();
+  assert.equal(inFlight.costReconciliation![0].status, "unreconciled");
+  assert.equal(inFlight.revision, undefined);
+});
+
+test("server validates the basis group and cost quantities and protects external source rows", async (t) => {
+  const { app, post, sync } = setup();
+  t.after(() => app.close());
+  const opened = (await post(sample)).json<TreasurySyncResponse>();
+  const assetId = opened.createdAssets[0].id, walletId = opened.wallet.id;
+  const asset = await sync.execute(owner, "device", {
+    ...put("asset", { costBasisAt: first, costBasisQuantity: "0.1", costBasisAmount: "20" }),
+    entityId: assetId, action: "patch", baseVersion: 1,
+  });
+  assert.equal(asset.outcome, "accepted");
+  await assert.rejects(sync.execute(owner, "device", {
+    ...put("asset", { costBasisAt: null }), entityId: assetId, action: "patch", baseVersion: 2,
+  }), /INVALID_FIELD:costBasis/);
+  const old = await sync.execute(owner, "device", {
+    ...put("asset", { name: "Legacy", kind: "crypto", symbol: "BTC" }), entityId: assetId, baseVersion: 2,
+  });
+  assert.equal(old.outcome === "accepted" && old.entity.data.costBasisAmount, "20");
+  const row = { walletId, assetId, mode: "delta", quantity: "0.1", at: second, costKind: "buy", costAmount: "10" };
+  for (const bad of [{ mode: "set" }, { quantity: "-0.1" }, { costAmount: undefined }, { costQuantity: "0" }]) {
+    await assert.rejects(sync.execute(owner, "device", put("walletEntry", { ...row, ...bad })), /INVALID_FIELD|REQUIRED/);
+  }
+  await assert.rejects(sync.execute(owner, "device", put("walletEntry", {
+    ...row, quantity: "0", costQuantity: "0.1", costSourceId: "okx:recurring:demo:1:1",
+  })), /INVALID_FIELD:serverManaged/);
+  const manual = await sync.execute(owner, "device", put("walletEntry", row));
+  assert.equal(manual.outcome, "accepted");
+  const reset = await sync.execute(owner, "device", {
+    ...put("asset", { costBasisAt: null, costBasisQuantity: null, costBasisAmount: null }),
+    entityId: assetId, action: "patch", baseVersion: 3,
+  });
+  assert.equal(reset.outcome === "accepted" && reset.entity.data.costBasisAt, undefined);
+});
+
+test("a later cost-only row does not advance the wallet's balance snapshot time", async (t) => {
+  const { app, post } = setup();
+  t.after(() => app.close());
+  const opened = (await post(sample)).json<TreasurySyncResponse>();
+  const tracked = { ...sample, walletId: opened.wallet.id, costTrackedSymbols: ["BTC"] };
+  const costs = await post({ ...tracked, at: "2026-11-12T12:00:00Z", costEvents: [{
+    at: "2026-11-12T11:00:00Z", symbol: "BTC", quantity: "0.1", amount: "1", sourceId: "okx:recurring:demo:1:1",
+  }] });
+  assert.equal(costs.statusCode, 200, costs.body);
+  assert.equal(costs.json<TreasurySyncResponse>().applied.length, 0);
+  const balance = await post({ ...tracked, at: second, holdings: [{ symbol: "BTC", quantity: "0.05" }] });
+  assert.equal(balance.statusCode, 200, balance.body);
+  assert.equal(balance.json<TreasurySyncResponse>().applied[0].after, "0.05");
 });

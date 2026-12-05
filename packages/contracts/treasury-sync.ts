@@ -19,6 +19,19 @@ export type TreasurySyncHolding = {
   quantity: string;
   priceCny?: string;
 };
+export type TreasuryEarnYield = { symbol: string; at: string; quantity: string; sourceId: string };
+export type TreasuryCostEvent = TreasuryEarnYield & { amount: string };
+export type TreasuryCostReconciliation = {
+  symbol: string;
+  assetId?: string;
+  costBasisAt?: string;
+  status: "none" | "reconciled" | "unreconciled";
+  averageCost: string | null;
+  coveredQuantity: string;
+  actualQuantity: string;
+  walletQuantity: string;
+  unreconciledDelta: string;
+};
 export type TreasurySyncRequest = {
   walletId?: string;
   walletName?: string;
@@ -31,6 +44,11 @@ export type TreasurySyncRequest = {
   minDeltaCny?: string;
   balance?: string;
   holdings?: TreasurySyncHolding[];
+  costTrackedSymbols?: string[];
+  costEvents?: TreasuryCostEvent[];
+  earnYields?: TreasuryEarnYield[];
+  /** Symbols with unsettled buys, incomplete balances, or fees that cannot be priced. */
+  costUnverifiedSymbols?: string[];
 };
 export type TreasurySyncResponse = {
   dryRun: boolean;
@@ -45,6 +63,7 @@ export type TreasurySyncResponse = {
     assetId?: string; symbol?: string; previous: string | null;
     requested: string; reason: typeof skipReasons[number];
   }[];
+  costReconciliation?: TreasuryCostReconciliation[];
   revision?: string;
 };
 
@@ -58,13 +77,22 @@ const name = { ...text, maxLength: 120 };
 const symbol = { ...text, minLength: 1, maxLength: 32, pattern: "\\S" };
 const quoteId = { ...text, pattern: quoteIdPattern };
 const category = { ...text, enum: categories };
-const object = (properties: Record<string, unknown>, required: string[]) => ({
+const object = <P extends Record<string, unknown>>(properties: P, required: string[]) => ({
   type: "object", additionalProperties: false, properties, required,
 });
-const array = (items: object) => ({ type: "array", items });
+const array = <T extends object>(items: T) => ({ type: "array", items });
 const holdingProperties = {
   symbol, name, kind: { ...text, enum: kinds }, quoteId, quantity: unsignedDecimal, priceCny: unsignedDecimal,
 };
+export const treasuryEarnSourcePattern = "^okx:earn:[A-Za-z0-9_.-]{1,32}:[A-Z0-9]{1,32}:[0-9]+$";
+export const treasuryCostSourcePattern = "^okx:recurring:[A-Za-z0-9_.-]{1,32}:[0-9]+:[0-9]+$";
+const earnProperties = {
+  symbol, at, quantity: unsignedDecimal, sourceId: { ...text, pattern: treasuryEarnSourcePattern, maxLength: 120 },
+};
+const costProperties = {
+  ...earnProperties, amount: unsignedDecimal, sourceId: { ...text, pattern: treasuryCostSourcePattern, maxLength: 120 },
+};
+const symbolList = { ...array(symbol), maxItems: 200 };
 const requestProperties = {
   walletId: uuid,
   walletName: { ...name, minLength: 1, pattern: "\\S" },
@@ -77,6 +105,10 @@ const requestProperties = {
   minDeltaCny: { ...unsignedDecimal, default: treasurySyncDefaults.minDeltaCny },
   balance: signedDecimal,
   holdings: { ...array(object(holdingProperties, ["symbol", "quantity"])), maxItems: 200 },
+  costTrackedSymbols: symbolList,
+  costUnverifiedSymbols: symbolList,
+  costEvents: array(object(costProperties, ["symbol", "at", "quantity", "sourceId", "amount"])),
+  earnYields: array(object(earnProperties, ["symbol", "at", "quantity", "sourceId"])),
 };
 export const treasurySyncRequestSchema = {
   ...object(requestProperties, []),
@@ -84,18 +116,18 @@ export const treasurySyncRequestSchema = {
   oneOf: [{ required: ["balance"] }, { required: ["holdings"] }],
 };
 
-// Fastify coerces body values by default. Decimal strings and write flags must arrive with their JSON types intact.
-function hasJsonTypes(value: unknown, properties: Record<string, { type: string }>): boolean {
+// Fastify coerces values by default. Keep nested decimals, symbols and flags in their original JSON types.
+type JsonShape = { type: string; properties?: Record<string, JsonShape>; items?: JsonShape };
+function hasJsonTypes(value: unknown, shape: JsonShape): boolean {
+  if (shape.items) return Array.isArray(value) && value.every((item) => hasJsonTypes(item, shape.items!));
+  if (!shape.properties) return typeof value === shape.type;
+  const properties = shape.properties;
   return !!value && typeof value === "object" && !Array.isArray(value) &&
-    Object.entries(value).every(([key, data]) => {
-      if (!Object.hasOwn(properties, key)) return false;
-      const { type } = properties[key];
-      return type === "array"
-        ? Array.isArray(data) && data.every((holding) => hasJsonTypes(holding, holdingProperties))
-        : typeof data === type;
-    });
+    Object.entries(value).every(([key, data]) => Object.hasOwn(properties, key) && hasJsonTypes(data, properties[key]));
 }
-export const hasTreasurySyncJsonTypes = (value: unknown) => hasJsonTypes(value, requestProperties);
+export const hasTreasurySyncJsonTypes = (value: unknown) => hasJsonTypes(value, {
+  type: "object", properties: requestProperties,
+});
 
 // Replaying independent deltas can produce an aggregate wider than an individual entry.
 const aggregateDecimal = { ...text, pattern: "^-?[0-9]+(\\.[0-9]{1,12})?$" };
@@ -115,5 +147,11 @@ export const treasurySyncResponseSchema = object({
   skipped: array(object({
     ...assetRef, requested: signedDecimal, reason: { enum: skipReasons },
   }, ["previous", "requested", "reason"])),
+  costReconciliation: array(object({
+    symbol, assetId: uuid, costBasisAt: at,
+    status: { enum: ["none", "reconciled", "unreconciled"] },
+    averageCost: previous, coveredQuantity: aggregateDecimal, actualQuantity: aggregateDecimal,
+    walletQuantity: aggregateDecimal, unreconciledDelta: aggregateDecimal,
+  }, ["symbol", "status", "averageCost", "coveredQuantity", "actualQuantity", "walletQuantity", "unreconciledDelta"])),
   revision: { ...text, pattern: "^[0-9]+$" },
 }, ["dryRun", "wallet", "at", "createdAssets", "applied", "skipped"]);

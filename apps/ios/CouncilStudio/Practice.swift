@@ -7,6 +7,7 @@ struct PracticeScreen: View {
   @Environment(Studio.self) private var studio
   @AppStorage("studio-practice-domain") private var domainId = ""
   @AppStorage("studio-practice-activity") private var activityId = ""
+  @AppStorage("studio-practice-pomodoro") private var pomodoro = false
   @State private var eventId = ""
   @State private var problemId = ""
   @State private var solutionId = ""
@@ -178,7 +179,10 @@ struct PracticeScreen: View {
             }
             Spacer()
             Button {
-              Task { await studio.start(domain: domain, activity: eventActivity, problem: problem, solution: solution, event: event, focus: selectedFocus) }
+              Task {
+                await studio.start(domain: domain, activity: eventActivity, problem: problem,
+                  solution: solution, event: event, focus: selectedFocus, pomodoro: pomodoro)
+              }
             } label: {
               Image(systemName: "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
                 .frame(width: 60, height: 60).background(Ink.text, in: Circle())
@@ -244,6 +248,7 @@ struct PracticeScreen: View {
               }
             }
           }
+          PracticeTimerModeMenu(pomodoro: $pomodoro)
           Hairline()
           StatRow(items: [
             ("今日", Clock.span(summary.daily[Day.today] ?? 0)),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { timeSummary } from "../index.ts";
+import { intervalsFor, pomodoroDeadline, sessionElapsedSeconds, timeSummary } from "../index.ts";
 const session = (
   id: string,
   segments: string[],
@@ -58,4 +58,24 @@ test("DST day is a calendar day rather than fixed 24 hours", () => {
     "America/New_York",
   );
   assert.deepEqual(s.daily, { "2026-03-08": 23 * 3600 });
+});
+
+test("pomodoro deadline caps both totals and timeline and excludes paused gaps", () => {
+  const runningSince = "2026-11-06T15:58:00.500Z";
+  const start = Date.parse(runningSince);
+  const deadline = start + 20 * 60_000;
+  const now = deadline + 2 * 3600_000;
+  const timer = session("p", ["2026-11-06T15:05:00Z/2026-11-06T15:10:00Z"], {
+    status: "running", timerMode: "pomodoro", elapsedSeconds: 300, runningSince,
+  });
+  assert.equal(pomodoroDeadline(timer), deadline);
+  assert.equal(sessionElapsedSeconds(timer, start + 90000), 390);
+  assert.equal(sessionElapsedSeconds(timer, now), 1500);
+  assert.equal(intervalsFor(timer, now).at(-1)?.end, deadline);
+  assert.deepEqual(timeSummary([timer], now).daily, {
+    "2026-11-06": 419.5, "2026-11-07": 1080.5,
+  });
+  const paused = { ...timer, data: { ...timer.data, status: "paused" } };
+  assert.equal(pomodoroDeadline(paused), undefined);
+  assert.equal(sessionElapsedSeconds(paused, now), 300);
 });

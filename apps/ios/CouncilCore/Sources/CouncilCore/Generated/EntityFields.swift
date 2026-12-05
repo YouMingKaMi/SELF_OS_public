@@ -272,12 +272,13 @@ public struct SessionFields: EntityFields {
   public var endedAt: String?
   public var elapsedSeconds: Double?
   public var runningSince: String?
+  public var timerMode: String?
   public var status: String
   public var note: String?
   public var manual: Bool?
   public var segments: [String]?
   public var focusId: String?
-  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, title: String, day: String, startedAt: String? = nil, endedAt: String? = nil, elapsedSeconds: Double? = nil, runningSince: String? = nil, status: String, note: String? = nil, manual: Bool? = nil, segments: [String]? = nil, focusId: String? = nil) {
+  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, title: String, day: String, startedAt: String? = nil, endedAt: String? = nil, elapsedSeconds: Double? = nil, runningSince: String? = nil, timerMode: String? = nil, status: String, note: String? = nil, manual: Bool? = nil, segments: [String]? = nil, focusId: String? = nil) {
     self.domainId = domainId
     self.activityId = activityId
     self.eventId = eventId
@@ -289,6 +290,7 @@ public struct SessionFields: EntityFields {
     self.endedAt = endedAt
     self.elapsedSeconds = elapsedSeconds
     self.runningSince = runningSince
+    self.timerMode = timerMode
     self.status = status
     self.note = note
     self.manual = manual
@@ -313,6 +315,7 @@ public struct SessionFields: EntityFields {
     self.endedAt = record.data["endedAt"]?.stringValue
     self.elapsedSeconds = record.data["elapsedSeconds"]?.numberValue
     self.runningSince = record.data["runningSince"]?.stringValue
+    self.timerMode = record.data["timerMode"]?.stringValue
     self.status = status
     self.note = record.data["note"]?.stringValue
     self.manual = record.data["manual"]?.boolValue
@@ -332,6 +335,7 @@ public struct SessionFields: EntityFields {
     if let endedAt { data["endedAt"] = .string(endedAt) }
     if let elapsedSeconds { data["elapsedSeconds"] = .number(elapsedSeconds) }
     if let runningSince { data["runningSince"] = .string(runningSince) }
+    if let timerMode { data["timerMode"] = .string(timerMode) }
     data["status"] = .string(status)
     if let note { data["note"] = .string(note) }
     if let manual { data["manual"] = .bool(manual) }
@@ -1073,14 +1077,20 @@ public struct AssetFields: EntityFields {
   public var quoteId: String?
   public var currency: String?
   public var manualPrice: String?
+  public var costBasisAt: String?
+  public var costBasisQuantity: String?
+  public var costBasisAmount: String?
   public var order: Double?
-  public init(name: String, symbol: String? = nil, kind: String, quoteId: String? = nil, currency: String? = nil, manualPrice: String? = nil, order: Double? = nil) {
+  public init(name: String, symbol: String? = nil, kind: String, quoteId: String? = nil, currency: String? = nil, manualPrice: String? = nil, costBasisAt: String? = nil, costBasisQuantity: String? = nil, costBasisAmount: String? = nil, order: Double? = nil) {
     self.name = name
     self.symbol = symbol
     self.kind = kind
     self.quoteId = quoteId
     self.currency = currency
     self.manualPrice = manualPrice
+    self.costBasisAt = costBasisAt
+    self.costBasisQuantity = costBasisQuantity
+    self.costBasisAmount = costBasisAmount
     self.order = order
   }
   public init?(_ record: Record) {
@@ -1094,6 +1104,9 @@ public struct AssetFields: EntityFields {
     self.quoteId = record.data["quoteId"]?.stringValue
     self.currency = record.data["currency"]?.stringValue
     self.manualPrice = record.data["manualPrice"]?.stringValue
+    self.costBasisAt = record.data["costBasisAt"]?.stringValue
+    self.costBasisQuantity = record.data["costBasisQuantity"]?.stringValue
+    self.costBasisAmount = record.data["costBasisAmount"]?.stringValue
     self.order = record.data["order"]?.numberValue
   }
   public var data: [String: JSONValue] {
@@ -1104,6 +1117,9 @@ public struct AssetFields: EntityFields {
     if let quoteId { data["quoteId"] = .string(quoteId) }
     if let currency { data["currency"] = .string(currency) }
     if let manualPrice { data["manualPrice"] = .string(manualPrice) }
+    if let costBasisAt { data["costBasisAt"] = .string(costBasisAt) }
+    if let costBasisQuantity { data["costBasisQuantity"] = .string(costBasisQuantity) }
+    if let costBasisAmount { data["costBasisAmount"] = .string(costBasisAmount) }
     if let order { data["order"] = .number(order) }
     return data
   }
@@ -1148,7 +1164,11 @@ public struct WalletEntryFields: EntityFields {
   public var reason: String?
   public var unitPrice: String?
   public var exchangeRate: String?
-  public init(walletId: String, assetId: String? = nil, mode: String, quantity: String, at: String, reason: String? = nil, unitPrice: String? = nil, exchangeRate: String? = nil) {
+  public var costKind: String?
+  public var costQuantity: String?
+  public var costAmount: String?
+  public var costSourceId: String?
+  public init(walletId: String, assetId: String? = nil, mode: String, quantity: String, at: String, reason: String? = nil, unitPrice: String? = nil, exchangeRate: String? = nil, costKind: String? = nil, costQuantity: String? = nil, costAmount: String? = nil, costSourceId: String? = nil) {
     self.walletId = walletId
     self.assetId = assetId
     self.mode = mode
@@ -1157,6 +1177,10 @@ public struct WalletEntryFields: EntityFields {
     self.reason = reason
     self.unitPrice = unitPrice
     self.exchangeRate = exchangeRate
+    self.costKind = costKind
+    self.costQuantity = costQuantity
+    self.costAmount = costAmount
+    self.costSourceId = costSourceId
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -1173,6 +1197,10 @@ public struct WalletEntryFields: EntityFields {
     self.reason = record.data["reason"]?.stringValue
     self.unitPrice = record.data["unitPrice"]?.stringValue
     self.exchangeRate = record.data["exchangeRate"]?.stringValue
+    self.costKind = record.data["costKind"]?.stringValue
+    self.costQuantity = record.data["costQuantity"]?.stringValue
+    self.costAmount = record.data["costAmount"]?.stringValue
+    self.costSourceId = record.data["costSourceId"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -1184,6 +1212,10 @@ public struct WalletEntryFields: EntityFields {
     if let reason { data["reason"] = .string(reason) }
     if let unitPrice { data["unitPrice"] = .string(unitPrice) }
     if let exchangeRate { data["exchangeRate"] = .string(exchangeRate) }
+    if let costKind { data["costKind"] = .string(costKind) }
+    if let costQuantity { data["costQuantity"] = .string(costQuantity) }
+    if let costAmount { data["costAmount"] = .string(costAmount) }
+    if let costSourceId { data["costSourceId"] = .string(costSourceId) }
     return data
   }
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "./mobile-treasury.css";
 import {
   isLocalMode,
@@ -6,22 +6,44 @@ import {
   put,
   putKey,
   remove,
+  saveEdit,
   type AnyEntity as Entity,
   type Data,
 } from "../../data/entities.ts";
 import { useQuotes, searchQuotes, fetchQuotes } from "../../data/quotes.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { str, perform } from "../../ui/shared.tsx";
+import { useReleaseChannel } from "../workspace-config.ts";
 import { money } from "../finance-model.ts";
 import {
   treasury,
   treasuryTrend,
+  treasuryCosts,
+  isCostOnlyEntry,
+  parseDecimal,
   formatDecimal,
   holdingValueCents,
   type AssetTotal,
   type EntryChange,
+  type TreasuryCost,
   type TreasuryReport,
 } from "../../../../../modules/treasury/index.ts";
+import {
+  buildCostHistory,
+  costCurrencyOf,
+  costCurvePoints,
+  divideCostDecimal,
+  formatCostNumber,
+  formatCostScaled,
+  formatReturnPct,
+  formatSignedQty,
+  isValidLocalDateTime,
+  isValidSignedDecimal,
+  isValidUnsignedDecimal,
+  multiplyCostDecimal,
+  normalizeSignedDecimal,
+  useCostBasisDraft,
+} from "../treasury-cost-ui.ts";
 import type { AssetKind, Quote, QuoteMatch } from "../../../../../packages/contracts/quotes.ts";
 import {
   InkScreen,
@@ -34,6 +56,7 @@ import {
   InkSegmented,
   InkChipBar,
   InkEmpty,
+  InkSwitch,
   InkSheet,
   InkActionSheet,
   InkLineChart,
@@ -55,6 +78,7 @@ type SheetState =
   | { kind: "search"; assetKind: AssetKind }
   | { kind: "wallet"; entity?: Entity; mode: "plain" | "account" }
   | { kind: "asset"; entity: Entity }
+  | { kind: "costBasis"; assetId: string }
   | { kind: "holding"; walletId?: string; assetId?: string; entity?: Entity }
   | { kind: "plainEntry"; walletId: string; initialMode?: "set" | "delta"; entity?: Entity }
   | { kind: "quickMove" }
@@ -220,6 +244,7 @@ function formatDeltaEntry(
 /* ─────────────────────────── Main Export ─────────────────────────── */
 
 export function MobileTreasury() {
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities("wallet", "walletEntry", "asset", "assetPrice");
   const { prices, wallets, entries, assets } = useMemo(
     () => ({
@@ -259,6 +284,28 @@ export function MobileTreasury() {
     () => treasury({ wallets, assets, entries, prices, live: livePrices, now }),
     [wallets, assets, entries, prices, livePrices, now],
   );
+  const costLivePrices = useMemo(
+    () =>
+      Object.fromEntries(
+        assets.flatMap((a) => {
+          const q = quotes[str(a, "quoteId")];
+          return q && q.currency === costCurrencyOf(a) ? [[a.id, q.price]] : [];
+        }),
+      ),
+    [assets, quotes],
+  );
+  const costs = useMemo(
+    () =>
+      treasuryCosts({
+        assets,
+        entries,
+        actualQuantities: Object.fromEntries(
+          Object.entries(report.assets).map(([id, total]) => [id, total.quantity]),
+        ),
+        livePrices: costLivePrices,
+      }),
+    [assets, entries, report.assets, costLivePrices],
+  );
 
   const unitOf = (a: Entity): Unit => {
     const q = quoteOf(a);
@@ -279,6 +326,9 @@ export function MobileTreasury() {
   const [detail, setDetail] = useState<DetailRoute | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [sheet, setSheet] = useState<SheetState>(null);
+  useEffect(() => {
+    if (!isBeta && sheet?.kind === "costBasis") setSheet(null);
+  }, [isBeta, sheet]);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState("");
 
@@ -365,7 +415,7 @@ export function MobileTreasury() {
 
   const lastEntryAt = (walletId: string) =>
     entries
-      .filter((e) => e.data.walletId === walletId)
+      .filter((e) => e.data.walletId === walletId && !isCostOnlyEntry(e) && !e.data.costSourceId)
       .reduce((at, e) => (str(e, "at") > at ? str(e, "at") : at), "");
 
   const heldIn = (walletId: string) =>
@@ -435,6 +485,8 @@ export function MobileTreasury() {
           entries={entries}
           prices={prices}
           livePrices={livePrices}
+          cost={isBeta ? costs[activeAsset.id] : undefined}
+          showCost={isBeta}
           quote={quoteOf(activeAsset)}
           quoteStatus={
             str(activeAsset, "quoteId")
@@ -446,6 +498,7 @@ export function MobileTreasury() {
           onHolding={(walletId, entity) =>
             setSheet({ kind: "holding", walletId, assetId: activeAsset.id, entity })
           }
+          onCalibrateCost={() => setSheet({ kind: "costBasis", assetId: activeAsset.id })}
           onEditAsset={() => setSheet({ kind: "asset", entity: activeAsset })}
           onNewAccount={() => setSheet({ kind: "wallet", mode: "account" })}
         />
@@ -567,6 +620,7 @@ export function MobileTreasury() {
                         const aTotal = report.assets[asset.id];
                         const q = quoteOf(asset);
                         const aUnit = unitOf(asset);
+                        const cost = costs[asset.id];
                         const wCount = Object.values(aTotal?.byWallet ?? {}).filter((q) => q !== 0n).length;
                         const symbol = str(asset, "symbol");
                         return (
@@ -603,6 +657,14 @@ export function MobileTreasury() {
                                       {q.changePercent >= 0 ? "+" : ""}
                                       {q.changePercent.toFixed(2)}%
                                     </span>
+                                  )}
+                                  {isBeta && cost?.averageCost != null && (
+                                    <span>
+                                      均价 {formatCostScaled(cost.averageCost, cost.currency, { unitPrice: true })}
+                                    </span>
+                                  )}
+                                  {isBeta && cost?.status === "unreconciled" && (
+                                    <span className="mt-cost-warn-inline">待核对</span>
                                   )}
                                 </span>
                               </span>
@@ -887,6 +949,17 @@ export function MobileTreasury() {
         />
       )}
 
+      {isBeta && sheet?.kind === "costBasis" && (() => {
+        const target = assets.find((a) => a.id === sheet.assetId);
+        return target ? (
+          <CostBasisSheet
+            asset={target}
+            actualQuantity={report.assets[target.id]?.quantity ?? 0n}
+            onClose={() => setSheet(null)}
+          />
+        ) : null;
+      })()}
+
       {sheet?.kind === "holding" && (
         <HoldingFormSheet
           accounts={accounts}
@@ -895,6 +968,7 @@ export function MobileTreasury() {
           initialWalletId={sheet.walletId}
           initialAssetId={sheet.assetId}
           entity={sheet.entity}
+          showCostFields={isBeta}
           onClose={() => setSheet(null)}
         />
       )}
@@ -904,7 +978,9 @@ export function MobileTreasury() {
           walletId={sheet.walletId}
           wallet={wallets.find((w) => w.id === sheet.walletId)}
           currentBalance={report.wallets[sheet.walletId]?.quantity}
-          hasEntries={entries.some((e) => e.data.walletId === sheet.walletId)}
+          hasEntries={entries.some(
+            (e) => e.data.walletId === sheet.walletId && !isCostOnlyEntry(e) && !e.data.costSourceId,
+          )}
           initialMode={sheet.initialMode}
           entity={sheet.entity}
           onClose={() => setSheet(null)}
@@ -1052,11 +1128,14 @@ function AssetDetailView({
   entries,
   prices,
   livePrices,
+  cost,
+  showCost,
   quote,
   quoteStatus,
   unit,
   onBack,
   onHolding,
+  onCalibrateCost,
   onEditAsset,
   onNewAccount,
 }: {
@@ -1066,11 +1145,14 @@ function AssetDetailView({
   entries: Entity[];
   prices: Entity[];
   livePrices: Record<string, string | undefined>;
+  cost?: TreasuryCost;
+  showCost: boolean;
   quote: Quote | undefined;
   quoteStatus?: string;
   unit: Unit;
   onBack: () => void;
   onHolding: (walletId?: string, entity?: Entity) => void;
+  onCalibrateCost: () => void;
   onEditAsset: () => void;
   onNewAccount: () => void;
 }) {
@@ -1110,9 +1192,11 @@ function AssetDetailView({
   );
   const orderedEntries = useMemo(
     () =>
-      [...assetEntries].sort(
-        (a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id),
-      ),
+      assetEntries
+        .filter((e) => !isCostOnlyEntry(e) && !e.data.costSourceId)
+        .sort(
+          (a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id),
+        ),
     [assetEntries],
   );
 
@@ -1173,6 +1257,16 @@ function AssetDetailView({
           ]}
         />
       </InkCard>
+
+      {cost && (
+        <AssetCostCard
+          asset={asset}
+          cost={cost}
+          entries={assetEntries}
+          quote={quote}
+          onCalibrate={onCalibrateCost}
+        />
+      )}
 
       <InkSectionLabel
         title="来自哪些钱包"
@@ -1251,6 +1345,16 @@ function AssetDetailView({
               );
               const wName = walletName(entry.data.walletId);
               const titleText = info.title ? `${wName} · ${info.title}` : wName;
+              const costSuffix = (() => {
+                if (!showCost || entry.data.mode !== "delta") return "";
+                const currency = costCurrencyOf(asset);
+                if (entry.data.costKind === "buy") {
+                  const amt = parseDecimal(str(entry, "costAmount"));
+                  return amt !== null ? ` · 买入成本 ${formatCostScaled(amt, currency)}` : "";
+                }
+                if (entry.data.costKind === "sell") return " · 按原均价扣减成本";
+                return "";
+              })();
               return (
                 <React.Fragment key={entry.id}>
                   {idx > 0 && <InkHairline />}
@@ -1261,7 +1365,7 @@ function AssetDetailView({
                   >
                     <span className="mk-row-main">
                       <span className="mk-row-title clamp-1">{titleText}</span>
-                      <span className="mk-row-sub">{info.sub}</span>
+                      <span className="mk-row-sub">{info.sub}{costSuffix}</span>
                     </span>
                     <span className="mk-row-right">
                       <span
@@ -1342,9 +1446,11 @@ function WalletDetailView({
 
   const orderedEntries = useMemo(
     () =>
-      [...walletEntries].sort(
-        (a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id),
-      ),
+      walletEntries
+        .filter((e) => !isCostOnlyEntry(e) && !e.data.costSourceId)
+        .sort(
+          (a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id),
+        ),
     [walletEntries],
   );
 
@@ -1362,7 +1468,7 @@ function WalletDetailView({
           <InkNavIcon
             icon="plus"
             label="记录变化"
-            onClick={() => onAddEntry(walletEntries.length ? "delta" : "set")}
+            onClick={() => onAddEntry(orderedEntries.length ? "delta" : "set")}
           />
         </>
       }
@@ -1529,9 +1635,11 @@ function AccountDetailView({
 
   const orderedEntries = useMemo(
     () =>
-      [...accountEntries].sort(
-        (a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id),
-      ),
+      accountEntries
+        .filter((e) => !isCostOnlyEntry(e) && !e.data.costSourceId)
+        .sort(
+          (a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id),
+        ),
     [accountEntries],
   );
 
@@ -2118,9 +2226,10 @@ function AssetEditSheet({
   onClose: () => void;
   onDeleted: () => void;
 }) {
-  const [name, setName] = useState(str(entity, "name"));
-  const [symbol, setSymbol] = useState(str(entity, "symbol"));
-  const [manualPrice, setManualPrice] = useState(str(entity, "manualPrice"));
+  const [baseEntity] = useState<Entity>(() => entity);
+  const [name, setName] = useState(str(baseEntity, "name"));
+  const [symbol, setSymbol] = useState(str(baseEntity, "symbol"));
+  const [manualPrice, setManualPrice] = useState(str(baseEntity, "manualPrice"));
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
@@ -2135,7 +2244,7 @@ function AssetEditSheet({
     setError("");
     try {
       const next: Data = {
-        ...entity.data,
+        ...baseEntity.data,
         name: name.trim(),
         symbol: symbol.trim(),
       };
@@ -2144,7 +2253,7 @@ function AssetEditSheet({
       } else {
         delete next.manualPrice;
       }
-      await put("asset", next, entity);
+      await saveEdit("asset", baseEntity.id, baseEntity.data, next);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
@@ -2240,6 +2349,7 @@ function HoldingFormSheet({
   initialWalletId,
   initialAssetId,
   entity,
+  showCostFields,
   onClose,
 }: {
   accounts: Entity[];
@@ -2248,22 +2358,37 @@ function HoldingFormSheet({
   initialWalletId?: string;
   initialAssetId?: string;
   entity?: Entity;
+  showCostFields: boolean;
   onClose: () => void;
 }) {
+  const [baseEntity] = useState<Entity | undefined>(() => entity);
+  const initialQtyRaw = baseEntity ? str(baseEntity, "quantity") : "";
+  const initialQtyScaled =
+    baseEntity && isValidSignedDecimal(initialQtyRaw) ? parseDecimal(initialQtyRaw) : null;
+  const initialAssetIdVal = baseEntity
+    ? str(baseEntity, "assetId")
+    : initialAssetId ?? assets[0]?.id ?? "";
+  const initialCostKind = baseEntity?.data.mode === "delta" ? str(baseEntity, "costKind") : "";
+  const initialCostAmount = initialCostKind === "buy" ? str(baseEntity, "costAmount") : "";
+  const initialCostQuantity = baseEntity ? str(baseEntity, "costQuantity") : "";
+  const initialBuyPrice =
+    initialCostKind === "buy"
+      ? divideCostDecimal(initialCostAmount, initialCostQuantity || initialQtyRaw)
+      : "";
+
   const [walletId, setWalletId] = useState(
-    entity ? str(entity, "walletId") : initialWalletId ?? accounts[0]?.id ?? "",
+    baseEntity ? str(baseEntity, "walletId") : initialWalletId ?? accounts[0]?.id ?? "",
   );
-  const [assetId, setAssetId] = useState(
-    entity ? str(entity, "assetId") : initialAssetId ?? assets[0]?.id ?? "",
-  );
+  const [assetId, setAssetId] = useState(initialAssetIdVal);
   const [mode, setMode] = useState<"set" | "delta">(
-    entity ? (entity.data.mode === "delta" ? "delta" : "set") : "set",
+    baseEntity ? (baseEntity.data.mode === "delta" ? "delta" : "set") : "set",
   );
 
   const initialQty = (() => {
-    if (entity) {
-      const raw = str(entity, "quantity");
-      return entity.data.mode === "delta" && raw.startsWith("-") ? raw.slice(1) : raw;
+    if (baseEntity) {
+      return baseEntity.data.mode === "delta" && initialQtyRaw.startsWith("-")
+        ? initialQtyRaw.slice(1)
+        : initialQtyRaw;
     }
     if (walletId && assetId) {
       const cur = report.assets[assetId]?.byWallet[walletId];
@@ -2273,31 +2398,72 @@ function HoldingFormSheet({
   })();
 
   const [negative, setNegative] = useState(
-    entity ? entity.data.mode === "delta" && str(entity, "quantity").startsWith("-") : false,
+    baseEntity ? baseEntity.data.mode === "delta" && initialQtyRaw.startsWith("-") : false,
   );
   const [quantity, setQuantity] = useState(initialQty);
-  const [reason, setReason] = useState(entity ? str(entity, "reason") : "");
-  const [atLocal, setAtLocal] = useState(() =>
-    toLocalDateTimeInput(entity ? str(entity, "at") : new Date().toISOString()),
+  const [reason, setReason] = useState(baseEntity ? str(baseEntity, "reason") : "");
+  const [exactAtIso] = useState(() =>
+    baseEntity ? str(baseEntity, "at") : new Date().toISOString(),
   );
+  const [atLocal, setAtLocal] = useState(() => toLocalDateTimeInput(exactAtIso));
+  const [atTouched, setAtTouched] = useState(false);
+  const [buyPrice, setBuyPrice] = useState(initialBuyPrice);
+  const [recordSell, setRecordSell] = useState(() => initialCostKind === "sell");
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
 
   const currentHolding =
     walletId && assetId ? report.assets[assetId]?.byWallet[walletId] : undefined;
+  const selectedAsset = assets.find((a) => a.id === assetId);
+  const currency = selectedAsset ? costCurrencyOf(selectedAsset) : "USD";
 
   const finalQty = (() => {
     const t = quantity.trim();
     if (!t) return "";
-    if (t.startsWith("-") || t.startsWith("+")) return t.replace(/^\+/, "");
+    if (t.startsWith("-") || t.startsWith("+")) return normalizeSignedDecimal(t);
     return mode === "delta" && negative ? "-" + t : t;
   })();
 
+  const qtyValid = isValidSignedDecimal(finalQty);
+  const parsedQty = qtyValid ? parseDecimal(finalQty) : null;
+  const sameEntryQty =
+    parsedQty !== null && initialQtyScaled !== null && parsedQty === initialQtyScaled;
+  const showBuyCost = showCostFields && mode === "delta" && Boolean(selectedAsset) && parsedQty !== null && parsedQty > 0n;
+  const showSellCost = showCostFields && mode === "delta" && Boolean(selectedAsset) && parsedQty !== null && parsedQty < 0n;
+  const buyPriceTrim = buyPrice.trim();
+  const preserveCostQuantity =
+    Boolean(baseEntity) &&
+    assetId === initialAssetIdVal &&
+    sameEntryQty &&
+    Boolean(initialCostQuantity);
+  const effectiveBuyQty =
+    preserveCostQuantity && initialCostKind === "buy" ? initialCostQuantity : finalQty;
+  const unchangedBuyCost =
+    Boolean(baseEntity) &&
+    initialCostKind === "buy" &&
+    assetId === initialAssetIdVal &&
+    sameEntryQty &&
+    buyPriceTrim === initialBuyPrice &&
+    Boolean(initialCostAmount);
+  const buyTotalStr = showBuyCost && buyPriceTrim
+    ? unchangedBuyCost
+      ? initialCostAmount
+      : multiplyCostDecimal(effectiveBuyQty, buyPriceTrim)
+    : null;
+  const buyTotalScaled = buyTotalStr ? parseDecimal(buyTotalStr) : null;
+  const buyPriceValid = !showBuyCost || !buyPriceTrim || (isValidUnsignedDecimal(buyPriceTrim) && buyTotalStr !== null);
+  const atValid = !atTouched || isValidLocalDateTime(atLocal);
+  const isServerManaged = Boolean(baseEntity?.data.costSourceId);
+
   const valid =
+    !isServerManaged &&
     Boolean(walletId) &&
     Boolean(assetId) &&
-    DECIMAL_RE.test(finalQty) &&
+    qtyValid &&
+    parsedQty !== null &&
+    buyPriceValid &&
+    atValid &&
     !saving;
 
   async function save() {
@@ -2305,25 +2471,64 @@ function HoldingFormSheet({
     setSaving(true);
     setError("");
     try {
-      const data: Data = entity ? { ...entity.data } : {};
+      const data: Data = baseEntity ? { ...baseEntity.data } : {};
       data.walletId = walletId;
       data.assetId = assetId;
       data.mode = mode;
       data.quantity = finalQty;
-      data.at = fromLocalDateTimeInput(atLocal);
+      data.at = atTouched ? fromLocalDateTimeInput(atLocal) : exactAtIso;
       if (reason.trim()) {
         data.reason = reason.trim();
       } else {
         delete data.reason;
       }
-      if (!entity) {
+      if (!baseEntity) {
         const price = report.assets[assetId]?.price;
         if (price != null) {
           data.unitPrice = formatDecimal(price, 12);
           data.exchangeRate = "1";
         }
+      } else if (assetId !== initialAssetIdVal) {
+        delete data.unitPrice;
+        delete data.exchangeRate;
       }
-      await put("walletEntry", data, entity);
+      if (showCostFields) {
+        delete data.costKind;
+        delete data.costAmount;
+        delete data.costQuantity;
+        delete data.costSourceId;
+        if (showBuyCost && buyTotalStr) {
+          data.costKind = "buy";
+          data.costAmount = buyTotalStr;
+          if (preserveCostQuantity && initialCostKind === "buy") {
+            data.costQuantity = initialCostQuantity;
+          }
+        } else if (showSellCost && recordSell) {
+          data.costKind = "sell";
+          if (preserveCostQuantity && initialCostKind === "sell") {
+            data.costQuantity = initialCostQuantity;
+          }
+        }
+      } else {
+        const keepHiddenCost =
+          Boolean(baseEntity) &&
+          mode === "delta" &&
+          assetId === initialAssetIdVal &&
+          sameEntryQty &&
+          ((initialCostKind === "buy" && parsedQty !== null && parsedQty > 0n && Boolean(initialCostAmount)) ||
+            (initialCostKind === "sell" && parsedQty !== null && parsedQty < 0n));
+        if (!keepHiddenCost) {
+          delete data.costKind;
+          delete data.costAmount;
+          delete data.costQuantity;
+          delete data.costSourceId;
+        }
+      }
+      if (baseEntity) {
+        await saveEdit("walletEntry", baseEntity.id, baseEntity.data, data);
+      } else {
+        await put("walletEntry", data);
+      }
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
@@ -2414,7 +2619,10 @@ function HoldingFormSheet({
           <select
             className="mk-form-select"
             value={assetId}
-            onChange={(e) => setAssetId(e.target.value)}
+            onChange={(e) => {
+              setAssetId(e.target.value);
+              setBuyPrice("");
+            }}
           >
             <option value="">请选择</option>
             {assets.map((a) => {
@@ -2444,14 +2652,54 @@ function HoldingFormSheet({
             type="datetime-local"
             className="mk-form-input mt-datetime-input"
             value={atLocal}
-            onChange={(e) => setAtLocal(e.target.value)}
+            onChange={(e) => {
+              setAtLocal(e.target.value);
+              setAtTouched(true);
+            }}
           />
         </div>
+        {showBuyCost && (
+          <div className="mk-form-row">
+            <span className="mk-form-label">买入均价 ({currency})</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              className="mk-form-input right"
+              placeholder="可选，留空不计均价"
+              value={buyPrice}
+              onChange={(e) => setBuyPrice(e.target.value)}
+            />
+          </div>
+        )}
+        {showSellCost && (
+          <div className="mk-form-row">
+            <span className="mk-form-label">按卖出扣减成本</span>
+            <InkSwitch
+              checked={recordSell}
+              onChange={setRecordSell}
+              label="按卖出同比例扣减成本"
+            />
+          </div>
+        )}
       </div>
+
+      {showBuyCost && buyTotalScaled !== null && (
+        <div className="mt-cost-note">
+          折算本次投入：{formatCostScaled(buyTotalScaled, currency)}
+        </div>
+      )}
+      {showBuyCost && !buyPriceValid && (
+        <div className="mt-form-error">买入均价需为非负数字，最多 12 位小数</div>
+      )}
+      {showSellCost && (
+        <div className="mt-cost-note">
+          开启后按原均价同比例扣减累计投入；如仅钱包间划转请保持关闭。
+        </div>
+      )}
 
       {error && <div className="mt-form-error">{error}</div>}
 
-      {entity && (
+      {entity && !isServerManaged && (
         <div className="mt-danger-zone">
           {confirmDelete ? (
             <div className="mt-confirm-row">
@@ -2504,24 +2752,27 @@ function PlainEntrySheet({
   entity?: Entity;
   onClose: () => void;
 }) {
+  const [baseEntity] = useState<Entity | undefined>(() => entity);
   const [mode, setMode] = useState<"set" | "delta">(() => {
-    if (entity) return entity.data.mode === "set" ? "set" : "delta";
+    if (baseEntity) return baseEntity.data.mode === "set" ? "set" : "delta";
     if (initialMode) return initialMode;
     return hasEntries ? "delta" : "set";
   });
 
   const [negative, setNegative] = useState(
-    entity ? entity.data.mode !== "set" && str(entity, "quantity").startsWith("-") : false,
+    baseEntity ? baseEntity.data.mode !== "set" && str(baseEntity, "quantity").startsWith("-") : false,
   );
   const [quantity, setQuantity] = useState(() => {
-    if (!entity) return "";
-    const raw = str(entity, "quantity");
-    return entity.data.mode !== "set" && raw.startsWith("-") ? raw.slice(1) : raw;
+    if (!baseEntity) return "";
+    const raw = str(baseEntity, "quantity");
+    return baseEntity.data.mode !== "set" && raw.startsWith("-") ? raw.slice(1) : raw;
   });
-  const [reason, setReason] = useState(entity ? str(entity, "reason") : "");
-  const [atLocal, setAtLocal] = useState(() =>
-    toLocalDateTimeInput(entity ? str(entity, "at") : new Date().toISOString()),
+  const [reason, setReason] = useState(baseEntity ? str(baseEntity, "reason") : "");
+  const [exactAtIso] = useState(() =>
+    baseEntity ? str(baseEntity, "at") : new Date().toISOString(),
   );
+  const [atLocal, setAtLocal] = useState(() => toLocalDateTimeInput(exactAtIso));
+  const [atTouched, setAtTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
@@ -2529,29 +2780,38 @@ function PlainEntrySheet({
   const finalQty = (() => {
     const t = quantity.trim();
     if (!t) return "";
-    if (t.startsWith("-") || t.startsWith("+")) return t.replace(/^\+/, "");
+    if (t.startsWith("-") || t.startsWith("+")) return normalizeSignedDecimal(t);
     return mode === "delta" && negative ? "-" + t : t;
   })();
 
-  const valid = DECIMAL_RE.test(finalQty) && !saving;
+  const atValid = !atTouched || isValidLocalDateTime(atLocal);
+  const valid = isValidSignedDecimal(finalQty) && atValid && !saving;
 
   async function save() {
     if (!valid) return;
     setSaving(true);
     setError("");
     try {
-      const data: Data = entity ? { ...entity.data } : {};
+      const data: Data = baseEntity ? { ...baseEntity.data } : {};
       data.walletId = walletId;
       data.mode = mode;
       data.quantity = finalQty;
-      data.at = fromLocalDateTimeInput(atLocal);
+      data.at = atTouched ? fromLocalDateTimeInput(atLocal) : exactAtIso;
       if (reason.trim()) {
         data.reason = reason.trim();
       } else {
         delete data.reason;
       }
       delete data.assetId;
-      await put("walletEntry", data, entity);
+      delete data.costKind;
+      delete data.costAmount;
+      delete data.costQuantity;
+      delete data.costSourceId;
+      if (baseEntity) {
+        await saveEdit("walletEntry", baseEntity.id, baseEntity.data, data);
+      } else {
+        await put("walletEntry", data);
+      }
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
@@ -2638,14 +2898,17 @@ function PlainEntrySheet({
             type="datetime-local"
             className="mk-form-input mt-datetime-input"
             value={atLocal}
-            onChange={(e) => setAtLocal(e.target.value)}
+            onChange={(e) => {
+              setAtLocal(e.target.value);
+              setAtTouched(true);
+            }}
           />
         </div>
       </div>
 
       {error && <div className="mt-form-error">{error}</div>}
 
-      {entity && (
+      {baseEntity && (
         <div className="mt-danger-zone">
           {confirmDelete ? (
             <div className="mt-confirm-row">
@@ -2660,7 +2923,7 @@ function PlainEntrySheet({
                 type="button"
                 className="mk-pill danger"
                 onClick={() => {
-                  perform(remove(entity).then(() => onClose()));
+                  perform(remove(baseEntity).then(() => onClose()));
                 }}
               >
                 确认删除
@@ -2673,6 +2936,318 @@ function PlainEntrySheet({
               onClick={() => setConfirmDelete(true)}
             >
               删除这条记录
+            </button>
+          )}
+        </div>
+      )}
+    </InkSheet>
+  );
+}
+
+/* ─────────────────────────── Cost Basis Card & Sheet ─────────────────────────── */
+
+function AssetCostCard({
+  asset,
+  cost,
+  entries,
+  quote,
+  onCalibrate,
+}: {
+  asset: Entity;
+  cost: TreasuryCost;
+  entries: Entity[];
+  quote: Quote | undefined;
+  onCalibrate: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const symbol = str(asset, "symbol") || str(asset, "name");
+  const curvePoints = useMemo(() => costCurvePoints(cost), [cost]);
+  const validCurveCount = useMemo(
+    () => curvePoints.filter((p) => p.y !== null).length,
+    [curvePoints],
+  );
+  const history = useMemo(
+    () => buildCostHistory(asset, entries, cost.currency),
+    [asset, entries, cost.currency],
+  );
+  const matchingQuote = quote && quote.currency === cost.currency ? quote : undefined;
+
+  const statusLabel =
+    cost.status === "reconciled"
+      ? "已核对"
+      : cost.status === "unreconciled"
+        ? "待核对"
+        : "未设置";
+  const pnlTone: "normal" | "live" | "danger" =
+    cost.unrealizedPnl === null
+      ? "normal"
+      : cost.unrealizedPnl >= 0n
+        ? "live"
+        : "danger";
+  const retTone: "normal" | "live" | "danger" =
+    cost.unrealizedReturnPct === null
+      ? "normal"
+      : cost.unrealizedReturnPct >= 0n
+        ? "live"
+        : "danger";
+  const visibleHistory = showAll ? history : history.slice(0, 6);
+
+  return (
+    <>
+      <InkSectionLabel
+        title={`成本与均价（${cost.currency}）`}
+        aside={
+          <span className={`mt-cost-status ${cost.status}`}>{statusLabel}</span>
+        }
+      />
+      <InkCard>
+        {!cost.hasCost ? (
+          <>
+            <div className="mt-cost-note">
+              按标的本币（{cost.currency}）记录平均成本。设置初始均价与持仓后，手动买入与自动定投将自动滚动更新均价并绘制曲线。
+            </div>
+            <button
+              type="button"
+              className="mk-pill solid full"
+              onClick={onCalibrate}
+            >
+              设置成本基线
+            </button>
+          </>
+        ) : (
+          <>
+            {cost.status === "unreconciled" && (
+              <div className="mt-cost-alert" role="status">
+                成本待核对：已记录成本覆盖 {showQty(cost.coveredQuantity)} {symbol}，实际持仓{" "}
+                {showQty(cost.actualQuantity)} {symbol}（差 {formatSignedQty(cost.unreconciledDelta)}{" "}
+                {symbol}）。请核对定投或转入记录后再校准基线，系统不会按零成本摊薄。
+              </div>
+            )}
+
+            <div className="mt-cost-hero">
+              <div>
+                <div className="mt-hero-eyebrow">当前均价（{cost.currency}）</div>
+                <InkFigure
+                  value={
+                    cost.averageCost === null
+                      ? "已清仓"
+                      : formatCostScaled(cost.averageCost, cost.currency, { unitPrice: true })
+                  }
+                  size="md"
+                />
+              </div>
+              {matchingQuote && (
+                <span className="mt-cost-hero-sub">
+                  现价 {signOf(matchingQuote.currency)}
+                  {showUnitPrice(matchingQuote.price)}
+                </span>
+              )}
+            </div>
+
+            <InkHairline />
+            <div className="mt-cost-stats">
+              <InkStatRow
+                items={[
+                  {
+                    label: "累计投入",
+                    value: formatCostScaled(cost.totalCost, cost.currency),
+                  },
+                  {
+                    label: "浮盈亏",
+                    value: formatCostScaled(cost.unrealizedPnl, cost.currency, { signed: true }),
+                    tone: pnlTone,
+                  },
+                  {
+                    label: "收益率",
+                    value: formatReturnPct(cost.unrealizedReturnPct),
+                    tone: retTone,
+                  },
+                ]}
+              />
+            </div>
+
+            <InkHairline />
+            {cost.points.length >= 2 && validCurveCount >= 1 ? (
+              <InkLineChart
+                points={curvePoints}
+                label={`当前均价曲线（${cost.currency}）`}
+                formatValue={(v) =>
+                  formatCostNumber(v, cost.currency, { unitPrice: true })
+                }
+                height={128}
+              />
+            ) : (
+              <div className="mt-cost-note">
+                {cost.averageCost !== null
+                  ? `已记录起点均价 ${formatCostScaled(cost.averageCost, cost.currency, { unitPrice: true })}，下一笔买入或定投后自动生成均价曲线。`
+                  : "当前已清仓；下次买入或设置基线后重新开始记录均价曲线。"}
+              </div>
+            )}
+
+            {history.length > 0 && (
+              <>
+                <InkHairline />
+                <div className="mt-list">
+                  {visibleHistory.map((item, idx) => (
+                    <React.Fragment key={item.id}>
+                      {idx > 0 && <InkHairline />}
+                      <div className="mt-cost-history-row">
+                        <span className="mk-row-main">
+                          <span className="mk-row-title clamp-1">
+                            {item.title}
+                            {item.badge && (
+                              <span className="mt-cost-tag">{item.badge}</span>
+                            )}
+                          </span>
+                          <span className="mk-row-sub">
+                            {formatMonthDay(item.at)} · {item.subtitle}
+                          </span>
+                        </span>
+                        <span className="mk-row-right">
+                          <span className="mk-row-val">{item.amountText}</span>
+                        </span>
+                      </div>
+                    </React.Fragment>
+                  ))}
+                  {history.length > 6 && (
+                    <>
+                      <InkHairline />
+                      <button
+                        type="button"
+                        className="mt-add-row-btn"
+                        onClick={() => setShowAll((v) => !v)}
+                      >
+                        {showAll ? "收起成本明细" : `查看全部成本明细（共 ${history.length} 条）`}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              className="mt-add-row-btn"
+              onClick={onCalibrate}
+            >
+              <Icon name="edit" size={15} />
+              <span>校准成本基线</span>
+            </button>
+          </>
+        )}
+      </InkCard>
+    </>
+  );
+}
+
+function CostBasisSheet({
+  asset,
+  actualQuantity,
+  onClose,
+}: {
+  asset: Entity;
+  actualQuantity: bigint;
+  onClose: () => void;
+}) {
+  const draft = useCostBasisDraft(asset, actualQuantity);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  return (
+    <InkSheet
+      open
+      title={draft.hasExisting ? "校准成本基线" : "设置成本基线"}
+      onClose={onClose}
+      rightLabel={draft.saving ? "保存中…" : "保存"}
+      rightDisabled={!draft.valid}
+      onRight={() => void draft.save().then((ok) => { if (ok) onClose(); })}
+    >
+      <div className="mt-big-amount-box">
+        <div className="mt-big-amount-hint">
+          {str(draft.baseAsset, "name")} · 当前平均成本（{draft.currency}）
+        </div>
+        <div className="mt-big-amount-row">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="mt-big-amount-input"
+            autoFocus
+            placeholder="如 85000"
+            value={draft.unitPrice}
+            onChange={(e) => draft.setUnitPrice(e.target.value)}
+          />
+        </div>
+        {draft.totalScaled !== null && (
+          <div className="mt-big-amount-hint">
+            折算总投入 {formatCostScaled(draft.totalScaled, draft.currency)}
+          </div>
+        )}
+      </div>
+
+      <div className="mk-form-group">
+        <div className="mk-form-row">
+          <span className="mk-form-label">持仓数量 ({draft.symbol})</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            className="mk-form-input right"
+            placeholder="当时持有数量"
+            value={draft.quantity}
+            onChange={(e) => draft.setQuantity(e.target.value)}
+          />
+          {actualQuantity > 0n && (
+            <button
+              type="button"
+              className="mt-cost-fill-btn"
+              onClick={draft.fillCurrentHolding}
+            >
+              当前持仓
+            </button>
+          )}
+        </div>
+        <div className="mk-form-row">
+          <span className="mk-form-label">基准时间</span>
+          <input
+            type="datetime-local"
+            className="mk-form-input mt-datetime-input"
+            value={draft.atLocal}
+            onChange={(e) => draft.onChangeAtLocal(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="mt-cost-note">
+        仅统计基准时间之后的买入、定投与零成本收益，均价严格按 {draft.currency} 计算。
+      </div>
+
+      {draft.error && <div className="mt-form-error">{draft.error}</div>}
+
+      {draft.hasExisting && (
+        <div className="mt-danger-zone">
+          {confirmClear ? (
+            <div className="mt-confirm-row">
+              <button
+                type="button"
+                className="mk-pill"
+                onClick={() => setConfirmClear(false)}
+              >
+                保留
+              </button>
+              <button
+                type="button"
+                className="mk-pill danger"
+                disabled={draft.saving}
+                onClick={() => void draft.clear().then((ok) => { if (ok) onClose(); })}
+              >
+                确认清除基线
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="mk-pill danger full"
+              onClick={() => setConfirmClear(true)}
+            >
+              清除成本基线
             </button>
           )}
         </div>

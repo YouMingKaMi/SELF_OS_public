@@ -1,4 +1,4 @@
-import { timeSummary } from "../../../../modules/practice/index.ts";
+import { isPomodoro, timeSummary } from "../../../../modules/practice/index.ts";
 import React, { useState, useEffect } from "react";
 import "./practice.css";
 import { Icon } from "../ui/Icon.tsx";
@@ -30,9 +30,14 @@ import {
   duration,
   sessionSeconds,
   controlSession,
+  startPracticeSession,
+  PracticeTimerModePicker,
   Timer,
   EventTime,
 } from "./PracticeTimer.tsx";
+import {
+  bindPracticeShortcut, hasMacPracticeShortcut, observePracticeShortcutBinding, practiceShortcutTarget, samePracticeTarget,
+} from "./mac-practice-shortcut.ts";
 export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
   const requestedEvent = eventRequest?.id;
   const { entities } = useEntities(
@@ -59,6 +64,8 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
   const [activityId, setActivity] = useState("");
   const [eventId, setEvent] = useState(requestedEvent ?? "");
   const [starting, setStarting] = useState(false);
+  const [bound, setBound] = useState(practiceShortcutTarget);
+  useEffect(() => observePracticeShortcutBinding(() => setBound(practiceShortcutTarget())), []);
   const events = entities.filter(
     (e) =>
       e.type === "practiceEvent" &&
@@ -144,6 +151,15 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
           ? { solutionId }
           : {}),
       };
+  const target = domain ? { domainId: domain.id, ...placement } : null;
+  const targetTitle = event
+    ? str(event, "title")
+    : selectedSolution && scopeProblem
+      ? str(selectedSolution, "title")
+      : scopeProblem
+        ? str(scopeProblem, "title")
+        : str(activities.find((e) => e.id === activityId), "name", str(domain, "name"));
+  const isBound = Boolean(bound && target && samePracticeTarget(bound, target));
   const sessions = entities.filter(
     (e) => e.type === "session" && e.data.domainId === domain?.id,
   );
@@ -174,36 +190,13 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
     return names.join(" / ");
   }
   async function start() {
-    if (!domain) throw new Error("请先添加领域");
+    if (!target) throw new Error("请先添加领域");
     if (running || starting) return;
     if (event && ["resolved", "discarded"].includes(str(event, "status")))
       return;
-    const now = new Date().toISOString();
     setStarting(true);
     try {
-      await put("session", {
-        domainId: domain.id,
-        ...placement,
-        title: (event
-          ? str(event, "title")
-          : selectedSolution && scopeProblem
-            ? str(selectedSolution, "title")
-            : scopeProblem
-              ? str(scopeProblem, "title")
-              : str(
-                  activities.find((e) => e.id === activityId),
-                  "name",
-                  str(domain, "name"),
-                )
-        ).slice(0, 500),
-        day: today(),
-        startedAt: now,
-        runningSince: now,
-        elapsedSeconds: 0,
-        segments: [],
-        status: "running",
-        manual: false,
-      });
+      await startPracticeSession(target, targetTitle);
     } finally {
       setStarting(false);
     }
@@ -387,13 +380,13 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                 </>
               )}
             </div>
-            <div className={"timer-stage" + (running ? " live" : "")}>
+            <div className={"timer-stage" + (running ? " live" : " idle")}>
               {running ? (
                 <>
                   <div className="timer-face">
                     <small>
                       {running.data.status === "running"
-                        ? "正在推进"
+                        ? isPomodoro(running) ? "番茄钟" : "正在推进"
                         : "已暂停"}{" "}
                       · {str(running, "title")}
                     </small>
@@ -420,12 +413,12 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                     >
                       结束
                     </button>
-                    <button
+                    {!isPomodoro(running) && <button
                       className="muted"
                       onClick={() => perform(controlSession(running, "cancel"))}
                     >
                       取消本次
-                    </button>
+                    </button>}
                   </div>
                 </>
               ) : (
@@ -445,6 +438,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                     <span className="timer-digits">00:00</span>
                   </div>
                   <div className="timer-controls">
+                    <PracticeTimerModePicker />
                     <button
                       className="primary"
                       disabled={
@@ -459,6 +453,12 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                       <Icon name="play" size={11} />
                       开始推进
                     </button>
+                    {hasMacPracticeShortcut() && target && (
+                      <button className="muted" disabled={isBound || Boolean(event && ["resolved", "discarded"].includes(str(event, "status")))}
+                        onClick={() => bindPracticeShortcut(target, str(domain, "name") || targetTitle)}>
+                        {isBound ? "已绑定 ⌃⇧T" : "绑定 ⌃⇧T"}
+                      </button>
+                    )}
                   </div>
                 </>
               )}

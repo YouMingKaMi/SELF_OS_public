@@ -192,6 +192,7 @@ struct NowCard: View {
   var onOpen: () -> Void = {}
   @AppStorage("studio-practice-domain") private var domainId = ""
   @AppStorage("studio-practice-activity") private var activityId = ""
+  @AppStorage("studio-practice-pomodoro") private var pomodoro = false
   var domains: [Record] { studio.all("domain").sorted { $0.number("order") < $1.number("order") } }
   var domain: Record? { domains.first { $0.id == domainId } ?? domains.first }
   var activities: [Record] {
@@ -238,7 +239,8 @@ struct NowCard: View {
         Button {
           guard let domain else { return }
           Task {
-            await studio.start(domain: domain, activity: activities.first { $0.id == activityId })
+            await studio.start(domain: domain, activity: activities.first { $0.id == activityId },
+              pomodoro: pomodoro)
           }
         } label: {
           Image(systemName: "play.fill").font(.system(size: 20, weight: .bold))
@@ -247,7 +249,23 @@ struct NowCard: View {
         }.buttonStyle(.plain).accessibilityLabel("开始推进").disabled(domain == nil)
           .sensoryFeedback(.impact, trigger: studio.runningSession?.id)
       }
+      PracticeTimerModeMenu(pomodoro: $pomodoro)
     }
+  }
+}
+
+struct PracticeTimerModeMenu: View {
+  @Binding var pomodoro: Bool
+  var body: some View {
+    Menu {
+      Picker("计时模式", selection: $pomodoro) {
+        Text("直接计时").tag(false)
+        Text("番茄钟 · 25 分钟").tag(true)
+      }
+    } label: {
+      Label(pomodoro ? "番茄钟 · 25 分钟" : "直接计时", systemImage: "timer")
+        .font(Ink.meta).foregroundStyle(Ink.text2)
+    }.accessibilityLabel("计时模式")
   }
 }
 
@@ -256,12 +274,13 @@ struct LiveSession: View {
   @Environment(Studio.self) private var studio
   let session: Record
   var running: Bool { session.text("status") == "running" }
+  var pomodoro: Bool { TimeMath.isPomodoro(session) }
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 6) {
         Circle().fill(running ? Ink.amber : Ink.text3).frame(width: 7, height: 7)
           .symbolEffect(.pulse, isActive: running)
-        Text(running ? "正在推进" : "已暂停").font(Ink.meta).foregroundStyle(Ink.text2)
+        Text(running ? (pomodoro ? "番茄钟" : "正在推进") : "已暂停").font(Ink.meta).foregroundStyle(Ink.text2)
         Text("· " + (studio.record(session.text("domainId"), in: "domain")?.title ?? ""))
           .font(Ink.meta).foregroundStyle(Ink.text3)
       }
@@ -269,17 +288,23 @@ struct LiveSession: View {
         .lineLimit(2)
       HStack(alignment: .center) {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-          Text(Clock.digits(Clock.elapsed(session, context.date)))
+          let elapsed = Clock.elapsed(session, context.date)
+          let digits = Clock.digits(pomodoro ? ceil(TimeMath.pomodoroSeconds - elapsed) : elapsed)
+          Text(digits)
             .font(.system(size: 46, weight: .medium, design: .rounded)).monospacedDigit()
             .foregroundStyle(running ? Ink.text : Ink.text2).contentTransition(.numericText())
+            .accessibilityLabel(pomodoro ? "番茄钟剩余时间" : "已用时间")
+            .accessibilityValue(digits)
         }
         Spacer()
         Menu {
           Button("结束并保存", systemImage: "stop.fill") {
             Task { await studio.control(session, "finish") }
           }
-          Button("取消本次计时", systemImage: "xmark", role: .destructive) {
-            Task { await studio.control(session, "cancel") }
+          if !pomodoro {
+            Button("取消本次计时", systemImage: "xmark", role: .destructive) {
+              Task { await studio.control(session, "cancel") }
+            }
           }
         } label: {
           Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold))

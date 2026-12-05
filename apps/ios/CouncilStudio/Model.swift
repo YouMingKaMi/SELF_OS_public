@@ -18,6 +18,7 @@ import WidgetKit
   var wechatPayStatus: WeChatPayStatus?
   private var wechatPayStatusSeq = 0
   var error: String?
+  var pomodoroNotice = false
   private var syncing = false
   private var syncAgain = false
   private var scheduled: Task<Void, Never>?
@@ -542,7 +543,7 @@ import WidgetKit
   }
   func start(
     domain: Record, activity: Record? = nil, problem: Record? = nil, solution: Record? = nil,
-    event: Record? = nil, focus: Record? = nil
+    event: Record? = nil, focus: Record? = nil, pomodoro: Bool = false
   ) async {
     guard runningSession == nil else {
       error = "已有一段推进正在计时，请先结束或取消。"
@@ -562,28 +563,64 @@ import WidgetKit
     if let problem { data["problemId"] = .string(problem.id) }
     if let solution { data["solutionId"] = .string(solution.id) }
     if let focus { data["focusId"] = .string(focus.id) }
+    if pomodoro { data["timerMode"] = .string("pomodoro") }
     await save("session", data)
   }
   /// pause · resume · finish · cancel. Elapsed time is folded into segments, never ticked into storage.
   func control(_ session: Record, _ action: String) async {
-    var data = session.data
-    let instant = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-    let now = ISO8601DateFormatter().string(from: instant)
-    if session.text("status") == "running" {
-      data["elapsedSeconds"] = .number(Clock.elapsed(session, instant))
-      if !session.text("runningSince").isEmpty {
+    await writeSessionControl(session, action)
+  }
+
+  @discardableResult
+  private func writeSessionControl(_ session: Record, _ action: String) async -> Bool {
+    guard let current = try? await store.record(type: "session", id: session.id), !current.deleted,
+      current.text("status") == session.text("status"),
+      current.text("runningSince") == session.text("runningSince") else { return false }
+    let running = current.text("status") == "running"
+    let paused = current.text("status") == "paused"
+    guard (running || paused || action == "cancel"),
+      (action != "pause" || running), (action != "resume" || paused) else { return false }
+
+    var data = current.data
+    let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 * 1000) / 1000)
+    let deadline = TimeMath.pomodoroDeadline(current)
+    let expired = deadline.map { $0 <= now } ?? false
+    if action == "expire" && !expired { return false }
+    let instant = min(now, deadline ?? now)
+    let stamp = instant.formatted(.iso8601.time(includingFractionalSeconds: true))
+    if running {
+      data["elapsedSeconds"] = .number(expired ? TimeMath.pomodoroSeconds : Clock.elapsed(current, instant))
+      if let start = Clock.parse(current.text("runningSince")), start < instant {
         data["segments"] = .array(
-          (session.data["segments"]?.strings ?? []).map(JSONValue.string) + [
-            .string(session.text("runningSince") + "/" + now)
+          (current.data["segments"]?.strings ?? []).map(JSONValue.string) + [
+            .string(current.text("runningSince") + "/" + stamp)
           ])
       }
     }
     data.removeValue(forKey: "runningSince")
-    data["status"] = .string(
-      ["pause": "paused", "resume": "running", "cancel": "cancelled"][action] ?? "finished")
-    if action == "resume" { data["runningSince"] = .string(now) }
-    if ["finish", "cancel"].contains(action) { data["endedAt"] = .string(now) }
-    await save("session", data, id: session.id)
+    let savePomodoro = TimeMath.isPomodoro(current) && (running || paused) && action == "cancel"
+    let status = expired || savePomodoro ? "finished"
+      : ["pause": "paused", "resume": "running", "cancel": "cancelled"][action] ?? "finished"
+    data["status"] = .string(status)
+    if status == "running" { data["runningSince"] = .string(stamp) }
+    if ["finished", "cancelled"].contains(status) { data["endedAt"] = .string(stamp) }
+    let saved = await save("session", data, id: current.id, editBase: current) != nil
+    if saved && expired { pomodoroNotice = true }
+    return saved
+  }
+
+  func followPomodoroDeadline() async {
+    while !Task.isCancelled {
+      let next = all("session").compactMap { session in
+        TimeMath.pomodoroDeadline(session).map { (session, $0) }
+      }.min { $0.1 < $1.1 }
+      guard let (session, deadline) = next else { return }
+      do {
+        try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+        if await writeSessionControl(session, "expire") { return }
+        try await Task.sleep(for: .seconds(15))
+      } catch { return }
+    }
   }
 }
 

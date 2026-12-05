@@ -123,6 +123,20 @@
   gap: 6px;
   flex: none;
 }
+.timer-stage.idle {
+  flex-wrap: wrap;
+}
+.timer-stage.idle .timer-face {
+  flex: 1 0 8em;
+}
+.timer-stage.idle .timer-controls {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.timer-stage.idle .timer-controls select {
+  max-width: 100%;
+}
 .timer-controls .primary {
   height: 28px;
   padding: 0 12px;

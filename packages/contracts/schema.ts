@@ -93,6 +93,7 @@ export const schema = {
     endedAt: timestamp(),
     elapsedSeconds: number(),
     runningSince: timestamp(),
+    timerMode: choice(["pomodoro"], false),
     status: choice(["running", "paused", "finished", "cancelled"]),
     note: text(false, 20000),
     manual: flag,
@@ -271,6 +272,9 @@ export const schema = {
     currency: text(),
     /** Fallback price in CNY when no live quote is available. */
     manualPrice: decimal(),
+    costBasisAt: timestamp(),
+    costBasisQuantity: decimal(),
+    costBasisAmount: decimal(),
     order: number(),
   }),
   // v1 additive: a price observed for an asset (CNY per unit), so history moves with the market, not only with holdings.
@@ -289,6 +293,10 @@ export const schema = {
     reason: text(false, 10000),
     unitPrice: decimal(),
     exchangeRate: decimal(),
+    costKind: choice(["buy", "sell", "yield"], false),
+    costQuantity: decimal(),
+    costAmount: decimal(),
+    costSourceId: text(false, 120),
   }),
 
   // documents

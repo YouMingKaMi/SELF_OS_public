@@ -1,11 +1,50 @@
-import { sessionElapsedSeconds, timeSummary } from "../../../../modules/practice/index.ts";
-import React, { useState, useEffect } from "react";
+import { isPomodoro, pomodoroSeconds, sessionElapsedSeconds, timeSummary } from "../../../../modules/practice/index.ts";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
 import {
   useEntities,
-  put,
   type AnyEntity as Entity,
 } from "../data/entities.ts";
-import { str, arr, perform } from "../ui/shared.tsx";
+import {
+  controlSession, pomodoroAlarmEnabled, practiceTimerMode, setPomodoroAlarmEnabled,
+  setPracticeTimerMode, subscribePracticeTimerMode,
+} from "../data/practice-sessions.ts";
+import { str, perform } from "../ui/shared.tsx";
+
+export { controlSession, startPracticeSession } from "../data/practice-sessions.ts";
+
+export function PracticeTimerModePicker() {
+  const mode = useSyncExternalStore(subscribePracticeTimerMode, practiceTimerMode);
+  const alarmEnabled = useSyncExternalStore(subscribePracticeTimerMode, pomodoroAlarmEnabled);
+  return (
+    <>
+      <select aria-label="计时模式" value={mode} onChange={(event) =>
+        setPracticeTimerMode(event.target.value === "pomodoro" ? "pomodoro" : "direct")}>
+        <option value="direct">直接计时</option>
+        <option value="pomodoro">番茄钟 · 25 分钟</option>
+      </select>
+      {mode === "pomodoro" && document.documentElement.dataset.pomodoroAlarm === "native" && (
+        <select aria-label="番茄钟提醒" value={alarmEnabled ? "sound" : "silent"} onChange={(event) =>
+          setPomodoroAlarmEnabled(event.target.value === "sound")}>
+          <option value="silent">静音</option>
+          <option value="sound">铃声 · Radar</option>
+        </select>
+      )}
+    </>
+  );
+}
+
+export const pomodoroNoticeText = "番茄钟完成 · 已记录 25 分钟";
+
+export function PomodoroNotice({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <div className="pomodoro-notice" role="status">
+      <button type="button" onClick={onDismiss} aria-label={pomodoroNoticeText + "，点击关闭"}>
+        <strong>番茄钟完成</strong>
+        <span>已记录 25 分钟</span>
+      </button>
+    </div>
+  );
+}
 export const duration = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds));
   return (
@@ -19,38 +58,20 @@ export const duration = (seconds: number) => {
 export function sessionSeconds(e: Entity, now = Date.now()) {
   return sessionElapsedSeconds(e, now);
 }
-export async function controlSession(
-  e: Entity,
-  action: "pause" | "resume" | "finish" | "cancel",
-) {
-  const data = { ...e.data };
-  const now = new Date().toISOString();
-  if (e.data.status === "running" && e.data.runningSince) {
-    data.elapsedSeconds = sessionSeconds(e, Date.parse(now));
-    data.segments = [...arr(e, "segments"), str(e, "runningSince") + "/" + now];
-  }
-  delete data.runningSince;
-  data.status =
-    action === "pause"
-      ? "paused"
-      : action === "resume"
-        ? "running"
-        : action === "cancel"
-          ? "cancelled"
-          : "finished";
-  if (action === "resume") data.runningSince = now;
-  if (action === "finish" || action === "cancel") data.endedAt = now;
-  await put("session", data, e);
-}
 export function Timer({ session }: { session: Entity }) {
   const [now, setNow] = useState(Date.now());
+  const running = session.data.status === "running";
   useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [running]);
+  const elapsed = sessionSeconds(session, now);
+  const countdown = isPomodoro(session);
   return (
-    <span className="timer-digits">
-      {duration(sessionSeconds(session, now))}
+    <span className="timer-digits" aria-label={countdown ? "番茄钟剩余时间" : undefined}>
+      {countdown ? duration(Math.ceil(pomodoroSeconds - elapsed)).slice(3) : duration(elapsed)}
     </span>
   );
 }
@@ -79,12 +100,12 @@ export function FloatingTimer() {
       <button onClick={() => perform(controlSession(current, "finish"))}>
         结束
       </button>
-      <button
+      {!isPomodoro(current) && <button
         aria-label="取消本次计时"
         onClick={() => perform(controlSession(current, "cancel"))}
       >
         ×
-      </button>
+      </button>}
     </div>
   );
 }

@@ -111,6 +111,7 @@
       "\"ended_at\"": "timestamptz",
       "\"elapsed_seconds\"": "double precision",
       "\"running_since\"": "timestamptz",
+      "\"timer_mode\"": "text CHECK (\"timer_mode\" IN ('pomodoro'))",
       "\"status\"": "text NOT NULL CHECK (\"status\" IN ('running', 'paused', 'finished', 'cancelled'))",
       "\"note\"": "text",
       "\"manual\"": "boolean",
@@ -428,6 +429,9 @@
       "\"quote_id\"": "text",
       "\"currency\"": "text",
       "\"manual_price\"": "numeric",
+      "\"cost_basis_at\"": "timestamptz",
+      "\"cost_basis_quantity\"": "numeric",
+      "\"cost_basis_amount\"": "numeric",
       "\"order\"": "double precision"
     },
     "foreignKeys": {},
@@ -455,7 +459,11 @@
       "\"at\"": "timestamptz NOT NULL",
       "\"reason\"": "text",
       "\"unit_price\"": "numeric",
-      "\"exchange_rate\"": "numeric"
+      "\"exchange_rate\"": "numeric",
+      "\"cost_kind\"": "text CHECK (\"cost_kind\" IN ('buy', 'sell', 'yield'))",
+      "\"cost_quantity\"": "numeric",
+      "\"cost_amount\"": "numeric",
+      "\"cost_source_id\"": "text"
     },
     "foreignKeys": {
       "treasury_entries_wallet_id_fk": "FOREIGN KEY (owner_id, \"wallet_id\") REFERENCES treasury_wallets(owner_id, id)",

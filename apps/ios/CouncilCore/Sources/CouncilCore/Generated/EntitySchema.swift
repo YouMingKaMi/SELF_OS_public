@@ -127,6 +127,7 @@ public enum EntitySchema {
       FieldSpec(name: "endedAt", column: "ended_at", kind: .timestamp, required: false, storage: "TEXT"),
       FieldSpec(name: "elapsedSeconds", column: "elapsed_seconds", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
       FieldSpec(name: "runningSince", column: "running_since", kind: .timestamp, required: false, storage: "TEXT"),
+      FieldSpec(name: "timerMode", column: "timer_mode", kind: .choice, required: false, storage: "TEXT", values: ["pomodoro"]),
       FieldSpec(name: "status", column: "status", kind: .choice, required: true, storage: "TEXT", values: ["running", "paused", "finished", "cancelled"]),
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "manual", column: "manual", kind: .boolean, required: false, storage: "INTEGER"),
@@ -290,6 +291,9 @@ public enum EntitySchema {
       FieldSpec(name: "quoteId", column: "quote_id", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "currency", column: "currency", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "manualPrice", column: "manual_price", kind: .decimal, required: false, storage: "TEXT"),
+      FieldSpec(name: "costBasisAt", column: "cost_basis_at", kind: .timestamp, required: false, storage: "TEXT"),
+      FieldSpec(name: "costBasisQuantity", column: "cost_basis_quantity", kind: .decimal, required: false, storage: "TEXT"),
+      FieldSpec(name: "costBasisAmount", column: "cost_basis_amount", kind: .decimal, required: false, storage: "TEXT"),
       FieldSpec(name: "order", column: "order", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
     ]),
     EntitySpec(type: "assetPrice", module: "treasury", table: "treasury_asset_prices", fields: [
@@ -306,6 +310,10 @@ public enum EntitySchema {
       FieldSpec(name: "reason", column: "reason", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "unitPrice", column: "unit_price", kind: .decimal, required: false, storage: "TEXT"),
       FieldSpec(name: "exchangeRate", column: "exchange_rate", kind: .decimal, required: false, storage: "TEXT"),
+      FieldSpec(name: "costKind", column: "cost_kind", kind: .choice, required: false, storage: "TEXT", values: ["buy", "sell", "yield"]),
+      FieldSpec(name: "costQuantity", column: "cost_quantity", kind: .decimal, required: false, storage: "TEXT"),
+      FieldSpec(name: "costAmount", column: "cost_amount", kind: .decimal, required: false, storage: "TEXT"),
+      FieldSpec(name: "costSourceId", column: "cost_source_id", kind: .string, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "document", module: "documents", table: "documents", fields: [
       FieldSpec(name: "title", column: "title", kind: .string, required: true, storage: "TEXT"),

@@ -112,7 +112,7 @@ export class SyncService {
         throw new Error("STALE_SYNC_PLAN");
       let revision = current.watermark;
       for (const batch of batches) {
-        const receipt = await this.writeBatch(tx, device, batch);
+        const receipt = await this.writeBatch(tx, device, batch, true);
         if (receipt.outcome !== "accepted") throw new Error("STALE_SYNC_PLAN");
         revision = receipt.effects.at(-1)!.revision;
       }
@@ -120,7 +120,7 @@ export class SyncService {
     });
   }
 
-  private async writeBatch(tx: Transaction, device: string, batch: CommandBatch): Promise<BatchReceipt> {
+  private async writeBatch(tx: Transaction, device: string, batch: CommandBatch, planned = false): Promise<BatchReceipt> {
     const { commands, operationId } = batch;
     const hash = digest({ batch: { operationId, commands } });
     const prior = await tx.receipt(device, operationId);
@@ -156,7 +156,7 @@ export class SyncService {
     }
 
     for (const command of commands) {
-      const result = await this.write(tx, command);
+      const result = await this.write(tx, command, planned);
       if (result.outcome !== "accepted") throw new Error("Batch version changed within its transaction");
       effects.push(result);
     }
@@ -168,7 +168,7 @@ export class SyncService {
     return { outcome: "accepted", effects };
   }
 
-  private async write(tx: Transaction, command: BatchMember): Promise<Receipt> {
+  private async write(tx: Transaction, command: BatchMember, planned = false): Promise<Receipt> {
     if (!Object.hasOwn(schema, command.entityType)) throw new Error("INVALID_ENTITY");
     const type = command.entityType;
     const spec: EntitySpec = schema[type];
@@ -176,6 +176,8 @@ export class SyncService {
     const rule = this.rules[type] as EntityRule<EntityType> | undefined;
     const current: AnyEntity | null = await tx.get(type, command.entityId);
     if ((current?.version ?? 0) !== command.baseVersion) return { outcome: "conflict", current };
+    if (!planned && current && rule?.serverManaged?.(current.data as never))
+      throw new Error("INVALID_FIELD:serverManaged");
     let data = null;
     if (command.action === "delete") {
       if (!current) throw new Error("NOT_FOUND");
@@ -188,6 +190,7 @@ export class SyncService {
       data = normalize(spec, command.action === "patch"
         ? { ...current!.data, ...input }
         : legacyPut(type, current?.data, input));
+      if (!planned && rule?.serverManaged?.(data as never)) throw new Error("INVALID_FIELD:serverManaged");
       rule?.validate?.(data as never);
       if (rule?.prepare)
         data = normalize(

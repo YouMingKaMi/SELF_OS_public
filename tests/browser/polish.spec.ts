@@ -202,6 +202,239 @@ test("renaming a point event or a moved recurrence preserves its recorded time",
   expect(rows.find((row) => row.id === seriesId)?.data.repeatUntil).toBe(earlier);
 });
 
+test("Mac shortcut starts, pauses and resumes one session from another page", async ({ page }) => {
+  const { rows, remoteEdit } = await syntheticWorkspace(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: { messageHandlers: { selfOSPractice: { postMessage() {} } } },
+    });
+  });
+  await page.goto(base + "/home");
+  await expect(page.getByLabel("计时模式")).toHaveValue("direct");
+  await page.waitForFunction(() => typeof window.__selfOSPracticeShortcut === "function");
+  const press = () => page.evaluate(() => window.__selfOSPracticeShortcut!());
+  expect(await press()).toEqual({ kind: "blocked", text: "请先在今日工作台绑定推进快捷键" });
+  await page.getByLabel("快速推进领域").selectOption("domain-learning");
+  await page.getByLabel("快速推进子领域").selectOption("activity-reading");
+  await page.getByRole("button", { name: "绑定 ⌃⇧T", exact: true }).click();
+  await expect(page.getByRole("button", { name: "已绑定 ⌃⇧T" })).toBeDisabled();
+
+  await page.goto(base + "/tasks");
+  await page.waitForFunction(() => typeof window.__selfOSPracticeShortcut === "function");
+  const sessions = () => rows.filter((e) => e.type === "session" && e.data.activityId === "activity-reading");
+  expect(await press()).toEqual({ kind: "started", text: "开始计时 · 学习与创造" });
+  await expect.poll(() => sessions().map(({ data }) => data.status)).toEqual(["running"]);
+  const id = sessions()[0].id;
+  expect(sessions()[0].data.timerMode).toBeUndefined();
+  const floating = page.locator(".floating-timer");
+  await expect(floating.locator("strong")).toHaveText("阅读与笔记");
+  await expect(floating.locator("button")).toHaveText(["暂停", "结束", "×"]);
+  await expect(floating.getByLabel("取消本次计时")).toBeVisible();
+
+  expect(await press()).toMatchObject({ kind: "paused", text: expect.stringMatching(/^已暂停 · 学习与创造 · /) });
+  await expect.poll(() => sessions().map(({ id, data }) => [id, data.status, data.runningSince, data.endedAt]))
+    .toEqual([[id, "paused", undefined, undefined]]);
+  const { elapsedSeconds, segments } = sessions()[0].data;
+  expect(segments).toHaveLength(1);
+
+  expect(await press()).toEqual({ kind: "resumed", text: "继续计时 · 学习与创造" });
+  await expect.poll(() => sessions().map(({ id, data }) => [id, data.status, Boolean(data.runningSince), data.endedAt]))
+    .toEqual([[id, "running", true, undefined]]);
+  expect(sessions()[0].data).toMatchObject({ elapsedSeconds, segments });
+
+  await page.locator(".floating-timer").getByRole("button", { name: "结束", exact: true }).click();
+  await expect.poll(() => sessions().map(({ id, data }) => [id, data.status, Boolean(data.endedAt)]))
+    .toEqual([[id, "finished", true]]);
+
+  // The shortcut leaves other running sessions alone.
+  remoteEdit("session-one", { status: "running", runningSince: new Date().toISOString() });
+  await page.locator(".global-sync").click();
+  await expect.poll(async () => (await page.getByText("阅读", { exact: true }).count()) > 0).toBe(true);
+  expect((await press()).kind).toBe("blocked");
+  expect(rows.find((e) => e.id === "session-one")?.data.status).toBe("running");
+});
+
+test("stable practice float matches the previous published build", async ({ page, context }) => {
+  const previous = process.env.COUNCIL_PREVIOUS_WEB_URL;
+  test.skip(!previous, "Requires the isolated previous-build fixture");
+  const prior = await context.newPage();
+  const seed = [{
+    id: "paused-practice", type: "session" as const, version: 1, deleted: false, updatedAt: day + "T00:00:00Z",
+    data: { domainId: "domain-learning", title: "练习", day, status: "paused", elapsedSeconds: 72 },
+  }];
+  async function floatingAppearance(screen: Page, url: string) {
+    await syntheticWorkspace(screen, false, 0, seed);
+    await screen.goto(url + "/tasks");
+    const float = screen.locator(".floating-timer");
+    await expect(float).toBeVisible();
+    return float.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        html: element.outerHTML, background: style.backgroundColor, position: style.position,
+        borderRadius: style.borderRadius, shadow: style.boxShadow,
+        gap: style.gap, right: style.right, bottom: style.bottom,
+      };
+    });
+  }
+  expect(await floatingAppearance(page, base)).toEqual(await floatingAppearance(prior, previous!));
+});
+
+test("stable Mac event Pomodoro keeps Beta settings and records 25 active minutes", async ({ page }) => {
+  const eventId = "practice-event-study";
+  const { rows } = await syntheticWorkspace(page, false, 0, [{
+    id: eventId, type: "practiceEvent", version: 1, deleted: false, updatedAt: new Date().toISOString(),
+    data: { domainId: "domain-learning", activityId: "activity-reading", title: "复习笔记", status: "active" },
+  }]);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: { messageHandlers: { selfOSPractice: { postMessage() {} } } },
+    });
+  });
+  await page.goto(base + "/practice");
+  await expect(page.getByRole("button", { name: "正式版", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "当下焦点", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "学习与创造", exact: true }).click();
+  await page.getByRole("button", { name: "事件", exact: true }).click();
+  await page.getByRole("button", { name: /复习笔记/ }).click();
+  const picker = page.getByLabel("计时模式");
+  await picker.selectOption("pomodoro");
+  await page.getByRole("button", { name: "绑定 ⌃⇧T", exact: true }).click();
+  await page.evaluate(() => {
+    const stable = "pc-next-mac-practice-target";
+    localStorage.setItem(stable + "-beta", localStorage.getItem(stable)!);
+    localStorage.removeItem(stable);
+  });
+  await page.goto(base + "/tasks");
+  await page.waitForFunction(() => typeof window.__selfOSPracticeShortcut === "function");
+  const press = () => page.evaluate(() => window.__selfOSPracticeShortcut!());
+  const sessions = () => rows.filter((row) => row.type === "session" && row.data.eventId === eventId);
+  const data = () => sessions()[0]?.data;
+  expect(await press()).toEqual({ kind: "started", text: "开始计时 · 学习与创造 · 25:00" });
+  await expect(page.getByLabel("番茄钟剩余时间")).toHaveText("25:00");
+  await page.clock.fastForward(60_000);
+  expect(await press()).toMatchObject({ kind: "paused", text: expect.stringMatching(/^已暂停 · 学习与创造 · 剩余 /) });
+  await expect.poll(() => data()?.status).toBe("paused");
+  const firstPart = Number(data()?.elapsedSeconds);
+  expect(firstPart).toBeGreaterThanOrEqual(60);
+  const frozen = await page.getByLabel("番茄钟剩余时间").textContent();
+  await page.clock.fastForward(5 * 60_000);
+  await expect(page.getByLabel("番茄钟剩余时间")).toHaveText(frozen!);
+  expect(await press()).toEqual({ kind: "resumed", text: "继续计时 · 学习与创造" });
+  await expect.poll(() => data()?.status).toBe("running");
+  const deadline = new Date(Date.parse(String(data()?.runningSince)) + Math.round((1500 - firstPart) * 1000)).toISOString();
+  await page.clock.fastForward(30 * 60_000);
+  await expect.poll(data).toMatchObject({ status: "finished", elapsedSeconds: 1500, endedAt: deadline });
+  expect(data()?.segments).toHaveLength(2);
+  expect(data()?.runningSince).toBeUndefined();
+  const dismissNotice = page.getByRole("button", { name: /番茄钟完成.*点击关闭/ });
+  await expect(dismissNotice).toBeVisible();
+  await page.clock.fastForward(18_000);
+  await expect(dismissNotice).toBeVisible();
+  await dismissNotice.click();
+  await expect(dismissNotice).toHaveCount(0);
+
+  await page.goto(base + "/practice");
+  await page.getByRole("button", { name: "学习与创造", exact: true }).click();
+  await page.getByRole("button", { name: "事件", exact: true }).click();
+  await page.getByRole("button", { name: /复习笔记/ }).click();
+  await expect(picker).toHaveValue("pomodoro");
+  await picker.selectOption("direct");
+  expect(await press()).toEqual({ kind: "started", text: "开始计时 · 学习与创造" });
+  await expect.poll(() => sessions()[1]?.data.status).toBe("running");
+  expect(sessions()[1].data.timerMode).toBeUndefined();
+  await page.locator(".timer-stage").getByRole("button", { name: "结束", exact: true }).click();
+  await expect.poll(() => sessions()[1]?.data.status).toBe("finished");
+
+  await picker.selectOption("pomodoro");
+  await page.locator(".timer-stage").getByRole("button", { name: "开始推进", exact: true }).click();
+  await expect.poll(() => sessions()[2]?.data.status).toBe("running");
+  await page.clock.fastForward(90_000);
+  await page.locator(".timer-stage").getByRole("button", { name: "结束", exact: true }).click();
+  await expect.poll(() => sessions()[2]?.data.status).toBe("finished");
+  expect(Number(sessions()[2].data.elapsedSeconds)).toBeGreaterThanOrEqual(90);
+  expect(Number(sessions()[2].data.elapsedSeconds)).toBeLessThan(1500);
+
+  await page.locator(".timer-stage").getByRole("button", { name: "开始推进", exact: true }).click();
+  await expect.poll(() => sessions()[3]?.data.status).toBe("running");
+  const lastStart = Date.parse(String(sessions()[3].data.runningSince));
+  await page.clock.setSystemTime(lastStart + 45 * 60_000);
+  await page.reload();
+  await expect.poll(() => sessions()[3]?.data).toMatchObject({
+    status: "finished", elapsedSeconds: 1500, endedAt: new Date(lastStart + 25 * 60_000).toISOString(),
+  });
+  await expect(dismissNotice).toBeVisible();
+  await page.clock.fastForward(20_000);
+  await expect(dismissNotice).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "正式版", exact: true })).toBeVisible();
+  await expect(page.getByLabel("计时模式")).toHaveValue("pomodoro");
+});
+
+test("narrow stable practice controls clear the digits and Mac receives the chosen completion sound", async ({ page }) => {
+  const { rows } = await syntheticWorkspace(page);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.dataset.pomodoroAlarm = "native";
+      document.documentElement.dataset.pomodoroScheduler = "native";
+    });
+    const received: unknown[] = [];
+    Object.defineProperty(window, "testPracticeMessages", { value: received });
+    Object.defineProperty(window, "webkit", {
+      value: { messageHandlers: { selfOSPractice: { postMessage(value: unknown) { received.push(value); } } } },
+    });
+  });
+  await page.goto(base + "/practice");
+  await expect(page.getByRole("button", { name: "正式版", exact: true })).toBeVisible();
+  await page.addStyleTag({ content: ".practice-cockpit { width: 350px }" });
+  await page.getByLabel("计时模式").selectOption("pomodoro");
+  const sound = page.getByLabel("番茄钟提醒");
+  await expect(sound).toHaveValue("silent");
+  await sound.selectOption("sound");
+  const stage = page.locator(".timer-stage");
+  expect(await stage.evaluate((root) => {
+    const digits = root.querySelector(".timer-digits")!.getBoundingClientRect();
+    const controls = root.querySelector(".timer-controls")!.getBoundingClientRect();
+    return digits.right <= controls.left || digits.bottom <= controls.top;
+  })).toBe(true);
+  await stage.getByRole("button", { name: "开始推进", exact: true }).click();
+  await expect.poll(() => rows.some((r) => r.type === "session" && r.data.timerMode === "pomodoro")).toBe(true);
+  const session = () => rows.find((r) => r.type === "session" && r.data.timerMode === "pomodoro")!;
+  const scheduled = () => page.evaluate(() =>
+    Reflect.get(window, "testPracticeMessages").findLast((message: { kind: string }) => message.kind === "pomodoroSchedule"),
+  );
+  await expect.poll(scheduled).toMatchObject({ alarm: { sessionID: session().id, sound: true } });
+  await page.clock.fastForward(60_000);
+  await stage.getByRole("button", { name: "暂停", exact: true }).click();
+  await expect.poll(scheduled).toMatchObject({ alarm: null });
+  await page.clock.fastForward(30 * 60_000);
+  await stage.getByRole("button", { name: "继续", exact: true }).click();
+  await expect.poll(scheduled).toMatchObject({ alarm: { sessionID: session().id, sound: true } });
+  const deadline = (await scheduled()).alarm.deadline;
+  await page.clock.setSystemTime(deadline + 50);
+  await page.evaluate(() => window.dispatchEvent(new Event("selfos-pomodoro-deadline")));
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "testPracticeMessages"))).toContainEqual({
+    kind: "pomodoroExpired", sessionID: session().id, deadline, sound: true,
+  });
+  await expect.poll(() => session().data.status).toBe("finished");
+  await expect(page.getByRole("button", { name: /番茄钟完成/ })).toHaveCount(0);
+  await expect(sound).toHaveValue("sound");
+});
+
+test("stable mobile practice can start and save a Pomodoro", async ({ page }) => {
+  const { rows } = await syntheticWorkspace(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await page.goto(base + "/practice");
+  await page.getByLabel("计时模式").selectOption("pomodoro");
+  await page.getByRole("button", { name: "开始推进", exact: true }).click();
+  await expect(page.getByLabel("番茄钟剩余时间")).toHaveText("25:00");
+  await page.clock.fastForward(75_000);
+  await page.getByRole("button", { name: "提前结束并保存", exact: true }).click();
+  await expect.poll(() => rows.find((row) => row.type === "session" && row.data.timerMode === "pomodoro")?.data.status)
+    .toBe("finished");
+});
+
 test("home refreshes the indexed daily expenses when a record moves between dates", async ({ page }) => {
   const { remoteEdit } = await syntheticWorkspace(page);
   await page.goto(base + "/home");

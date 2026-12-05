@@ -10,9 +10,11 @@ import {
   synchronize,
 } from "./data/entities.ts";
 import { usePreference } from "./ui/shared.tsx";
+import { watchPomodoroDeadline } from "./data/practice-sessions.ts";
 import { Pairing } from "./ui/Pairing.tsx";
 import { syncAndroidTheme } from "./ui/android-bridge.ts";
 import { useReleaseChannel } from "./features/workspace-config.ts";
+import { installMacPracticeShortcut, notifyPomodoroCompleted } from "./features/mac-practice-shortcut.ts";
 const MobileStudio = React.lazy(() =>
   import("./features/MobileStudio.tsx").then((m) => ({
     default: m.MobileStudio,
@@ -36,7 +38,7 @@ const Achievements = React.lazy(() =>
 const Practice = React.lazy(() =>
   import("./features/Practice.tsx").then((m) => ({ default: m.Practice })),
 );
-import { FloatingTimer } from "./features/PracticeTimer.tsx";
+import { FloatingTimer, PomodoroNotice } from "./features/PracticeTimer.tsx";
 const Habits = React.lazy(() =>
   import("./features/Habits.tsx").then((m) => ({ default: m.Habits })),
 );
@@ -128,6 +130,7 @@ function App() {
   const [dropBefore, setDropBefore] = useState<string | null>(null);
   const [theme, setTheme] = usePreference("theme", "dark");
   const [error, setError] = useState("");
+  const [practiceNotice, setPracticeNotice] = useState(false);
   const { state: syncState, message } = useSyncStatus(true);
   const conflicts = usePending().filter(
     (p) => p.state === "conflict" || p.state === "error",
@@ -247,6 +250,24 @@ function App() {
       window.removeEventListener("council-error", onError);
     };
   }, []);
+  useEffect(installMacPracticeShortcut, []);
+  useEffect(() => {
+    let dismiss: number | undefined;
+    const show = () => {
+      setPracticeNotice(true);
+      window.clearTimeout(dismiss);
+      dismiss = window.setTimeout(() => setPracticeNotice(false), 20_000);
+    };
+    window.addEventListener("selfos-pomodoro-completed", show);
+    return () => {
+      window.clearTimeout(dismiss);
+      window.removeEventListener("selfos-pomodoro-completed", show);
+    };
+  }, []);
+  useEffect(() => watchPomodoroDeadline(
+    notifyPomodoroCompleted,
+    (error) => setError(error instanceof Error ? error.message : "番茄钟暂未保存，将重试"),
+  ), []);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -781,6 +802,7 @@ function App() {
             <button onClick={() => setError("")}>关闭</button>
           </div>
         )}
+        {practiceNotice && <PomodoroNotice onDismiss={() => setPracticeNotice(false)} />}
         <FloatingTimer />
         <nav className="mobile-dock">
           {(["home", "departments", "discover", "settings"] as const).map(

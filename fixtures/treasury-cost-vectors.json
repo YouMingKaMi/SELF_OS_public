@@ -1,0 +1,251 @@
+[
+  {
+    "name": "recalibration excludes earlier and same-instant late buys",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-03T08:00:00.000Z", "costBasisQuantity": "2", "costBasisAmount": "100"},
+    "actual": {"a": "3"},
+    "live": "100",
+    "entries": [
+      {"id": "new", "at": "2026-11-04T08:00:00.000Z", "walletId": "a", "quantity": "1", "costKind": "buy", "costAmount": "80"},
+      {"id": "old", "at": "2026-11-01T08:00:00.000Z", "walletId": "a", "quantity": "2", "costKind": "buy", "costAmount": "200"},
+      {"id": "same", "at": "2026-11-03T16:00:00+08:00", "walletId": "a", "quantity": "1", "costKind": "buy", "costAmount": "100"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "3",
+      "totalCost": "180",
+      "averageCost": "60",
+      "actualQuantity": "3",
+      "unreconciledDelta": "0",
+      "status": "reconciled",
+      "unrealizedPnl": "120",
+      "unrealizedReturnPct": "66.666666666666",
+      "points": [
+        {"id": "asset", "at": "2026-11-03T08:00:00.000Z", "kind": "basis", "averageCost": "50"},
+        {"id": "new", "at": "2026-11-04T08:00:00.000Z", "kind": "buy", "averageCost": "60"}
+      ]
+    }
+  },
+  {
+    "name": "partial sales preserve a repeating HKD average",
+    "asset": {"kind": "stock", "currency": "HKD", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "3", "costBasisAmount": "1"},
+    "actual": {"a": "1"},
+    "live": "0.2",
+    "entries": [
+      {"id": "sell1", "at": "2026-11-02T08:00:00.000Z", "walletId": "a", "quantity": "-1", "costKind": "sell"},
+      {"id": "sell2", "at": "2026-11-03T08:00:00.000Z", "walletId": "a", "quantity": "-1", "costKind": "sell"}
+    ],
+    "expected": {
+      "currency": "HKD",
+      "hasCost": true,
+      "coveredQuantity": "1",
+      "totalCost": "0.333333333333",
+      "averageCost": "0.333333333333",
+      "actualQuantity": "1",
+      "unreconciledDelta": "0",
+      "status": "reconciled",
+      "unrealizedPnl": "-0.133333333333",
+      "unrealizedReturnPct": "-39.999999999939",
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "0.333333333333"},
+        {"id": "sell1", "at": "2026-11-02T08:00:00.000Z", "kind": "sell", "averageCost": "0.333333333333"},
+        {"id": "sell2", "at": "2026-11-03T08:00:00.000Z", "kind": "sell", "averageCost": "0.333333333333"}
+      ]
+    }
+  },
+  {
+    "name": "full exit creates a chart gap",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "2", "costBasisAmount": "150"},
+    "actual": {"a": "0"},
+    "live": "50",
+    "entries": [
+      {"id": "sell", "at": "2026-11-02T08:00:00.000Z", "walletId": "a", "quantity": "-2", "costKind": "sell"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "0",
+      "totalCost": "0",
+      "averageCost": null,
+      "actualQuantity": "0",
+      "unreconciledDelta": "0",
+      "status": "reconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "75"},
+        {"id": "sell", "at": "2026-11-02T08:00:00.000Z", "kind": "sell", "averageCost": null}
+      ]
+    }
+  },
+  {
+    "name": "settled savings yield dilutes average",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "1", "costBasisAmount": "120"},
+    "actual": {"a": "1.2"},
+    "live": "90",
+    "entries": [
+      {"id": "earn", "at": "2026-11-02T08:00:00.000Z", "walletId": "a", "quantity": "0", "costKind": "yield", "costQuantity": "0.2", "costAmount": "0", "costSourceId": "okx:earn:demo:BTC:example"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1.2",
+      "totalCost": "120",
+      "averageCost": "100",
+      "actualQuantity": "1.2",
+      "unreconciledDelta": "0",
+      "status": "reconciled",
+      "unrealizedPnl": "-12",
+      "unrealizedReturnPct": "-10",
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "120"},
+        {"id": "earn", "at": "2026-11-02T08:00:00.000Z", "kind": "yield", "averageCost": "100"}
+      ]
+    }
+  },
+  {
+    "name": "yield only covers the verified quantity when a buy is missing",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "1", "costBasisAmount": "120"},
+    "actual": {"a": "1.4"},
+    "live": "120",
+    "entries": [
+      {"id": "earn", "at": "2026-11-02T08:00:00.000Z", "walletId": "a", "quantity": "0", "costKind": "yield", "costQuantity": "0.2", "costAmount": "0", "costSourceId": "okx:earn:demo:BTC:example"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1.2",
+      "totalCost": "120",
+      "averageCost": "100",
+      "actualQuantity": "1.4",
+      "unreconciledDelta": "0.2",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "120"},
+        {"id": "earn", "at": "2026-11-02T08:00:00.000Z", "kind": "yield", "averageCost": "100"}
+      ]
+    }
+  },
+  {
+    "name": "same instant ordered by ID across two wallets",
+    "asset": {"kind": "crypto"},
+    "actual": {"a": "2", "b": "1"},
+    "live": "30",
+    "entries": [
+      {"id": "c", "at": "2026-11-01T08:00:00.000Z", "walletId": "b", "quantity": "-1", "costKind": "sell"},
+      {"id": "b", "at": "2026-11-01T08:00:00.000Z", "walletId": "b", "quantity": "2", "costKind": "buy", "costAmount": "60"},
+      {"id": "a", "at": "2026-11-01T08:00:00.000Z", "walletId": "a", "quantity": "2", "costKind": "buy", "costAmount": "20"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "3",
+      "totalCost": "60",
+      "averageCost": "20",
+      "actualQuantity": "3",
+      "unreconciledDelta": "0",
+      "status": "reconciled",
+      "unrealizedPnl": "30",
+      "unrealizedReturnPct": "50",
+      "points": [
+        {"id": "a", "at": "2026-11-01T08:00:00.000Z", "kind": "buy", "averageCost": "10"},
+        {"id": "b", "at": "2026-11-01T08:00:00.000Z", "kind": "buy", "averageCost": "20"},
+        {"id": "c", "at": "2026-11-01T08:00:00.000Z", "kind": "sell", "averageCost": "20"}
+      ]
+    }
+  },
+  {
+    "name": "eight-digit BTC and exact twelve-digit amounts",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "0.00071526", "costBasisAmount": "20.000001"},
+    "actual": {"a": "0.00071527"},
+    "live": "30000",
+    "entries": [
+      {"id": "one-sat", "at": "2026-11-02T08:00:00.000Z", "walletId": "a", "quantity": "0.00000001", "costKind": "buy", "costAmount": "0.000279616001"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "0.00071527",
+      "totalCost": "20.000280616001",
+      "averageCost": "27961.861417368266",
+      "actualQuantity": "0.00071527",
+      "unreconciledDelta": "0",
+      "status": "reconciled",
+      "unrealizedPnl": "1.457819383999",
+      "unrealizedReturnPct": "7.288994649568",
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "27961.861421021726"},
+        {"id": "one-sat", "at": "2026-11-02T08:00:00.000Z", "kind": "buy", "averageCost": "27961.861417368266"}
+      ]
+    }
+  },
+  {
+    "name": "oversell remains unresolved even when holdings are zero",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "1", "costBasisAmount": "100"},
+    "actual": {"a": "0"},
+    "live": null,
+    "entries": [
+      {"id": "sell", "at": "2026-11-02T08:00:00.000Z", "walletId": "a", "quantity": "-2", "costKind": "sell"}
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "0",
+      "totalCost": "0",
+      "averageCost": null,
+      "actualQuantity": "0",
+      "unreconciledDelta": "0",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "100"},
+        {"id": "sell", "at": "2026-11-02T08:00:00.000Z", "kind": "sell", "averageCost": null}
+      ]
+    }
+  },
+  {
+    "name": "legacy balance has no cost",
+    "asset": {"kind": "crypto"},
+    "actual": {"a": "2"},
+    "live": "123",
+    "entries": [],
+    "expected": {
+      "currency": "USD",
+      "hasCost": false,
+      "coveredQuantity": "0",
+      "totalCost": "0",
+      "averageCost": null,
+      "actualQuantity": "2",
+      "unreconciledDelta": "2",
+      "status": "none",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": []
+    }
+  },
+  {
+    "name": "fixed-point tolerance and zero cost",
+    "asset": {"kind": "crypto", "costBasisAt": "2026-11-01T08:00:00.000Z", "costBasisQuantity": "1", "costBasisAmount": "0"},
+    "actual": {"a": "1.00000000001"},
+    "live": "2",
+    "entries": [],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1",
+      "totalCost": "0",
+      "averageCost": "0",
+      "actualQuantity": "1.00000000001",
+      "unreconciledDelta": "0.00000000001",
+      "status": "reconciled",
+      "unrealizedPnl": "2.00000000002",
+      "unrealizedReturnPct": null,
+      "points": [
+        {"id": "asset", "at": "2026-11-01T08:00:00.000Z", "kind": "basis", "averageCost": "0"}
+      ]
+    }
+  }
+]

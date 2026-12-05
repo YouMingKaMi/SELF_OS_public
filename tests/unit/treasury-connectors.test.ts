@@ -13,7 +13,7 @@ import { Balances, filterHoldingsByMinUsd } from "../../services/treasury-connec
 import { fetchBinanceBalances } from "../../services/treasury-connectors/binance.ts";
 import { runTreasuryCli } from "../../services/treasury-connectors/cli.ts";
 import { httpJson, HttpStatusError } from "../../services/treasury-connectors/http.ts";
-import { fetchOkxBalances } from "../../services/treasury-connectors/okx.ts";
+import { fetchOkxBalances, fetchOkxSyncData } from "../../services/treasury-connectors/okx.ts";
 
 const exchange = {
   apiKey: "synthetic-exchange-key", secretKey: "synthetic-hmac-secret",
@@ -645,4 +645,141 @@ test("CLI prefers account reasons and validates both config scopes before reques
     scope.reason = undefined;
   }
   assert.equal(requests, before);
+});
+
+test("OKX paginates through the overlap, applies signed fees and reads verified earnings before balances", async () => {
+  const time = Date.now() - 3_600_000;
+  const plan = { algoId: "1000", recurringList: [{ ccy: "BTC" }], uTime: String(time) };
+  const buy = {
+    ordId: "202", side: "buy", state: "filled", instId: "BTC-USDT", uTime: String(time),
+    accFillSz: "0.00002", avgPx: "50000", fee: "-0.00000001", feeCcy: "BTC",
+  };
+  const calls: string[] = [];
+  const transport: typeof httpJson = async (url) => {
+    const path = url.pathname.split("/").at(-1)!;
+    calls.push(path + (url.searchParams.has("after") ? ":next" : ""));
+    let data: unknown[] = [];
+    if (path === "orders-algo-history" && !url.searchParams.has("after")) {
+      data = Array.from({ length: 100 }, (_, i) => ({ ...plan, algoId: String(1100 - i), recurringList: [{ ccy: "ETH" }] }));
+    } else if (path === "orders-algo-history") {
+      assert.equal(url.searchParams.get("after"), "1001");
+      data = [plan];
+    } else if (path === "sub-orders") {
+      assert.equal(url.searchParams.get("algoId"), "1000");
+      data = [
+        buy,
+        { ...buy, ordId: "201", state: "canceled", fee: "0.1", feeCcy: "USDT", uTime: "", cTime: String(time + 3) },
+        { ...buy, ordId: "200", state: "live" },
+        { ...buy, ordId: "199", feeCcy: "OKB" },
+      ];
+    } else if (path === "lending-history") {
+      assert.equal(url.searchParams.get("ccy"), "BTC");
+      data = [
+        { ccy: "BTC", amt: "0.01", earnings: "0.000000000001", rate: "0.0499", ts: String(time + 7) },
+        { ccy: "BTC", amt: "0.01", earnings: "0", rate: "0.0001", ts: String(time + 7) },
+        { ccy: "BTC", amt: "0.01", earnings: "0", rate: "0.0001", ts: String(time) },
+      ];
+    } else if (path === "balances") data = [{ ccy: "BTC", bal: "0.000000000001" }, { ccy: "ETH", bal: "0.01" }];
+    else if (path === "tickers") data = [{ instId: "BTC-USDT", last: "50000" }, { instId: "ETH-USDT", last: "50" }];
+    return { code: "0", data };
+  };
+  const result = await fetchOkxSyncData({
+    ...exchange, passphrase, accountId: "demo", costSymbols: ["BTC", "USDC"], sinceMs: time + 60_000, minValueUsd: "1",
+  }, async (url, options) => url.searchParams.get("ccy") === "USDC" ? { code: "0", data: [] } : transport(url, options));
+  assert.deepEqual(calls, [
+    "orders-algo-pending", "orders-algo-history", "orders-algo-history:next", "sub-orders", "lending-history",
+    "balances", "balance", "balance", "orders-active", "tickers",
+  ]);
+  assert.deepEqual(result.costEvents, [
+    { symbol: "BTC", at: new Date(time).toISOString(), quantity: "0.00001999", amount: "1", sourceId: "okx:recurring:demo:1000:202" },
+    { symbol: "BTC", at: new Date(time + 3).toISOString(), quantity: "0.00002", amount: "0.9", sourceId: "okx:recurring:demo:1000:201" },
+  ]);
+  assert.deepEqual(result.earnYields, [{
+    symbol: "BTC", at: new Date(time + 7).toISOString(), quantity: "0.000000000001",
+    sourceId: "okx:earn:demo:BTC:" + (time + 7),
+  }]);
+  assert.deepEqual(result.inFlight, ["BTC"]);
+  assert.deepEqual(result.unpricedFees, ["BTC"]);
+  assert.deepEqual(result.holdings, [{ symbol: "BTC", quantity: "0.000000000001" }, { symbol: "USDC", quantity: "0" }]);
+});
+
+test("OKX rereads a split earnings timestamp and sums it before reducing precision", async () => {
+  const hourMs = 3_600_000;
+  const time = Date.now() - 100 * hourMs;
+  const row = (ts: number, earnings: string, rate = "0.0499") =>
+    ({ ccy: "BTC", amt: "0.01", ts: String(ts), earnings, rate });
+  const history = [
+    ...Array.from({ length: 99 }, (_, i) => row(time + (99 - i) * hourMs, "0")),
+    row(time, "0.0000000000016"),
+    row(time, "0.0000000000007", "0.0001"),
+    row(time - hourMs, "0.000000000003"),
+  ];
+  const cursors: (string | null)[] = [];
+  const { earnYields } = await fetchOkxSyncData({ ...exchange, passphrase, accountId: "demo", costSymbols: ["BTC"] }, async (url) => {
+    if (!url.pathname.endsWith("/lending-history")) return { code: "0", data: [] };
+    const after = url.searchParams.get("after");
+    cursors.push(after);
+    const limit = Number(url.searchParams.get("limit"));
+    return { code: "0", data: history.filter(({ ts }) => after === null || Number(ts) < Number(after)).slice(0, limit) };
+  });
+  assert.deepEqual(cursors, [null, String(time + 1)]);
+  assert.deepEqual(earnYields, [
+    { symbol: "BTC", at: new Date(time).toISOString(), quantity: "0.000000000002", sourceId: "okx:earn:demo:BTC:" + time },
+    { symbol: "BTC", at: new Date(time - hourMs).toISOString(), quantity: "0.000000000003", sourceId: "okx:earn:demo:BTC:" + (time - hourMs) },
+  ]);
+});
+
+test("OKX stops when a full earnings page cannot advance past its timestamp", async () => {
+  const time = Date.now() - 3_600_000;
+  const row = { ccy: "BTC", earnings: "0.000000000001", ts: String(time) };
+  let pages = 0;
+  await assert.rejects(fetchOkxSyncData({ ...exchange, passphrase, accountId: "demo", costSymbols: ["BTC"] }, async (url) => {
+    if (!url.pathname.endsWith("/lending-history")) return { code: "0", data: [] };
+    assert.ok(++pages <= 2);
+    return { code: "0", data: Array(100).fill(row) };
+  }), { message: "OKX 成本记录分页未推进" });
+  assert.equal(pages, 2);
+});
+
+test("OKX still rejects repeated recurring plan and suborder IDs", async () => {
+  const plan = { algoId: "1", recurringList: [{ ccy: "BTC" }] };
+  const order = { ordId: "1", instId: "BTC-USDT", side: "sell" };
+  for (const duplicate of ["algoId", "ordId"]) {
+    await assert.rejects(fetchOkxSyncData({ ...exchange, passphrase, accountId: "demo", costSymbols: ["BTC"] }, async (url) => {
+      if (url.pathname.endsWith("/orders-algo-pending")) return { code: "0", data: duplicate === "algoId" ? [plan, plan] : [plan] };
+      if (url.pathname.endsWith("/sub-orders")) return { code: "0", data: [order, order] };
+      return { code: "0", data: [] };
+    }), { message: "OKX 成本记录分页未推进" });
+  }
+});
+
+test("tracked CLI sync fails closed on a suborder or earnings API error", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "selfos-treasury-cost-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "config.json"), JSON.stringify({
+    selfos: { endpoint: "https://selfos.invalid", deviceId, deviceName: "CLI", credential },
+    accounts: [{ ...exchange, id: "okx", provider: "okx", passphrase, enabled: true, walletName: "OKX", trackCostSymbols: ["BTC"] }],
+  }), { mode: 0o600 });
+  for (const failing of ["sub-orders", "lending-history"]) {
+    const calls: string[] = [];
+    const transport: typeof httpJson = async (url, options) => {
+      const path = url.pathname.split("/").at(-1)!;
+      calls.push(path);
+      if (url.origin === "https://selfos.invalid") {
+        assert.equal(options?.headers?.authorization, "Bearer " + credential);
+        assert.deepEqual(JSON.parse(options!.body!), {
+          walletName: "OKX", category: "crypto", holdings: [], dryRun: true, zeroMissing: false, costTrackedSymbols: ["BTC"],
+        });
+        return { costReconciliation: [{ symbol: "BTC" }] };
+      }
+      if (path === failing) return { code: "50000", data: [] };
+      if (path === "orders-algo-pending") return { code: "0", data: [{ algoId: "1", recurringList: [{ ccy: "BTC" }] }] };
+      return { code: "0", data: [] };
+    };
+    const errors: string[] = [];
+    assert.equal(await runTreasuryCli(["sync", "--home", dir], assert.fail, (line) => errors.push(line), transport), 1);
+    assert.match(errors[0], /50000/);
+    assert.deepEqual(calls, ["sync-balances", "orders-algo-pending", "orders-algo-history", "sub-orders",
+      ...(failing === "lending-history" ? ["lending-history"] : [])]);
+  }
 });
