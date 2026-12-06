@@ -8,6 +8,7 @@ struct PracticeScreen: View {
   @AppStorage("studio-practice-domain") private var domainId = ""
   @AppStorage("studio-practice-activity") private var activityId = ""
   @AppStorage("studio-practice-pomodoro") private var pomodoro = false
+  @AppStorage("studio-practice-overview-mode") private var rawOverviewMode = "all"
   @State private var eventId = ""
   @State private var problemId = ""
   @State private var solutionId = ""
@@ -664,6 +665,16 @@ struct PracticeScreen: View {
     let sumDomainSeconds = domainRows.reduce(0.0) { $0 + $1.1 } + orphanSeconds
     let crossOverlap = max(0.0, sumDomainSeconds - monthSeconds)
 
+    let effectiveMode = (rawOverviewMode == "time" || rawOverviewMode == "pomodoro")
+      ? rawOverviewMode
+      : "all"
+    let modeBinding = Binding<String>(
+      get: { effectiveMode },
+      set: { rawOverviewMode = $0 }
+    )
+    let showTime = effectiveMode != "pomodoro"
+    let showPomodoro = effectiveMode != "time"
+
     return VStack(spacing: Ink.gap) {
       if let running = studio.runningSession {
         Card {
@@ -688,8 +699,17 @@ struct PracticeScreen: View {
           }
         }
       }
-      Card(icon: "clock", title: "全领域时间积累", meta: "\(domains.count) 个领域") {
+      VStack(spacing: 10) {
+        Picker("总览视图", selection: modeBinding) {
+          Text("全部").tag("all")
+          Text("时间统计").tag("time")
+          Text("番茄钟").tag("pomodoro")
+        }
+        .pickerStyle(.segmented)
         MonthBar(month: $overviewMonth)
+      }
+      if showTime {
+        Card(icon: "clock", title: "全领域时间积累", meta: "\(domains.count) 个领域") {
         StatRow(items: [
           ("今日", Clock.span(todaySeconds)),
           (overviewMonth == currentMonth ? "本月" : overviewMonth, Clock.span(monthSeconds)),
@@ -753,20 +773,23 @@ struct PracticeScreen: View {
                 .monospacedDigit().foregroundStyle(Ink.text2)
             }.padding(.vertical, 10)
           }
-          if crossOverlap >= 60 {
-            Text("各领域合计含跨领域重叠 \(Clock.span(crossOverlap))，全领域总量已自动去重。")
-              .font(Ink.micro).foregroundStyle(Ink.text3).padding(.top, 6)
+            if crossOverlap >= 60 {
+              Text("各领域合计含跨领域重叠 \(Clock.span(crossOverlap))，全领域总量已自动去重。")
+                .font(Ink.micro).foregroundStyle(Ink.text3).padding(.top, 6)
+            }
           }
         }
       }
-      PomodoroRhythmCard(
-        summary: globalPomo,
-        domains: domains,
-        domainFilter: nil,
-        activityFilter: nil,
-        month: overviewMonth,
-        showStreaks: true
-      )
+      if showPomodoro {
+        PomodoroRhythmCard(
+          summary: globalPomo,
+          domains: domains,
+          domainFilter: nil,
+          activityFilter: nil,
+          month: overviewMonth,
+          showStreaks: true
+        )
+      }
     }
   }
 }

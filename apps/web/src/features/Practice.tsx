@@ -17,10 +17,12 @@ import {
   formatPadCount,
   formatPomodoroSpan,
   formatShanghaiTime,
+  normalizePracticeOverviewMode,
   pomodoroDotLevels,
   pomodoroHeatLevel,
   projectPomodoroScope,
   usePomodoroSummary,
+  type PracticeOverviewMode,
   type ScopedPomodoroStats,
 } from "./pomodoro-ui.ts";
 import {
@@ -1380,7 +1382,90 @@ function Rhythm({
   );
 }
 
-/** Beta-only dedicated Pomodoro rhythm heatmap, peak stats, and pure-Pomodoro history. */
+function PomodoroRecordsList({
+  records,
+  domainNames,
+  showStreaks,
+  showHeading = true,
+}: {
+  records: ScopedPomodoroStats["records"];
+  domainNames: Map<string, string>;
+  showStreaks: boolean;
+  showHeading?: boolean;
+}) {
+  const [limit, setLimit] = useState(8);
+  const visibleRecords = records.slice(0, limit);
+  const remaining = Math.max(0, records.length - visibleRecords.length);
+  return (
+    <div className={"pomodoro-history" + (showHeading ? "" : " standalone")}>
+      {showHeading && (
+        <div className="pomodoro-history-head">
+          <span>番茄钟记录 · 每次 25 分钟</span>
+          <small>{records.length} 条</small>
+        </div>
+      )}
+      {records.length === 0 ? (
+        <p className="pomodoro-history-empty">
+          完成满 25 分钟的番茄钟后会记在这里
+        </p>
+      ) : (
+        <>
+          <div className="pomodoro-history-list">
+            {visibleRecords.map((rec) => {
+              const domainName = rec.domainId
+                ? domainNames.get(rec.domainId)
+                : undefined;
+              const endClock = formatShanghaiTime(rec.endedAt);
+              return (
+                <div className="pomodoro-history-row" key={rec.id}>
+                  <span className="mono pomodoro-history-date">
+                    {rec.day.slice(5)}
+                    {endClock ? ` ${endClock}` : ""}
+                  </span>
+                  <span className="pomodoro-history-title selectable-text">
+                    {rec.title || domainName || "番茄钟"}
+                    {showStreaks && domainName && rec.title && rec.title !== domainName && (
+                      <small> · {domainName}</small>
+                    )}
+                  </span>
+                  {showStreaks && rec.chainLength >= 2 && (
+                    <span className="pomodoro-chain-pill">
+                      连击 {rec.chainIndex}/{rec.chainLength}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {(remaining > 0 || limit > 8) && (
+            <div className="pomodoro-history-actions">
+              {remaining > 0 && (
+                <button
+                  type="button"
+                  className="ghost pomodoro-history-toggle"
+                  onClick={() => setLimit((n) => n + 20)}
+                >
+                  加载更多（剩余 {remaining} 条）
+                </button>
+              )}
+              {limit > 8 && (
+                <button
+                  type="button"
+                  className="ghost pomodoro-history-toggle"
+                  onClick={() => setLimit(8)}
+                >
+                  收起
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Dedicated Pomodoro rhythm heatmap, peak stats, and pure-Pomodoro history. */
 function PomodoroRhythm({
   name,
   summary,
@@ -1388,6 +1473,7 @@ function PomodoroRhythm({
   domainNames,
   showStreaks,
   embedded = false,
+  showHistory = true,
 }: {
   name?: string;
   summary: ScopedPomodoroStats;
@@ -1395,8 +1481,8 @@ function PomodoroRhythm({
   domainNames: Map<string, string>;
   showStreaks: boolean;
   embedded?: boolean;
+  showHistory?: boolean;
 }) {
-  const [limit, setLimit] = useState(8);
   const now = today();
   const days = daysInMonth(month);
   const todayCount = summary.dailyCounts[now] ?? 0;
@@ -1405,8 +1491,6 @@ function PomodoroRhythm({
   const cells = useMemo(() => buildPomodoroHeatGrid(now, heatWeeks), [now]);
   const monthTicks = useMemo(() => buildHeatMonthTicks(cells, now), [cells, now]);
   const peak = Math.max(1, ...cells.map((d) => summary.dailyCounts[d] ?? 0));
-  const visibleRecords = summary.records.slice(0, limit);
-  const remaining = Math.max(0, summary.records.length - visibleRecords.length);
   return (
     <section className={"rhythm pomodoro-rhythm" + (embedded ? " embedded" : "")}>
       {!embedded && (
@@ -1564,69 +1648,13 @@ function PomodoroRhythm({
           })}
         </div>
       </div>
-      <div className="pomodoro-history">
-        <div className="pomodoro-history-head">
-          <span>番茄钟记录 · 每次 25 分钟</span>
-          <small>{summary.records.length} 条</small>
-        </div>
-        {summary.records.length === 0 ? (
-          <p className="pomodoro-history-empty">
-            完成满 25 分钟的番茄钟后会记在这里
-          </p>
-        ) : (
-          <>
-            <div className="pomodoro-history-list">
-              {visibleRecords.map((rec) => {
-                const domainName = rec.domainId
-                  ? domainNames.get(rec.domainId)
-                  : undefined;
-                const endClock = formatShanghaiTime(rec.endedAt);
-                return (
-                  <div className="pomodoro-history-row" key={rec.id}>
-                    <span className="mono pomodoro-history-date">
-                      {rec.day.slice(5)}
-                      {endClock ? ` ${endClock}` : ""}
-                    </span>
-                    <span className="pomodoro-history-title selectable-text">
-                      {rec.title || domainName || "番茄钟"}
-                      {showStreaks && domainName && rec.title && rec.title !== domainName && (
-                        <small> · {domainName}</small>
-                      )}
-                    </span>
-                    {showStreaks && rec.chainLength >= 2 && (
-                      <span className="pomodoro-chain-pill">
-                        连击 {rec.chainIndex}/{rec.chainLength}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            {(remaining > 0 || limit > 8) && (
-              <div className="pomodoro-history-actions">
-                {remaining > 0 && (
-                  <button
-                    type="button"
-                    className="ghost pomodoro-history-toggle"
-                    onClick={() => setLimit((n) => n + 20)}
-                  >
-                    加载更多（剩余 {remaining} 条）
-                  </button>
-                )}
-                {limit > 8 && (
-                  <button
-                    type="button"
-                    className="ghost pomodoro-history-toggle"
-                    onClick={() => setLimit(8)}
-                  >
-                    收起
-                  </button>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
+      {showHistory && (
+        <PomodoroRecordsList
+          records={summary.records}
+          domainNames={domainNames}
+          showStreaks={showStreaks}
+        />
+      )}
     </section>
   );
 }
@@ -1653,6 +1681,15 @@ function PracticeOverview({
   hours: (seconds: number) => string;
   onSelectDomain: (id: string) => void;
 }) {
+  const [storedMode, setStoredMode] = usePreference<string>(
+    "practice-overview-mode",
+    "all",
+  );
+  const mode: PracticeOverviewMode = normalizePracticeOverviewMode(storedMode);
+  const showTime = mode !== "pomodoro";
+  const showPomodoro = mode !== "time";
+  const isSingle = mode !== "all";
+
   const now = today();
   const effectiveMonth = month || monthNow();
   const days = daysInMonth(effectiveMonth);
@@ -1717,6 +1754,48 @@ function PracticeOverview({
     [heatCells, allTime.daily],
   );
 
+  const domainBreakdownList = (
+    <>
+      <div className="overview-domain-list">
+        {domainRows.map(({ domain, seconds, pomodoros }) => (
+          <button
+            key={domain.id}
+            type="button"
+            className="overview-domain-row"
+            onClick={() => onSelectDomain(domain.id)}
+          >
+            <span className="overview-domain-name">
+              {domain.data.focused ? <i className="focus-dot" /> : null}
+              <strong>{str(domain, "name")}</strong>
+              {pomodoros > 0 && <small>{pomodoros} 个番茄钟</small>}
+            </span>
+            <span className="mono overview-domain-time">
+              {hours(seconds)}
+            </span>
+          </button>
+        ))}
+        {(orphanSeconds > 0 || monthPomoByDomain.orphanCount > 0) && (
+          <div className="overview-domain-row static">
+            <span className="overview-domain-name">
+              <strong>已删除领域</strong>
+              {monthPomoByDomain.orphanCount > 0 && (
+                <small>{monthPomoByDomain.orphanCount} 个番茄钟</small>
+              )}
+            </span>
+            <span className="mono overview-domain-time">
+              {hours(orphanSeconds)}
+            </span>
+          </div>
+        )}
+      </div>
+      {crossDomainOverlap >= 60 && (
+        <p className="pomodoro-history-empty">
+          各领域合计含跨领域重叠 {hours(crossDomainOverlap)}，全领域总量已自动去重。
+        </p>
+      )}
+    </>
+  );
+
   return (
     <div className="practice-overview-wrap">
       {running && (
@@ -1772,133 +1851,152 @@ function PracticeOverview({
           </div>
         </div>
       )}
-      <div className="columns practice-overview">
-        <Panel
-          title="全领域时间积累"
-          aside={<Month value={effectiveMonth} onChange={(m) => setMonth(m || monthNow())} />}
-        >
-          <div className="practice-overview-stack">
-            <Stats
-              items={[
-                ["今日", hours(todaySeconds)],
-                [effectiveMonth === monthNow() ? "本月" : effectiveMonth, hours(monthSeconds)],
-                ["累计", hours(allTime.totalSeconds)],
-              ]}
-            />
-            <BarChart
-              label={effectiveMonth === monthNow() ? "本月每日投入" : `${effectiveMonth} 每日投入`}
-              unit=" 分钟"
-              points={days.map((d) => ({
-                x: d,
-                y: allTime.daily[d] === undefined ? null : Math.round(allTime.daily[d] / 60),
-                done: true,
-              }))}
-            />
-            <div className="heat">
-              <div className="heat-caption">
-                <span>近 9 个月 · 周日起</span>
-                <small>
-                  少
-                  {[0, 1, 2, 3, 4].map((l) => (
-                    <i key={l} data-level={l} />
-                  ))}
-                  多
-                </small>
+      <div className="practice-overview-toolbar">
+        <div className="segmented" role="group" aria-label="总览视图">
+          {(
+            [
+              ["all", "全部"],
+              ["time", "时间统计"],
+              ["pomodoro", "番茄钟"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={mode === key ? "active" : ""}
+              aria-pressed={mode === key}
+              onClick={() => setStoredMode(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Month
+          value={effectiveMonth}
+          onChange={(m) => setMonth(m || monthNow())}
+        />
+      </div>
+      <div className={"columns practice-overview" + (isSingle ? " single" : "")}>
+        {showTime && (
+          <Panel
+            title="全领域时间积累"
+            aside={<small className="mono">{domains.length} 个领域</small>}
+          >
+            <div className="practice-overview-stack">
+              <Stats
+                items={[
+                  ["今日", hours(todaySeconds)],
+                  [effectiveMonth === monthNow() ? "本月" : effectiveMonth, hours(monthSeconds)],
+                  ["累计", hours(allTime.totalSeconds)],
+                ]}
+              />
+              <BarChart
+                label={effectiveMonth === monthNow() ? "本月每日投入" : `${effectiveMonth} 每日投入`}
+                unit=" 分钟"
+                points={days.map((d) => ({
+                  x: d,
+                  y: allTime.daily[d] === undefined ? null : Math.round(allTime.daily[d] / 60),
+                  done: true,
+                }))}
+              />
+              <div className="heat">
+                <div className="heat-caption">
+                  <span>近 9 个月 · 周日起</span>
+                  <small>
+                    少
+                    {[0, 1, 2, 3, 4].map((l) => (
+                      <i key={l} data-level={l} />
+                    ))}
+                    多
+                  </small>
+                </div>
+                <div
+                  className="heat-grid"
+                  style={{ "--weeks": heatWeeks } as React.CSSProperties}
+                >
+                  {heatCells.map((d) => {
+                    const sec = allTime.daily[d] ?? 0;
+                    return (
+                      <i
+                        key={d}
+                        data-level={d > now ? undefined : pomodoroHeatLevel(sec, heatPeak)}
+                        className={d > now ? "future" : d === now ? "today" : ""}
+                        title={`${d} · ${hours(sec)}`}
+                      />
+                    );
+                  })}
+                </div>
+                <div
+                  className="heat-months"
+                  style={{ "--weeks": heatWeeks } as React.CSSProperties}
+                  aria-hidden="true"
+                >
+                  {heatMonths.map((t) => {
+                    const atEdge = t.week >= heatWeeks - 2;
+                    return (
+                      <span
+                        key={`${t.week}-${t.label}`}
+                        className={atEdge ? "edge" : undefined}
+                        style={{
+                          gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
+                        }}
+                      >
+                        {t.label}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-              <div
-                className="heat-grid"
-                style={{ "--weeks": heatWeeks } as React.CSSProperties}
-              >
-                {heatCells.map((d) => {
-                  const sec = allTime.daily[d] ?? 0;
-                  return (
-                    <i
-                      key={d}
-                      data-level={d > now ? undefined : pomodoroHeatLevel(sec, heatPeak)}
-                      className={d > now ? "future" : d === now ? "today" : ""}
-                      title={`${d} · ${hours(sec)}`}
-                    />
-                  );
-                })}
-              </div>
-              <div
-                className="heat-months"
-                style={{ "--weeks": heatWeeks } as React.CSSProperties}
-                aria-hidden="true"
-              >
-                {heatMonths.map((t) => {
-                  const atEdge = t.week >= heatWeeks - 2;
-                  return (
-                    <span
-                      key={`${t.week}-${t.label}`}
-                      className={atEdge ? "edge" : undefined}
-                      style={{
-                        gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
-                      }}
-                    >
-                      {t.label}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="overview-domains">
-              <div className="pomodoro-history-head">
-                <span>{effectiveMonth === monthNow() ? "本月各领域投入" : `${effectiveMonth} 各领域投入`}</span>
-                <small>{domains.length} 个领域</small>
-              </div>
-              <div className="overview-domain-list">
-                {domainRows.map(({ domain, seconds, pomodoros }) => (
-                  <button
-                    key={domain.id}
-                    type="button"
-                    className="overview-domain-row"
-                    onClick={() => onSelectDomain(domain.id)}
-                  >
-                    <span className="overview-domain-name">
-                      {domain.data.focused ? <i className="focus-dot" /> : null}
-                      <strong>{str(domain, "name")}</strong>
-                      {pomodoros > 0 && <small>{pomodoros} 个番茄钟</small>}
-                    </span>
-                    <span className="mono overview-domain-time">
-                      {hours(seconds)}
-                    </span>
-                  </button>
-                ))}
-                {(orphanSeconds > 0 || monthPomoByDomain.orphanCount > 0) && (
-                  <div className="overview-domain-row static">
-                    <span className="overview-domain-name">
-                      <strong>已删除领域</strong>
-                      {monthPomoByDomain.orphanCount > 0 && (
-                        <small>{monthPomoByDomain.orphanCount} 个番茄钟</small>
-                      )}
-                    </span>
-                    <span className="mono overview-domain-time">
-                      {hours(orphanSeconds)}
-                    </span>
+              {!isSingle && (
+                <div className="overview-domains">
+                  <div className="pomodoro-history-head">
+                    <span>{effectiveMonth === monthNow() ? "本月各领域投入" : `${effectiveMonth} 各领域投入`}</span>
+                    <small>{domains.length} 个领域</small>
                   </div>
-                )}
-              </div>
-              {crossDomainOverlap >= 60 && (
-                <p className="pomodoro-history-empty">
-                  各领域合计含跨领域重叠 {hours(crossDomainOverlap)}，全领域总量已自动去重。
-                </p>
+                  {domainBreakdownList}
+                </div>
               )}
             </div>
-          </div>
-        </Panel>
-        <Panel
-          title="全领域番茄钟"
-          aside={<small className="mono">累计 {pomodoro.totalCompleted} 个</small>}
-        >
-          <PomodoroRhythm
-            summary={pomodoro}
-            month={effectiveMonth}
-            domainNames={domainNames}
-            showStreaks
-            embedded
-          />
-        </Panel>
+          </Panel>
+        )}
+        {mode === "time" && (
+          <Panel
+            title={effectiveMonth === monthNow() ? "本月各领域投入" : `${effectiveMonth} 各领域投入`}
+            aside={<small className="mono">{domains.length} 个领域</small>}
+          >
+            <div className="overview-domains standalone">
+              {domainBreakdownList}
+            </div>
+          </Panel>
+        )}
+        {showPomodoro && (
+          <Panel
+            title="全领域番茄钟"
+            aside={<small className="mono">累计 {pomodoro.totalCompleted} 个</small>}
+          >
+            <PomodoroRhythm
+              summary={pomodoro}
+              month={effectiveMonth}
+              domainNames={domainNames}
+              showStreaks
+              embedded
+              showHistory={!isSingle}
+            />
+          </Panel>
+        )}
+        {mode === "pomodoro" && (
+          <Panel
+            title="番茄钟记录 · 每次 25 分钟"
+            aside={<small className="mono">{pomodoro.records.length} 条</small>}
+          >
+            <PomodoroRecordsList
+              records={pomodoro.records}
+              domainNames={domainNames}
+              showStreaks
+              showHeading={false}
+            />
+          </Panel>
+        )}
       </div>
     </div>
   );

@@ -14,10 +14,12 @@ import {
   formatPadCount,
   formatPomodoroSpan,
   formatShanghaiTime,
+  normalizePracticeOverviewMode,
   pomodoroDotLevels,
   pomodoroHeatLevel,
   projectPomodoroScope,
   usePomodoroSummary,
+  type PracticeOverviewMode,
   type ScopedPomodoroStats,
 } from "../pomodoro-ui.ts";
 import {
@@ -3520,6 +3522,14 @@ function MobileOverviewCards({
       };
     }, [domains, allSessions, todayIso, monthPrefix, monthPomoByDomain]);
 
+  const [storedMode, setStoredMode] = usePreference<string>(
+    "practice-overview-mode",
+    "all",
+  );
+  const mode: PracticeOverviewMode = normalizePracticeOverviewMode(storedMode);
+  const showTime = mode !== "pomodoro";
+  const showPomodoro = mode !== "time";
+
   const [selectedHeatDay, setSelectedHeatDay] = useState(todayIso);
   const heatWeeks = 18;
   const heatCells = useMemo(() => buildPomodoroHeatGrid(todayIso, heatWeeks), [todayIso]);
@@ -3544,6 +3554,16 @@ function MobileOverviewCards({
 
   return (
     <>
+      <InkSegmented<PracticeOverviewMode>
+        value={mode}
+        onChange={setStoredMode}
+        options={[
+          { value: "all", label: "全部" },
+          { value: "time", label: "时间统计" },
+          { value: "pomodoro", label: "番茄钟" },
+        ]}
+      />
+      {showTime && (
       <InkCard>
         <div className="mp-card-head">
           <span className="mp-card-head-title">全领域时间积累</span>
@@ -3683,7 +3703,9 @@ function MobileOverviewCards({
           </p>
         )}
       </InkCard>
+      )}
 
+      {showPomodoro && (
       <MobilePomodoroCard
         title="全领域番茄钟节奏"
         summary={pomodoro}
@@ -3692,6 +3714,7 @@ function MobileOverviewCards({
         domainNames={domainNames}
         showStreaks
       />
+      )}
     </>
   );
 }

@@ -113,6 +113,12 @@ export function formatPomodoroSpan(count: number): string {
   return m === 0 ? `${h}h` : `${h}h ${String(m).padStart(2, "0")}m`;
 }
 
+export type PracticeOverviewMode = "all" | "time" | "pomodoro";
+
+export function normalizePracticeOverviewMode(value: unknown): PracticeOverviewMode {
+  return value === "time" || value === "pomodoro" ? value : "all";
+}
+
 export function formatPadCount(count: number): string {
   const safe = Math.max(0, Math.floor(count));
   return safe < 10 ? `0${safe}` : String(safe);
