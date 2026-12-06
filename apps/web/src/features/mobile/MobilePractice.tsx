@@ -14,12 +14,10 @@ import {
   formatPadCount,
   formatPomodoroSpan,
   formatShanghaiTime,
-  normalizePracticeOverviewMode,
   pomodoroDotLevels,
   pomodoroHeatLevel,
   projectPomodoroScope,
   usePomodoroSummary,
-  type PracticeOverviewMode,
   type ScopedPomodoroStats,
 } from "../pomodoro-ui.ts";
 import {
@@ -3523,12 +3521,12 @@ function MobileOverviewCards({
     }, [domains, allSessions, todayIso, monthPrefix, monthPomoByDomain]);
 
   const [storedMode, setStoredMode] = usePreference<string>(
-    "practice-overview-mode",
-    "all",
+    "practice-overview-mobile-mode",
+    "time",
   );
-  const mode: PracticeOverviewMode = normalizePracticeOverviewMode(storedMode);
-  const showTime = mode !== "pomodoro";
-  const showPomodoro = mode !== "time";
+  const mode: "time" | "pomodoro" = storedMode === "pomodoro" ? "pomodoro" : "time";
+  const showTime = mode === "time";
+  const showPomodoro = mode === "pomodoro";
 
   const [selectedHeatDay, setSelectedHeatDay] = useState(todayIso);
   const heatWeeks = 18;
@@ -3554,11 +3552,10 @@ function MobileOverviewCards({
 
   return (
     <>
-      <InkSegmented<PracticeOverviewMode>
+      <InkSegmented<"time" | "pomodoro">
         value={mode}
         onChange={setStoredMode}
         options={[
-          { value: "all", label: "全部" },
           { value: "time", label: "时间统计" },
           { value: "pomodoro", label: "番茄钟" },
         ]}

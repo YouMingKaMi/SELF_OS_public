@@ -8,7 +8,7 @@ struct PracticeScreen: View {
   @AppStorage("studio-practice-domain") private var domainId = ""
   @AppStorage("studio-practice-activity") private var activityId = ""
   @AppStorage("studio-practice-pomodoro") private var pomodoro = false
-  @AppStorage("studio-practice-overview-mode") private var rawOverviewMode = "all"
+  @AppStorage("studio-practice-overview-mode") private var rawOverviewMode = "time"
   @State private var eventId = ""
   @State private var problemId = ""
   @State private var solutionId = ""
@@ -665,15 +665,13 @@ struct PracticeScreen: View {
     let sumDomainSeconds = domainRows.reduce(0.0) { $0 + $1.1 } + orphanSeconds
     let crossOverlap = max(0.0, sumDomainSeconds - monthSeconds)
 
-    let effectiveMode = (rawOverviewMode == "time" || rawOverviewMode == "pomodoro")
-      ? rawOverviewMode
-      : "all"
+    let effectiveMode = rawOverviewMode == "pomodoro" ? "pomodoro" : "time"
     let modeBinding = Binding<String>(
       get: { effectiveMode },
       set: { rawOverviewMode = $0 }
     )
-    let showTime = effectiveMode != "pomodoro"
-    let showPomodoro = effectiveMode != "time"
+    let showTime = effectiveMode == "time"
+    let showPomodoro = effectiveMode == "pomodoro"
 
     return VStack(spacing: Ink.gap) {
       if let running = studio.runningSession {
@@ -701,7 +699,6 @@ struct PracticeScreen: View {
       }
       VStack(spacing: 10) {
         Picker("总览视图", selection: modeBinding) {
-          Text("全部").tag("all")
           Text("时间统计").tag("time")
           Text("番茄钟").tag("pomodoro")
         }
