@@ -14,8 +14,10 @@ import {
 import {
   buildHeatMonthTicks,
   buildPomodoroHeatGrid,
+  formatPadCount,
   formatPomodoroSpan,
   formatShanghaiTime,
+  pomodoroDotLevels,
   pomodoroHeatLevel,
   projectPomodoroScope,
   usePomodoroSummary,
@@ -1420,55 +1422,84 @@ function PomodoroRhythm({
       <div className="pomo-metrics">
         {(showStreaks
           ? [
-              { label: "今日", value: todayCount, unit: "个", sub: formatPomodoroSpan(todayCount) },
+              {
+                label: "今日",
+                value: todayCount,
+                sub: formatPomodoroSpan(todayCount),
+                dots: pomodoroDotLevels(todayCount, 1, 2),
+                chain: false,
+              },
               {
                 label: month === monthNow() ? "本月" : month,
                 value: monthCount,
-                unit: "个",
                 sub: formatPomodoroSpan(monthCount),
+                dots: pomodoroDotLevels(monthCount, 2, 1),
+                chain: false,
               },
               {
                 label: "单日最高",
                 value: summary.bestDayCount,
-                unit: "个",
                 sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
+                dots: pomodoroDotLevels(summary.bestDayCount, 1, 2),
+                chain: false,
               },
               {
                 label: "最高连续",
                 value: summary.maxStreak,
-                unit: "连",
                 sub: formatPomodoroSpan(summary.maxStreak),
+                dots: pomodoroDotLevels(summary.maxStreak, 1, 2),
+                chain: true,
               },
             ]
           : [
-              { label: "今日", value: todayCount, unit: "个", sub: formatPomodoroSpan(todayCount) },
+              {
+                label: "今日",
+                value: todayCount,
+                sub: formatPomodoroSpan(todayCount),
+                dots: pomodoroDotLevels(todayCount, 1, 2),
+                chain: false,
+              },
               {
                 label: month === monthNow() ? "本月" : month,
                 value: monthCount,
-                unit: "个",
                 sub: formatPomodoroSpan(monthCount),
+                dots: pomodoroDotLevels(monthCount, 2, 1),
+                chain: false,
               },
               {
                 label: "单日最高",
                 value: summary.bestDayCount,
-                unit: "个",
                 sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
+                dots: pomodoroDotLevels(summary.bestDayCount, 1, 2),
+                chain: false,
               },
               {
                 label: "累计",
                 value: summary.totalCompleted,
-                unit: "个",
                 sub: formatPomodoroSpan(summary.totalCompleted),
+                dots: pomodoroDotLevels(summary.totalCompleted, 5, 1),
+                chain: false,
               },
             ]
         ).map((item) => (
           <div className="pomo-metric" key={item.label}>
-            <span className="pomo-metric-label">{item.label}</span>
-            <span className="pomo-metric-val">
-              <strong className="mono">{item.value}</strong>
-              <em>{item.unit}</em>
+            <span className="pomo-metric-head">
+              <span className="pomo-metric-label">{item.label}</span>
+              {item.sub !== "—" && (
+                <em className="pomo-metric-sub mono">{item.sub}</em>
+              )}
             </span>
-            <span className="pomo-metric-sub mono">{item.sub}</span>
+            <span className="pomo-metric-val">
+              <strong>{formatPadCount(item.value)}</strong>
+              <span
+                className={"pomo-dots" + (item.chain ? " chain" : "")}
+                aria-hidden="true"
+              >
+                {item.dots.map((lv, idx) => (
+                  <i key={idx} data-level={lv} />
+                ))}
+              </span>
+            </span>
           </div>
         ))}
       </div>
@@ -1678,6 +1709,13 @@ function PracticeOverview({
   }, [domains, allSessions, days, monthPomoByDomain]);
 
   const todaySeconds = allTime.daily[now] ?? 0;
+  const heatWeeks = 39;
+  const heatCells = useMemo(() => buildPomodoroHeatGrid(now, heatWeeks), [now]);
+  const heatMonths = useMemo(() => buildHeatMonthTicks(heatCells, now), [heatCells, now]);
+  const heatPeak = useMemo(
+    () => Math.max(1, ...heatCells.map((d) => allTime.daily[d] ?? 0)),
+    [heatCells, allTime.daily],
+  );
 
   return (
     <div className="practice-overview-wrap">
@@ -1756,6 +1794,54 @@ function PracticeOverview({
                 done: true,
               }))}
             />
+            <div className="heat">
+              <div className="heat-caption">
+                <span>近 9 个月 · 周日起</span>
+                <small>
+                  少
+                  {[0, 1, 2, 3, 4].map((l) => (
+                    <i key={l} data-level={l} />
+                  ))}
+                  多
+                </small>
+              </div>
+              <div
+                className="heat-grid"
+                style={{ "--weeks": heatWeeks } as React.CSSProperties}
+              >
+                {heatCells.map((d) => {
+                  const sec = allTime.daily[d] ?? 0;
+                  return (
+                    <i
+                      key={d}
+                      data-level={d > now ? undefined : pomodoroHeatLevel(sec, heatPeak)}
+                      className={d > now ? "future" : d === now ? "today" : ""}
+                      title={`${d} · ${hours(sec)}`}
+                    />
+                  );
+                })}
+              </div>
+              <div
+                className="heat-months"
+                style={{ "--weeks": heatWeeks } as React.CSSProperties}
+                aria-hidden="true"
+              >
+                {heatMonths.map((t) => {
+                  const atEdge = t.week >= heatWeeks - 2;
+                  return (
+                    <span
+                      key={`${t.week}-${t.label}`}
+                      className={atEdge ? "edge" : undefined}
+                      style={{
+                        gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
+                      }}
+                    >
+                      {t.label}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
             <div className="overview-domains">
               <div className="pomodoro-history-head">
                 <span>{effectiveMonth === monthNow() ? "本月各领域投入" : `${effectiveMonth} 各领域投入`}</span>

@@ -709,6 +709,8 @@ struct PracticeScreen: View {
           }
         }.frame(height: 140)
         Hairline()
+        DurationHeatmapSection(daily: allTime.daily)
+        Hairline()
         VStack(alignment: .leading, spacing: 0) {
           HStack {
             Text(overviewMonth == currentMonth ? "本月各领域投入" : "\(overviewMonth) 各领域投入")
@@ -843,6 +845,110 @@ extension String {
   func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
 
+private struct DurationHeatmapSection: View {
+  let daily: [String: Double]
+  @State private var selectedDay = Day.today
+
+  private func cellColor(level: Int, future: Bool) -> Color {
+    if future { return .clear }
+    switch level {
+    case 1: return Ink.text.opacity(0.28)
+    case 2: return Ink.text.opacity(0.50)
+    case 3: return Ink.text.opacity(0.75)
+    case 4: return Ink.text
+    default: return Ink.raised
+    }
+  }
+
+  var body: some View {
+    let today = Day.today
+    let weekdayIndex: Int = {
+      guard let date = CalendarDays.date(today) else { return 0 }
+      return CalendarDays.calendar.component(.weekday, from: date) - 1
+    }()
+    let gridStart = Day.shift(today, -(17 * 7 + weekdayIndex))
+    let weeks: [[String]] = (0..<18).map { w in
+      (0..<7).map { d in Day.shift(gridStart, w * 7 + d) }
+    }
+    let monthLabels: [Int: String] = {
+      var raw: [(Int, String)] = []
+      for (w, col) in weeks.enumerated() {
+        if let first = col.first(where: { $0.hasSuffix("-01") && $0 <= today }),
+           let m = Int(first.dropFirst(5).prefix(2)) {
+          raw.append((w, "\(m)月"))
+        } else if w == 0, let first = col.first, first <= today,
+                  let m = Int(first.dropFirst(5).prefix(2)) {
+          raw.append((0, "\(m)月"))
+        }
+      }
+      if raw.count >= 2, raw[0].0 == 0, raw[1].0 < 3 {
+        raw.removeFirst()
+      }
+      return Dictionary(uniqueKeysWithValues: raw)
+    }()
+    let peak = max(1.0, weeks.flatMap { $0 }.map { daily[$0] ?? 0 }.max() ?? 1.0)
+    let inspectedDay = selectedDay <= today ? selectedDay : today
+    let inspectedSeconds = daily[inspectedDay] ?? 0
+
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("近 18 周 · 周日起").font(Ink.micro).foregroundStyle(Ink.text3)
+        Spacer()
+        HStack(spacing: 3) {
+          Text("少").font(Ink.micro).foregroundStyle(Ink.text3)
+          ForEach(0..<5, id: \.self) { lv in
+            RoundedRectangle(cornerRadius: 2.8, style: .continuous)
+              .fill(cellColor(level: lv, future: false))
+              .frame(width: 9, height: 9)
+          }
+          Text("多").font(Ink.micro).foregroundStyle(Ink.text3)
+        }
+      }
+      HStack(spacing: 3) {
+        ForEach(0..<weeks.count, id: \.self) { w in
+          VStack(spacing: 3) {
+            ForEach(weeks[w], id: \.self) { d in
+              let future = d > today
+              let sec = daily[d] ?? 0
+              let lv = sec <= 0 ? 0 : min(4, 1 + Int(floor((sec / peak) * 3.999)))
+              let isSelected = !future && d == inspectedDay
+              RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(cellColor(level: lv, future: future))
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                  if isSelected {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                      .strokeBorder(Ink.text, lineWidth: 1.25)
+                  } else if d == today {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                      .strokeBorder(Ink.text2, lineWidth: 1)
+                  }
+                }
+                .onTapGesture {
+                  if !future { selectedDay = d }
+                }
+            }
+            Color.clear
+              .frame(height: 13)
+              .overlay(alignment: w >= weeks.count - 2 ? .trailing : .leading) {
+                if let label = monthLabels[w] {
+                  Text(label)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Ink.text3)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+              }
+              .padding(.top, 2)
+          }
+        }
+      }
+      Text("\(inspectedDay) · \(Clock.span(inspectedSeconds))")
+        .font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text2)
+    }
+  }
+}
+
 private struct PomodoroRhythmCard: View {
   let summary: PomodoroSummary
   let domains: [Record]
@@ -879,6 +985,35 @@ private struct PomodoroRhythmCard: View {
     let h = mins / 60
     let m = mins % 60
     return m == 0 ? "\(h)h" : "\(h)h \(String(format: "%02d", m))m"
+  }
+
+  private func padCount(_ count: Int) -> String {
+    let safe = max(0, count)
+    return safe < 10 ? "0\(safe)" : "\(safe)"
+  }
+
+  private func dotLevels(count: Int, step: Int, baseTier: Int = 1) -> [Int] {
+    guard count > 0 else { return [0, 0, 0, 0, 0] }
+    let slots = 5
+    let maxTiers = 4 - baseTier + 1
+    let safeStep = max(1, step)
+    let units = min(slots * maxTiers, (count + safeStep - 1) / safeStep)
+    let fullLaps = units / slots
+    let rem = units % slots
+    return (0..<slots).map { i in
+      let passes = fullLaps + (i < rem ? 1 : 0)
+      return passes == 0 ? 0 : min(4, baseTier + passes - 1)
+    }
+  }
+
+  private func dotColor(level: Int) -> Color {
+    switch level {
+    case 1: return Ink.text.opacity(0.32)
+    case 2: return Ink.text.opacity(0.56)
+    case 3: return Ink.text.opacity(0.80)
+    case 4: return Ink.text
+    default: return Ink.raised
+    }
   }
 
   private func cellColor(level: Int, future: Bool) -> Color {
@@ -973,39 +1108,55 @@ private struct PomodoroRhythmCard: View {
     let cardMeta = showStreaks ? "全部领域 · 共 \(totalCompleted) 个" : "共 \(totalCompleted) 个"
     let monthLabel = month == currentMonth ? "本月" : month
 
-    let metrics: [(String, Int, String, String)] = showStreaks ? [
-      ("今日", todayCount, "个", pomodoroSpan(todayCount)),
-      (monthLabel, monthCount, "个", pomodoroSpan(monthCount)),
-      ("单日最高", bestDayCount, "个", bestDay.map { String($0.dropFirst(5)) } ?? "—"),
-      ("最高连续", maxStreak, "连", pomodoroSpan(maxStreak)),
+    let metrics: [(String, Int, String, [Int], Bool)] = showStreaks ? [
+      ("今日", todayCount, pomodoroSpan(todayCount), dotLevels(count: todayCount, step: 1, baseTier: 2), false),
+      (monthLabel, monthCount, pomodoroSpan(monthCount), dotLevels(count: monthCount, step: 2, baseTier: 1), false),
+      ("单日最高", bestDayCount, bestDay.map { String($0.dropFirst(5)) } ?? "—", dotLevels(count: bestDayCount, step: 1, baseTier: 2), false),
+      ("最高连续", maxStreak, pomodoroSpan(maxStreak), dotLevels(count: maxStreak, step: 1, baseTier: 2), true),
     ] : [
-      ("今日", todayCount, "个", pomodoroSpan(todayCount)),
-      (monthLabel, monthCount, "个", pomodoroSpan(monthCount)),
-      ("单日最高", bestDayCount, "个", bestDay.map { String($0.dropFirst(5)) } ?? "—"),
-      ("累计", totalCompleted, "个", pomodoroSpan(totalCompleted)),
+      ("今日", todayCount, pomodoroSpan(todayCount), dotLevels(count: todayCount, step: 1, baseTier: 2), false),
+      (monthLabel, monthCount, pomodoroSpan(monthCount), dotLevels(count: monthCount, step: 2, baseTier: 1), false),
+      ("单日最高", bestDayCount, bestDay.map { String($0.dropFirst(5)) } ?? "—", dotLevels(count: bestDayCount, step: 1, baseTier: 2), false),
+      ("累计", totalCompleted, pomodoroSpan(totalCompleted), dotLevels(count: totalCompleted, step: 5, baseTier: 1), false),
     ]
 
     return Card(icon: "timer", title: cardTitle, meta: cardMeta) {
       HStack(spacing: 0) {
         ForEach(Array(metrics.enumerated()), id: \.offset) { idx, item in
           if idx > 0 {
-            Rectangle().fill(Ink.line).frame(width: 1).padding(.vertical, 6)
+            Rectangle().fill(Ink.line).frame(width: 1)
           }
-          VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: 3) {
             Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-              Text("\(item.1)")
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
+            HStack(alignment: .center, spacing: 5) {
+              Text(padCount(item.1))
+                .font(.system(size: 16, weight: .medium, design: .rounded))
                 .monospacedDigit().foregroundStyle(Ink.text)
-              Text(item.2).font(.system(size: 11)).foregroundStyle(Ink.text3)
+              HStack(spacing: item.4 ? 1.5 : 2) {
+                ForEach(0..<5, id: \.self) { dotIdx in
+                  if item.4 {
+                    Capsule()
+                      .fill(dotColor(level: item.3[dotIdx]))
+                      .frame(width: 5, height: 3.5)
+                  } else {
+                    Circle()
+                      .fill(dotColor(level: item.3[dotIdx]))
+                      .frame(width: 4, height: 4)
+                  }
+                }
+              }
             }
-            Text(item.3).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(1)
+            Text(item.2).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.text3.opacity(0.75)).lineLimit(1)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 10).padding(.vertical, 8)
+          .padding(.horizontal, 9).padding(.vertical, 9)
         }
       }
-      .background(Ink.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(Ink.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .strokeBorder(Ink.line, lineWidth: 1)
+      )
       Hairline()
       VStack(alignment: .leading, spacing: 8) {
         HStack {

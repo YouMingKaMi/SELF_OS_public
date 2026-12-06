@@ -11,8 +11,10 @@ import {
 import {
   buildHeatMonthTicks,
   buildPomodoroHeatGrid,
+  formatPadCount,
   formatPomodoroSpan,
   formatShanghaiTime,
+  pomodoroDotLevels,
   pomodoroHeatLevel,
   projectPomodoroScope,
   usePomodoroSummary,
@@ -3237,43 +3239,78 @@ function MobilePomodoroCard({
       <div className="mp-pomo-metrics">
         {(showStreaks
           ? [
-              { label: "今日", value: todayCount, unit: "个", sub: formatPomodoroSpan(todayCount) },
-              { label: "本月", value: monthCount, unit: "个", sub: formatPomodoroSpan(monthCount) },
+              {
+                label: "今日",
+                value: todayCount,
+                sub: formatPomodoroSpan(todayCount),
+                dots: pomodoroDotLevels(todayCount, 1, 2),
+                chain: false,
+              },
+              {
+                label: "本月",
+                value: monthCount,
+                sub: formatPomodoroSpan(monthCount),
+                dots: pomodoroDotLevels(monthCount, 2, 1),
+                chain: false,
+              },
               {
                 label: "单日最高",
                 value: summary.bestDayCount,
-                unit: "个",
                 sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
+                dots: pomodoroDotLevels(summary.bestDayCount, 1, 2),
+                chain: false,
               },
               {
                 label: "最高连续",
                 value: summary.maxStreak,
-                unit: "连",
                 sub: formatPomodoroSpan(summary.maxStreak),
+                dots: pomodoroDotLevels(summary.maxStreak, 1, 2),
+                chain: true,
               },
             ]
           : [
-              { label: "今日", value: todayCount, unit: "个", sub: formatPomodoroSpan(todayCount) },
-              { label: "本月", value: monthCount, unit: "个", sub: formatPomodoroSpan(monthCount) },
+              {
+                label: "今日",
+                value: todayCount,
+                sub: formatPomodoroSpan(todayCount),
+                dots: pomodoroDotLevels(todayCount, 1, 2),
+                chain: false,
+              },
+              {
+                label: "本月",
+                value: monthCount,
+                sub: formatPomodoroSpan(monthCount),
+                dots: pomodoroDotLevels(monthCount, 2, 1),
+                chain: false,
+              },
               {
                 label: "单日最高",
                 value: summary.bestDayCount,
-                unit: "个",
                 sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
+                dots: pomodoroDotLevels(summary.bestDayCount, 1, 2),
+                chain: false,
               },
               {
                 label: "累计",
                 value: summary.totalCompleted,
-                unit: "个",
                 sub: formatPomodoroSpan(summary.totalCompleted),
+                dots: pomodoroDotLevels(summary.totalCompleted, 5, 1),
+                chain: false,
               },
             ]
         ).map((item) => (
           <div className="mp-pomo-metric" key={item.label}>
             <span className="mp-pomo-metric-label">{item.label}</span>
             <span className="mp-pomo-metric-val">
-              <strong>{item.value}</strong>
-              <em>{item.unit}</em>
+              <strong>{formatPadCount(item.value)}</strong>
+              <span
+                className={"mp-pomo-dots" + (item.chain ? " chain" : "")}
+                aria-hidden="true"
+              >
+                {item.dots.map((lv, idx) => (
+                  <i key={idx} data-level={lv} />
+                ))}
+              </span>
             </span>
             <span className="mp-pomo-metric-sub">{item.sub}</span>
           </div>
@@ -3483,6 +3520,17 @@ function MobileOverviewCards({
       };
     }, [domains, allSessions, todayIso, monthPrefix, monthPomoByDomain]);
 
+  const [selectedHeatDay, setSelectedHeatDay] = useState(todayIso);
+  const heatWeeks = 18;
+  const heatCells = useMemo(() => buildPomodoroHeatGrid(todayIso, heatWeeks), [todayIso]);
+  const heatMonths = useMemo(() => buildHeatMonthTicks(heatCells, todayIso), [heatCells, todayIso]);
+  const heatPeak = useMemo(
+    () => Math.max(1, ...heatCells.map((d) => allTime.daily[d] ?? 0)),
+    [heatCells, allTime.daily],
+  );
+  const inspectedHeatDay = selectedHeatDay <= todayIso ? selectedHeatDay : todayIso;
+  const inspectedHeatSeconds = allTime.daily[inspectedHeatDay] ?? 0;
+
   const chartPoints = useMemo(
     () =>
       last14Days.map((d) => ({
@@ -3515,6 +3563,70 @@ function MobileOverviewCards({
           formatValue={(mins) => formatSpan(mins * 60)}
           height={132}
         />
+        <InkHairline />
+        <div className="mp-pomo-heat">
+          <div className="mp-pomo-heat-head">
+            <span>近 18 周 · 周日起</span>
+            <span className="mp-pomo-legend">
+              少
+              {[0, 1, 2, 3, 4].map((l) => (
+                <i key={l} data-level={l} />
+              ))}
+              多
+            </span>
+          </div>
+          <div
+            className="mp-pomo-grid"
+            style={{ "--weeks": heatWeeks } as React.CSSProperties}
+          >
+            {heatCells.map((d) => {
+              const future = d > todayIso;
+              const sec = allTime.daily[d] ?? 0;
+              const isSelected = !future && d === inspectedHeatDay;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  disabled={future}
+                  aria-label={`${d}，${formatSpan(sec)}`}
+                  data-level={future ? undefined : pomodoroHeatLevel(sec, heatPeak)}
+                  className={
+                    "mp-pomo-cell" +
+                    (future ? " future" : "") +
+                    (d === todayIso ? " today" : "") +
+                    (isSelected ? " selected" : "")
+                  }
+                  onClick={() => !future && setSelectedHeatDay(d)}
+                />
+              );
+            })}
+          </div>
+          <div
+            className="mp-pomo-months"
+            style={{ "--weeks": heatWeeks } as React.CSSProperties}
+            aria-hidden="true"
+          >
+            {heatMonths.map((t) => {
+              const atEdge = t.week >= heatWeeks - 2;
+              return (
+                <span
+                  key={`${t.week}-${t.label}`}
+                  className={atEdge ? "edge" : undefined}
+                  style={{
+                    gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
+                  }}
+                >
+                  {t.label}
+                </span>
+              );
+            })}
+          </div>
+          <div className="mp-pomo-inspect">
+            <span>
+              {inspectedHeatDay} · {formatSpan(inspectedHeatSeconds)}
+            </span>
+          </div>
+        </div>
         <InkHairline />
         <div className="mp-card-head">
           <span className="mp-card-head-title">本月各领域投入</span>

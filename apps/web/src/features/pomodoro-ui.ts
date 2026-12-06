@@ -113,6 +113,33 @@ export function formatPomodoroSpan(count: number): string {
   return m === 0 ? `${h}h` : `${h}h ${String(m).padStart(2, "0")}m`;
 }
 
+export function formatPadCount(count: number): string {
+  const safe = Math.max(0, Math.floor(count));
+  return safe < 10 ? `0${safe}` : String(safe);
+}
+
+/**
+ * Computes brightness levels (0..4) for 5 fixed micro-slots.
+ * Each full lap of 5 slots upgrades the brightness tier so larger counts
+ * (e.g., 10 vs 20 vs 30 vs 40 in a month) visibly glow brighter within 5 slots.
+ */
+export function pomodoroDotLevels(
+  count: number,
+  step: number,
+  baseTier: 1 | 2 = 1,
+): number[] {
+  if (count <= 0) return [0, 0, 0, 0, 0];
+  const slots = 5;
+  const maxTiers = 4 - baseTier + 1;
+  const units = Math.min(slots * maxTiers, Math.ceil(count / Math.max(1, step)));
+  const fullLaps = Math.floor(units / slots);
+  const rem = units % slots;
+  return Array.from({ length: slots }, (_, i) => {
+    const passes = fullLaps + (i < rem ? 1 : 0);
+    return passes === 0 ? 0 : Math.min(4, baseTier + passes - 1);
+  });
+}
+
 /**
  * Live Pomodoro summary with exact resting-window expiry, foreground refresh,
  * and gentle 15s tick only while a Pomodoro session is actively running or paused.

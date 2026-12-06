@@ -835,19 +835,19 @@
 .mp-pomo-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 8px 2px;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--surface-2);
+  overflow: hidden;
+  background: var(--line);
+  gap: 1px;
 }
 .mp-pomo-metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 2px 8px;
+  gap: 3px;
+  padding: 9px 8px;
+  background: var(--surface);
   min-width: 0;
-}
-.mp-pomo-metric + .mp-pomo-metric {
-  border-left: 1px solid var(--line);
 }
 .mp-pomo-metric-label {
   font-size: 11px;
@@ -856,24 +856,56 @@
 }
 .mp-pomo-metric-val {
   display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
+  align-items: center;
+  gap: 5px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 .mp-pomo-metric-val strong {
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 550;
+  letter-spacing: -0.02em;
   color: var(--text);
 }
-.mp-pomo-metric-val em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--text-3);
+.mp-pomo-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.mp-pomo-dots i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+.mp-pomo-dots.chain {
+  gap: 1.5px;
+}
+.mp-pomo-dots.chain i {
+  width: 5px;
+  height: 3.5px;
+  border-radius: 99px;
+}
+.mp-pomo-dots i[data-level="0"] {
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+}
+.mp-pomo-dots i[data-level="1"] {
+  background: color-mix(in srgb, var(--text) 30%, var(--surface));
+}
+.mp-pomo-dots i[data-level="2"] {
+  background: color-mix(in srgb, var(--text) 56%, var(--surface));
+}
+.mp-pomo-dots i[data-level="3"] {
+  background: color-mix(in srgb, var(--text) 82%, var(--surface));
+}
+.mp-pomo-dots i[data-level="4"] {
+  background: var(--text);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--text) 35%, transparent);
 }
 .mp-pomo-metric-sub {
-  font-size: 11px;
-  color: var(--text-3);
+  font-size: 10.5px;
+  color: var(--text-4);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;

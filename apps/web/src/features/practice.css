@@ -716,49 +716,90 @@
 .pomo-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 9px 2px;
   border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--surface-2);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--line);
+  gap: 1px;
+  flex: none;
 }
 .pomo-metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 1px 11px;
+  gap: 3px;
+  padding: 10px 12px;
+  background: var(--surface);
   min-width: 0;
 }
-.pomo-metric + .pomo-metric {
-  border-left: 1px solid var(--line);
+.pomo-metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
 }
 .pomo-metric-label {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   white-space: nowrap;
 }
-.pomo-metric-val {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
-  line-height: 1.2;
-}
-.pomo-metric-val strong {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-.pomo-metric-val em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--text-3);
-}
 .pomo-metric-sub {
-  font-size: 11px;
-  color: var(--text-3);
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--text-4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pomo-metric-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.2;
+}
+.pomo-metric-val strong {
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.pomo-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.pomo-dots i {
+  display: block;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+}
+.pomo-dots.chain {
+  gap: 2.5px;
+}
+.pomo-dots.chain i {
+  width: 6px;
+  height: 4px;
+  border-radius: 99px;
+}
+.pomo-dots i[data-level="0"] {
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+}
+.pomo-dots i[data-level="1"] {
+  background: color-mix(in srgb, var(--text) 30%, var(--surface));
+}
+.pomo-dots i[data-level="2"] {
+  background: color-mix(in srgb, var(--text) 56%, var(--surface));
+}
+.pomo-dots i[data-level="3"] {
+  background: color-mix(in srgb, var(--text) 82%, var(--surface));
+}
+.pomo-dots i[data-level="4"] {
+  background: var(--text);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--text) 35%, transparent);
 }
 .overview-domain-row.static {
   cursor: default;
