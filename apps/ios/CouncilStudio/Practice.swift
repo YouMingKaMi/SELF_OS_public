@@ -947,6 +947,22 @@ private struct PomodoroRhythmCard: View {
     let weeks: [[String]] = (0..<18).map { w in
       (0..<7).map { d in Day.shift(gridStart, w * 7 + d) }
     }
+    let monthLabels: [Int: String] = {
+      var raw: [(Int, String)] = []
+      for (w, col) in weeks.enumerated() {
+        if let first = col.first(where: { $0.hasSuffix("-01") && $0 <= today }),
+           let m = Int(first.dropFirst(5).prefix(2)) {
+          raw.append((w, "\(m)月"))
+        } else if w == 0, let first = col.first, first <= today,
+                  let m = Int(first.dropFirst(5).prefix(2)) {
+          raw.append((0, "\(m)月"))
+        }
+      }
+      if raw.count >= 2, raw[0].0 == 0, raw[1].0 < 3 {
+        raw.removeFirst()
+      }
+      return Dictionary(uniqueKeysWithValues: raw)
+    }()
     let peak = max(1, weeks.flatMap { $0 }.map { dailyCounts[$0] ?? 0 }.max() ?? 1)
     let inspectedDay = selectedDay <= today ? selectedDay : today
     let inspectedCount = dailyCounts[inspectedDay] ?? 0
@@ -998,7 +1014,7 @@ private struct PomodoroRhythmCard: View {
           HStack(spacing: 3) {
             Text("少").font(Ink.micro).foregroundStyle(Ink.text3)
             ForEach(0..<5, id: \.self) { lv in
-              RoundedRectangle(cornerRadius: 2, style: .continuous)
+              RoundedRectangle(cornerRadius: 2.8, style: .continuous)
                 .fill(cellColor(level: lv, future: false))
                 .frame(width: 9, height: 9)
             }
@@ -1013,22 +1029,34 @@ private struct PomodoroRhythmCard: View {
                 let count = dailyCounts[d] ?? 0
                 let lv = count <= 0 ? 0 : min(4, 1 + Int(floor((Double(count) / Double(peak)) * 3.999)))
                 let isSelected = !future && d == inspectedDay
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                   .fill(cellColor(level: lv, future: future))
                   .aspectRatio(1, contentMode: .fit)
                   .overlay {
                     if isSelected {
-                      RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .stroke(Ink.text, lineWidth: 1.2)
+                      RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(Ink.text, lineWidth: 1.25)
                     } else if d == today {
-                      RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .stroke(Ink.text3, lineWidth: 1)
+                      RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(Ink.text2, lineWidth: 1)
                     }
                   }
                   .onTapGesture {
                     if !future { selectedDay = d }
                   }
               }
+              Color.clear
+                .frame(height: 13)
+                .overlay(alignment: w >= weeks.count - 2 ? .trailing : .leading) {
+                  if let label = monthLabels[w] {
+                    Text(label)
+                      .font(.system(size: 9.5))
+                      .foregroundStyle(Ink.text3)
+                      .lineLimit(1)
+                      .fixedSize(horizontal: true, vertical: false)
+                  }
+                }
+                .padding(.top, 2)
             }
           }
         }

@@ -12,6 +12,7 @@ import {
   subscribePracticeTimerMode,
 } from "../data/practice-sessions.ts";
 import {
+  buildHeatMonthTicks,
   buildPomodoroHeatGrid,
   formatPomodoroSpan,
   formatShanghaiTime,
@@ -1298,10 +1299,10 @@ function Rhythm({
     d = shift(d, -1)
   )
     streak++;
-  // 26 weeks ending this week, Sunday on top.
-  const weekday = new Date(now + "T12:00:00Z").getUTCDay();
-  const start = shift(now, -(25 * 7 + weekday));
-  const cells = Array.from({ length: 26 * 7 }, (_, i) => shift(start, i));
+  // 39 weeks (~9 months) ending this week, Sunday on top — keeps square cells tight and balanced.
+  const heatWeeks = 39;
+  const cells = useMemo(() => buildPomodoroHeatGrid(now, heatWeeks), [now]);
+  const monthTicks = useMemo(() => buildHeatMonthTicks(cells, now), [cells, now]);
   const peak = Math.max(1, ...cells.map((d) => daily[d] ?? 0));
   const level = (seconds: number) =>
     seconds <= 0 ? 0 : Math.min(4, 1 + Math.floor((seconds / peak) * 3.999));
@@ -1309,7 +1310,7 @@ function Rhythm({
     <section className="rhythm">
       <header>
         <strong>{name} · 节奏</strong>
-        <small>本月与近半年</small>
+        <small>本月与近 9 个月</small>
       </header>
       <Stats
         items={[
@@ -1330,7 +1331,7 @@ function Rhythm({
       />
       <div className="heat">
         <div className="heat-caption">
-          <span>近半年</span>
+          <span>近 9 个月 · 周日起</span>
           <small>
             少
             {[0, 1, 2, 3, 4].map((l) => (
@@ -1339,7 +1340,10 @@ function Rhythm({
             多
           </small>
         </div>
-        <div className="heat-grid">
+        <div
+          className="heat-grid"
+          style={{ "--weeks": heatWeeks } as React.CSSProperties}
+        >
           {cells.map((d) => (
             <i
               key={d}
@@ -1348,6 +1352,26 @@ function Rhythm({
               title={d + " · " + hours(daily[d] ?? 0)}
             />
           ))}
+        </div>
+        <div
+          className="heat-months"
+          style={{ "--weeks": heatWeeks } as React.CSSProperties}
+          aria-hidden="true"
+        >
+          {monthTicks.map((t) => {
+            const atEdge = t.week >= heatWeeks - 2;
+            return (
+              <span
+                key={`${t.week}-${t.label}`}
+                className={atEdge ? "edge" : undefined}
+                style={{
+                  gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
+                }}
+              >
+                {t.label}
+              </span>
+            );
+          })}
         </div>
       </div>
     </section>
@@ -1375,7 +1399,9 @@ function PomodoroRhythm({
   const days = daysInMonth(month);
   const todayCount = summary.dailyCounts[now] ?? 0;
   const monthCount = days.reduce((n, d) => n + (summary.dailyCounts[d] ?? 0), 0);
-  const cells = useMemo(() => buildPomodoroHeatGrid(now, 26), [now]);
+  const heatWeeks = 39;
+  const cells = useMemo(() => buildPomodoroHeatGrid(now, heatWeeks), [now]);
+  const monthTicks = useMemo(() => buildHeatMonthTicks(cells, now), [cells, now]);
   const peak = Math.max(1, ...cells.map((d) => summary.dailyCounts[d] ?? 0));
   const visibleRecords = summary.records.slice(0, limit);
   const remaining = Math.max(0, summary.records.length - visibleRecords.length);
@@ -1457,7 +1483,7 @@ function PomodoroRhythm({
       />
       <div className="heat">
         <div className="heat-caption">
-          <span>近半年 · 周日起</span>
+          <span>近 9 个月 · 周日起</span>
           <small>
             少
             {[0, 1, 2, 3, 4].map((l) => (
@@ -1466,7 +1492,10 @@ function PomodoroRhythm({
             多
           </small>
         </div>
-        <div className="heat-grid">
+        <div
+          className="heat-grid"
+          style={{ "--weeks": heatWeeks } as React.CSSProperties}
+        >
           {cells.map((d) => {
             const count = summary.dailyCounts[d] ?? 0;
             const dayStreak = showStreaks ? (summary.dailyMaxStreak[d] ?? 0) : 0;
@@ -1480,6 +1509,26 @@ function PomodoroRhythm({
                 className={d > now ? "future" : d === now ? "today" : ""}
                 title={tip}
               />
+            );
+          })}
+        </div>
+        <div
+          className="heat-months"
+          style={{ "--weeks": heatWeeks } as React.CSSProperties}
+          aria-hidden="true"
+        >
+          {monthTicks.map((t) => {
+            const atEdge = t.week >= heatWeeks - 2;
+            return (
+              <span
+                key={`${t.week}-${t.label}`}
+                className={atEdge ? "edge" : undefined}
+                style={{
+                  gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
+                }}
+              >
+                {t.label}
+              </span>
             );
           })}
         </div>

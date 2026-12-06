@@ -9,6 +9,7 @@ import {
   subscribePracticeTimerMode,
 } from "../../data/practice-sessions.ts";
 import {
+  buildHeatMonthTicks,
   buildPomodoroHeatGrid,
   formatPomodoroSpan,
   formatShanghaiTime,
@@ -3210,7 +3211,9 @@ function MobilePomodoroCard({
   );
 
   // 18 weeks ending this week (Sunday on top), sized cleanly for 360px+ viewports.
-  const cells = useMemo(() => buildPomodoroHeatGrid(todayIso, 18), [todayIso]);
+  const heatWeeks = 18;
+  const cells = useMemo(() => buildPomodoroHeatGrid(todayIso, heatWeeks), [todayIso]);
+  const monthTicks = useMemo(() => buildHeatMonthTicks(cells, todayIso), [cells, todayIso]);
 
   const peak = useMemo(
     () => Math.max(1, ...cells.map((d) => summary.dailyCounts[d] ?? 0)),
@@ -3288,7 +3291,10 @@ function MobilePomodoroCard({
             多
           </span>
         </div>
-        <div className="mp-pomo-grid">
+        <div
+          className="mp-pomo-grid"
+          style={{ "--weeks": heatWeeks } as React.CSSProperties}
+        >
           {cells.map((d) => {
             const future = d > todayIso;
             const count = summary.dailyCounts[d] ?? 0;
@@ -3308,6 +3314,26 @@ function MobilePomodoroCard({
                 }
                 onClick={() => !future && setSelectedDay(d)}
               />
+            );
+          })}
+        </div>
+        <div
+          className="mp-pomo-months"
+          style={{ "--weeks": heatWeeks } as React.CSSProperties}
+          aria-hidden="true"
+        >
+          {monthTicks.map((t) => {
+            const atEdge = t.week >= heatWeeks - 2;
+            return (
+              <span
+                key={`${t.week}-${t.label}`}
+                className={atEdge ? "edge" : undefined}
+                style={{
+                  gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
+                }}
+              >
+                {t.label}
+              </span>
             );
           })}
         </div>

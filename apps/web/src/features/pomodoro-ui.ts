@@ -78,6 +78,28 @@ export function buildPomodoroHeatGrid(todayIso: string, weeks: number): string[]
   return Array.from({ length: weeks * 7 }, (_, i) => shiftDay(start, i));
 }
 
+/** Month labels aligned to the week column where each month begins (skipping colliding leading ticks). */
+export function buildHeatMonthTicks(
+  cells: readonly string[],
+  todayIso: string,
+): { week: number; label: string }[] {
+  const weeks = Math.floor(cells.length / 7);
+  const raw: { week: number; label: string }[] = [];
+  for (let w = 0; w < weeks; w++) {
+    const slice = cells.slice(w * 7, w * 7 + 7);
+    const firstOfMonth = slice.find((d) => d.endsWith("-01") && d <= todayIso);
+    if (firstOfMonth) {
+      raw.push({ week: w, label: `${Number(firstOfMonth.slice(5, 7))}月` });
+    } else if (w === 0 && slice[0] && slice[0] <= todayIso) {
+      raw.push({ week: 0, label: `${Number(slice[0].slice(5, 7))}月` });
+    }
+  }
+  if (raw.length >= 2 && raw[0]!.week === 0 && raw[1]!.week < 3) {
+    raw.shift();
+  }
+  return raw;
+}
+
 export function pomodoroHeatLevel(count: number, peak: number): number {
   return count <= 0 ? 0 : Math.min(4, 1 + Math.floor((count / Math.max(1, peak)) * 3.999));
 }
