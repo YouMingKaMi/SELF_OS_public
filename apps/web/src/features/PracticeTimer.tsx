@@ -100,12 +100,13 @@ export function FloatingTimer() {
       <button onClick={() => perform(controlSession(current, "finish"))}>
         结束
       </button>
-      {!isPomodoro(current) && <button
-        aria-label="取消本次计时"
+      <button
+        aria-label={isPomodoro(current) ? "废弃本次番茄钟（不计入）" : "取消本次计时"}
+        title={isPomodoro(current) ? "废弃不计入" : "取消本次"}
         onClick={() => perform(controlSession(current, "cancel"))}
       >
         ×
-      </button>}
+      </button>
     </div>
   );
 }

@@ -1094,7 +1094,7 @@ export function Focus({
                     {focusProgressLogs.slice(0, 8).map((log) => (
                       <div className="focus-progress-item" key={log.id}>
                         <small>{str(log, "day")}</small>
-                        <span>{str(log, "body")}</span>
+                        <span className="selectable-text">{str(log, "body")}</span>
                       </div>
                     ))}
                   </div>

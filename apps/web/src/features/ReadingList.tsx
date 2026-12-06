@@ -164,7 +164,7 @@ export function ReadingList({
                         {source && <span>{source}</span>}
                         <small>{note}</small>
                       </summary>
-                      <div className="reading-note">
+                      <div className="reading-note selectable-text">
                         {parts.map(({ text, href }, i) =>
                           href ? (
                             <a

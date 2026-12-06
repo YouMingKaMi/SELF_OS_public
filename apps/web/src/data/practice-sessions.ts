@@ -1,4 +1,4 @@
-import { isPomodoro, pomodoroDeadline, pomodoroSeconds, sessionElapsedSeconds } from "../../../../modules/practice/index.ts";
+import { pomodoroDeadline, pomodoroSeconds, sessionElapsedSeconds } from "../../../../modules/practice/index.ts";
 import { loadEntities, observeEntities, put, saveEdit, type AnyEntity, type Data } from "./entities.ts";
 
 export type PracticeTimerMode = "direct" | "pomodoro";
@@ -100,8 +100,7 @@ async function applySessionControl(session: AnyEntity, action: Action) {
     }
   }
   delete data.runningSince;
-  const savePomodoro = isPomodoro(current) && activePracticeSession(current) && action === "cancel";
-  const status = expired || savePomodoro || action === "finish" || action === "expire" ? "finished"
+  const status = expired || action === "finish" || action === "expire" ? "finished"
     : action === "pause" ? "paused" : action === "resume" ? "running" : "cancelled";
   data.status = status;
   if (status === "running") data.runningSince = now;

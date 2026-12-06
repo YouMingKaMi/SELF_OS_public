@@ -278,7 +278,7 @@ export function MobileExcerpts() {
               收起
             </button>
           </div>
-          <blockquote className="m-excerpts-quote">{strollItem.data.text}</blockquote>
+          <blockquote className="m-excerpts-quote selectable-text">{strollItem.data.text}</blockquote>
           {strollItem.data.thought && (
             <p className="m-excerpts-thought">{strollItem.data.thought}</p>
           )}
@@ -321,7 +321,7 @@ export function MobileExcerpts() {
                 key={item.id}
                 className={"m-excerpts-card" + (item.data.starred ? " starred" : "")}
               >
-                <blockquote className="m-excerpts-quote">{item.data.text}</blockquote>
+                <blockquote className="m-excerpts-quote selectable-text">{item.data.text}</blockquote>
                 {item.data.thought && (
                   <p className="m-excerpts-thought">{item.data.thought}</p>
                 )}

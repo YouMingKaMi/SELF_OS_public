@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./mobile-writing.css";
 import { Icon } from "../../ui/Icon.tsx";
-import { monthNow, perform, str, today, usePreference } from "../../ui/shared.tsx";
+import { monthNow, perform, str, today, usePreference, useSelectableRow } from "../../ui/shared.tsx";
 import {
   put,
   remove,
@@ -100,6 +100,7 @@ function MobileChronicleScreen({
   onOpenMemoir?: () => void;
 }) {
   const nowDay = today();
+  const selectableRow = useSelectableRow();
   const [viewMode, setViewMode] = useState<"day" | "month">("day");
   const [day, setDay] = useState(nowDay);
   const [month, setMonth] = useState(monthNow());
@@ -216,9 +217,13 @@ function MobileChronicleScreen({
     return (
       <React.Fragment key={e.id}>
         {idx > 0 && <InkHairline />}
-        <button type="button" className="mw-journal-row" onClick={() => openEdit(e)}>
+        <button
+          type="button"
+          className="mw-journal-row"
+          {...selectableRow(() => openEdit(e))}
+        >
           <div className="mw-journal-body-col">
-            <div className="mw-journal-text">{str(e, "body")}</div>
+            <div className="mw-journal-text selectable-text">{str(e, "body")}</div>
           </div>
           {isQueued && (
             <span className="mw-sync-icon" aria-label="待同步">
@@ -401,6 +406,7 @@ function MobileRawScreen({
   onConsumeFocus?: () => void;
 }) {
   const nowDay = today();
+  const selectableRow = useSelectableRow();
   const [scope, setScope] = useState<"day" | "all">("day");
   const [day, setDay] = useState(nowDay);
   const [completeFilter, setCompleteFilter] = useState<"pending" | "all" | "done">("all");
@@ -568,10 +574,10 @@ function MobileRawScreen({
           type="button"
           data-mw-journal-id={e.id}
           className={"mw-journal-row" + (highlightedId === e.id ? " highlighted" : "")}
-          onClick={() => setActionRow(e)}
+          {...selectableRow(() => setActionRow(e))}
         >
           <div className="mw-journal-body-col">
-            <div className={"mw-journal-text mono" + (done ? " done-raw" : "")}>
+            <div className={"mw-journal-text mono selectable-text" + (done ? " done-raw" : "")}>
               {str(e, "body")}
             </div>
             {done && (
@@ -853,6 +859,7 @@ function MobileIdeaScreen({
   onConsumeFocus?: () => void;
 }) {
   const { entities } = useEntities("idea");
+  const selectableRow = useSelectableRow();
   const [filter, setFilter] = useState<IdeaFilter>("pending");
   const [draft, setDraft] = usePreference("draft-idea", "");
 
@@ -1081,7 +1088,7 @@ function MobileIdeaScreen({
                   }
                   role="button"
                   tabIndex={0}
-                  onClick={() => setActionRow(e)}
+                  {...selectableRow(() => setActionRow(e))}
                   onKeyDown={(ev) => {
                     if (ev.key === "Enter" || ev.key === " ") {
                       ev.preventDefault();
@@ -1102,7 +1109,7 @@ function MobileIdeaScreen({
                   <div className="mw-journal-body-col">
                     <div
                       className={
-                        "mw-journal-text" +
+                        "mw-journal-text selectable-text" +
                         (status === "completed"
                           ? " completed"
                           : status === "discarded"

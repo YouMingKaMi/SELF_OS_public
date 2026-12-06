@@ -3,7 +3,7 @@ import "./tasks.css";
 import { Icon } from "../ui/Icon.tsx";
 import { TaskOrganize } from "./TaskOrganize.tsx";
 import { TaskGraph, TaskTrack, taskLayers } from "./TaskGraph.tsx";
-import { Panel, today } from "../ui/shared.tsx";
+import { Panel, today, useSelectableRow } from "../ui/shared.tsx";
 import {
   TaskCalendarFilter,
   TaskPopover,
@@ -79,6 +79,7 @@ function nextGroups(tasks: Task[], day: string) {
 
 export function TaskScreen() {
   const data = useTasks();
+  const selectableRow = useSelectableRow();
   const { entities: lists } = useEntities("taskList");
   const { entities: focuses } = useEntities("focus");
   const focusById = useMemo(
@@ -545,8 +546,8 @@ export function TaskScreen() {
         >
           {t.status === "completed" ? "✓" : ""}
         </button>
-        <button className="task-content" onClick={() => setSelected(t.id)}>
-          <span className={t.status === "completed" ? "done" : ""}>
+        <button className="task-content" {...selectableRow(() => setSelected(t.id))}>
+          <span className={t.status === "completed" ? "selectable-text done" : "selectable-text"}>
             {t.title}
           </span>
           <small className="task-row-meta">

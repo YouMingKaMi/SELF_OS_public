@@ -1557,7 +1557,7 @@ function AchievementDetailSheet({
             </div>
             <h3 className="ma-detail-title">{item.title}</h3>
             {item.description && (
-              <p className="ma-detail-desc">{item.description}</p>
+              <p className="ma-detail-desc selectable-text">{item.description}</p>
             )}
           </div>
         </div>

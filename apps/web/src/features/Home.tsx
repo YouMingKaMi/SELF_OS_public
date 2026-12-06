@@ -509,7 +509,7 @@ export function Home({
                       <p className="muted">今天还没有记录，先留下一件小事。</p>
                     )}
                     {logs.map((e) => (
-                      <p key={e.id}>{str(e, "body")}</p>
+                      <p className="selectable-text" key={e.id}>{str(e, "body")}</p>
                     ))}
                   </div>
                   <textarea

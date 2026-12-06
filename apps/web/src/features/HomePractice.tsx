@@ -113,9 +113,12 @@ export function HomePractice({
         <button onClick={() => perform(controlSession(running, "finish"))}>
           结束
         </button>
-        {!isPomodoro(running) && <button onClick={() => perform(controlSession(running, "cancel"))}>
-          取消误触
-        </button>}
+        <button
+          title={isPomodoro(running) ? "误触废弃，不计入时长与番茄钟" : undefined}
+          onClick={() => perform(controlSession(running, "cancel"))}
+        >
+          {isPomodoro(running) ? "废弃不计入" : "取消误触"}
+        </button>
         <button className="muted" onClick={() => navigate("practice")}>
           记录进展
         </button>

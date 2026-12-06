@@ -7,7 +7,7 @@ import {
   saveEdit,
   type AnyEntity as Entity,
 } from "../data/entities.ts";
-import { Heading, Empty, str, perform } from "../ui/shared.tsx";
+import { Heading, Empty, str, perform, useSelectableRow } from "../ui/shared.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { useMobileDetail } from "../ui/mobile-detail.ts";
 
@@ -57,6 +57,7 @@ export function Memoir({
   onOpenChronicle?: () => void;
 }) {
   const { entities } = useEntities("memoir");
+  const selectableRow = useSelectableRow();
   const [periodFilter, setPeriodFilter] = useState<"all" | MemoirPeriod>("all");
   const [chronological, setChronological] = useState(false); // false: 高中→小学, true: 小学→高中
   const [query, setQuery] = useState("");
@@ -304,13 +305,13 @@ export function Memoir({
                             key={item.id}
                             type="button"
                             className={"memoir-card" + (isSelected ? " selected" : "")}
-                            onClick={() => {
+                            {...selectableRow(() => {
                               setSelectedId(item.id);
                               mobileDetail.openDetail();
-                            }}
+                            })}
                           >
                             <div className="memoir-card-top">
-                              <strong className="memoir-card-title">
+                              <strong className="memoir-card-title selectable-text">
                                 {str(item, "title")}
                               </strong>
                               {approx && (
@@ -318,7 +319,7 @@ export function Memoir({
                               )}
                             </div>
                             {detail.trim() ? (
-                              <p className="memoir-card-excerpt">{excerpt(detail)}</p>
+                              <p className="memoir-card-excerpt selectable-text">{excerpt(detail)}</p>
                             ) : (
                               <p className="memoir-card-placeholder">
                                 点进去补写回忆细节…

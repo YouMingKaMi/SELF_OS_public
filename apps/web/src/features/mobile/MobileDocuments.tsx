@@ -999,7 +999,9 @@ function MobileDocumentDetail({
           </div>
         ) : (
           <article className="mw-reader">
-            <h1 className="mw-reader-title">{readerTitle}</h1>
+            <h1 className="mw-reader-title">
+              {doc && str(doc, "title") ? <span className="selectable-text">{readerTitle}</span> : readerTitle}
+            </h1>
             <div className="mw-reader-meta">
               <span>{docDateLabel(doc!, kind)}</span>
               <span>·</span>
@@ -1022,7 +1024,7 @@ function MobileDocumentDetail({
             </div>
             <InkHairline />
             {readerBody.trim() ? (
-              <div className="mw-prose">
+              <div className="mw-prose selectable-text">
                 <Markdown>{readerBody}</Markdown>
               </div>
             ) : (

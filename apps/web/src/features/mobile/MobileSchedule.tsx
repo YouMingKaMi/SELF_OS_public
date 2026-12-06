@@ -1454,7 +1454,7 @@ function EventDetailSheet({
               <>
                 <InkSectionLabel title="备注" />
                 <InkCard variant="tight" className="raised">
-                  <p className="msch-detail-note">{occurrence.data.note}</p>
+                  <p className="msch-detail-note selectable-text">{occurrence.data.note}</p>
                 </InkCard>
               </>
             )}

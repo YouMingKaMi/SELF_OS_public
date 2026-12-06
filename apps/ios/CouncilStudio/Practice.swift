@@ -13,6 +13,8 @@ struct PracticeScreen: View {
   @State private var solutionId = ""
   @State private var focusId = ""
   @State private var tab = "progress"
+  @State private var overview = false
+  @State private var overviewMonth = String(Day.today.prefix(7))
   @State private var month = String(Day.today.prefix(7))
   @State private var generalDraft = ""
   @State private var eventDrafts: [String: String] = [:]
@@ -52,22 +54,35 @@ struct PracticeScreen: View {
   var solution: Record? { solutions.first { $0.id == solutionId && $0.text("problemId") == problemId } }
   var activeFocuses: [Record] { studio.all("focus").filter { $0.text("status", "active") == "active" } }
   var selectedFocus: Record? { activeFocuses.first { $0.id == focusId } }
-  var sessions: [Record] { studio.all("session").filter { $0.text("domainId") == domain?.id } }
+  var allSessions: [Record] { studio.all("session") }
+  var sessions: [Record] { allSessions.filter { $0.text("domainId") == domain?.id } }
+  var isOverview: Bool { overview && !domains.isEmpty }
+
+  func selectDomain(_ id: String) {
+    overview = false
+    domainId = id
+    activityId = ""
+    problemId = ""
+    solutionId = ""
+    eventId = ""
+  }
 
   var body: some View {
     Page {
       ChipBar(
-        options: domains.map { ($0.id, $0.title) },
+        options: (!domains.isEmpty ? [("__overview__", "总览")] : []) + domains.map { ($0.id, $0.title) },
         selection: Binding(
-          get: { domain?.id ?? "" },
+          get: { isOverview ? "__overview__" : (domain?.id ?? "") },
           set: {
-            domainId = $0
-            activityId = ""
-            problemId = ""
-            solutionId = ""
-            eventId = ""
+            if $0 == "__overview__" {
+              overview = true
+            } else {
+              selectDomain($0)
+            }
           }))
-      if let domain {
+      if isOverview {
+        overviewView
+      } else if let domain {
         hero(domain)
         Picker("视图", selection: $tab) {
           Text("进展").tag("progress")
@@ -86,38 +101,40 @@ struct PracticeScreen: View {
       }
     }
     .safeAreaInset(edge: .bottom) {
-      if domain != nil && (tab == "progress" || tab == "events" && event != nil) {
+      if !isOverview && domain != nil && (tab == "progress" || tab == "events" && event != nil) {
         Composer(text: progressDraft, placeholder: "记下这一步的进展…") { saveProgress() }
       }
     }
     .toolbar(.hidden, for: .tabBar)
     .toolbar {
       Menu {
-        Button("补记时间", systemImage: "clock.badge.checkmark") { manual = true }
-        Divider()
-        Button("新建事件", systemImage: "flag") { newEvent() }.disabled(domain == nil)
-        Button("新问题", systemImage: "questionmark.circle") {
-          form = EntityForm(type: "problem", defaults: problemDefaults)
-        }
-        if let problem {
-          Button("新方案", systemImage: "arrow.triangle.branch") {
-            form = EntityForm(
-              type: "solution",
-              defaults: [
-                "problemId": .string(problem.id), "status": .string("active"),
-                "parentId": solution.map { .string($0.id) } ?? .null,
-              ])
+        if !isOverview {
+          Button("补记时间", systemImage: "clock.badge.checkmark") { manual = true }
+          Divider()
+          Button("新建事件", systemImage: "flag") { newEvent() }.disabled(domain == nil)
+          Button("新问题", systemImage: "questionmark.circle") {
+            form = EntityForm(type: "problem", defaults: problemDefaults)
           }
-        }
-        Button("新子领域", systemImage: "square.split.2x1") {
-          if let domain {
-            form = EntityForm(type: "activity", defaults: ["domainId": .string(domain.id), "archived": .bool(false)])
+          if let problem {
+            Button("新方案", systemImage: "arrow.triangle.branch") {
+              form = EntityForm(
+                type: "solution",
+                defaults: [
+                  "problemId": .string(problem.id), "status": .string("active"),
+                  "parentId": solution.map { .string($0.id) } ?? .null,
+                ])
+            }
+          }
+          Button("新子领域", systemImage: "square.split.2x1") {
+            if let domain {
+              form = EntityForm(type: "activity", defaults: ["domainId": .string(domain.id), "archived": .bool(false)])
+            }
           }
         }
         Button("新领域", systemImage: "plus.circle") {
           form = EntityForm(type: "domain", defaults: ["focused": .bool(true), "order": .number(Double(domains.count))])
         }
-        if let domain {
+        if !isOverview, let domain {
           Button("编辑领域", systemImage: "pencil") { form = EntityForm(type: "domain", record: domain) }
         }
       } label: {
@@ -131,6 +148,7 @@ struct PracticeScreen: View {
     .onChange(of: problemId) { _, _ in progressLimit = 60 }
     .onChange(of: requestedEvent?.id, initial: true) { _, _ in
       guard let target = requestedEvent else { return }
+      overview = false
       domainId = target.text("domainId")
       activityId = target.text("activityId")
       eventId = target.id
@@ -168,7 +186,25 @@ struct PracticeScreen: View {
     let monthSeconds = summary.daily.filter { $0.key.hasPrefix(String(Day.today.prefix(7))) }.values.reduce(0, +)
     return Card {
       if let running = studio.runningSession {
-        LiveSession(session: running)
+        VStack(alignment: .leading, spacing: 10) {
+          LiveSession(session: running)
+          if TimeMath.isPomodoro(running) {
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+              let live = PomodoroStats.summarize(allSessions, now: context.date).live
+              if live.state == .running && live.sessionId == running.id {
+                let text = live.pendingCompletion == true
+                  ? "即将记入完成"
+                  : (live.chainPosition ?? 1) >= 2
+                    ? "连续第 \(live.chainPosition ?? 1) 个番茄钟"
+                    : "第 1 个番茄钟"
+                Text(text)
+                  .font(Ink.micro).foregroundStyle(Ink.text2)
+                  .padding(.horizontal, 10).padding(.vertical, 4)
+                  .background(Ink.raised, in: Capsule())
+              }
+            }
+          }
+        }
       } else {
         VStack(alignment: .leading, spacing: 16) {
           HStack(alignment: .top) {
@@ -249,6 +285,21 @@ struct PracticeScreen: View {
             }
           }
           PracticeTimerModeMenu(pomodoro: $pomodoro)
+          if pomodoro && !(event.map { ["resolved", "discarded"].contains($0.text("status")) } ?? false) {
+            let live = PomodoroStats.summarize(allSessions, now: Date()).live
+            if live.state == .resting, let restEndsAt = live.restEndsAt {
+              let expiresAt = Date(timeIntervalSince1970: Double(restEndsAt) / 1000).addingTimeInterval(0.3)
+              TimelineView(.explicit([Date(), expiresAt])) { context in
+                if context.date < expiresAt {
+                  Text("已连续完成 \(live.completedInChain) 个番茄钟 · 30 分钟内续开记为第 \(live.nextPosition ?? live.completedInChain + 1) 个")
+                    .font(Ink.meta).foregroundStyle(Ink.text2)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Ink.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+              }
+            }
+          }
           Hairline()
           StatRow(items: [
             ("今日", Clock.span(summary.daily[Day.today] ?? 0)),
@@ -526,6 +577,16 @@ struct PracticeScreen: View {
           }
         }.frame(height: 140)
       }
+      if let domain {
+        PomodoroRhythmCard(
+          summary: PomodoroStats.summarize(allSessions, now: Date()),
+          domains: domains,
+          domainFilter: domain,
+          activityFilter: activity,
+          month: String(Day.today.prefix(7)),
+          showStreaks: false
+        ).id("\(domain.id):\(activity?.id ?? "")")
+      }
       Card(icon: "square.split.2x1", title: "子领域") {
         let rows = activities.map { a -> (Record, Double) in
           let s = TimeMath.summarize(sessions.filter { $0.text("activityId") == a.id }, now: Date())
@@ -568,6 +629,142 @@ struct PracticeScreen: View {
           if monthSessions.isEmpty { EmptyNote(text: "这个月还没有推进记录") }
         }
       }
+    }
+  }
+
+  // MARK: Beta Overview
+
+  var overviewView: some View {
+    let snapshotNow = Date()
+    let allTime = TimeMath.summarize(allSessions, now: snapshotNow)
+    let globalPomo = PomodoroStats.summarize(allSessions, now: snapshotNow)
+    let days = HabitRules.days(in: overviewMonth)
+    let todaySeconds = allTime.daily[Day.today] ?? 0
+    let monthSeconds = days.compactMap { allTime.daily[$0] }.reduce(0, +)
+    let currentMonth = String(Day.today.prefix(7))
+    let knownDomainIds = Set(domains.map(\.id))
+    var monthPomoByDomain: [String: Int] = [:]
+    var orphanPomos = 0
+    for rec in globalPomo.records where rec.day.hasPrefix(overviewMonth) {
+      if let did = rec.domainId, knownDomainIds.contains(did) {
+        monthPomoByDomain[did, default: 0] += 1
+      } else {
+        orphanPomos += 1
+      }
+    }
+    let domainRows: [(Record, Double, Int)] = domains.map { d in
+      let s = TimeMath.summarize(allSessions.filter { $0.text("domainId") == d.id }, now: snapshotNow)
+      let sec = days.compactMap { s.daily[$0] }.reduce(0, +)
+      return (d, sec, monthPomoByDomain[d.id] ?? 0)
+    }.sorted { $0.1 == $1.1 ? $0.2 > $1.2 : $0.1 > $1.1 }
+    let orphanSessions = allSessions.filter { !knownDomainIds.contains($0.text("domainId")) }
+    let orphanSeconds = orphanSessions.isEmpty
+      ? 0.0
+      : days.compactMap { TimeMath.summarize(orphanSessions, now: snapshotNow).daily[$0] }.reduce(0, +)
+    let sumDomainSeconds = domainRows.reduce(0.0) { $0 + $1.1 } + orphanSeconds
+    let crossOverlap = max(0.0, sumDomainSeconds - monthSeconds)
+
+    return VStack(spacing: Ink.gap) {
+      if let running = studio.runningSession {
+        Card {
+          VStack(alignment: .leading, spacing: 10) {
+            LiveSession(session: running)
+            if TimeMath.isPomodoro(running) {
+              TimelineView(.periodic(from: .now, by: 15)) { context in
+                let live = PomodoroStats.summarize(allSessions, now: context.date).live
+                if live.state == .running && live.sessionId == running.id {
+                  let text = live.pendingCompletion == true
+                    ? "即将记入完成"
+                    : (live.chainPosition ?? 1) >= 2
+                      ? "连续第 \(live.chainPosition ?? 1) 个番茄钟"
+                      : "第 1 个番茄钟"
+                  Text(text)
+                    .font(Ink.micro).foregroundStyle(Ink.text2)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Ink.raised, in: Capsule())
+                }
+              }
+            }
+          }
+        }
+      }
+      Card(icon: "clock", title: "全领域时间积累", meta: "\(domains.count) 个领域") {
+        MonthBar(month: $overviewMonth)
+        StatRow(items: [
+          ("今日", Clock.span(todaySeconds)),
+          (overviewMonth == currentMonth ? "本月" : overviewMonth, Clock.span(monthSeconds)),
+          ("累计", Clock.span(allTime.totalSeconds)),
+        ])
+        Chart {
+          ForEach(days, id: \.self) { day in
+            BarMark(x: .value("日", Int(day.suffix(2)) ?? 0), y: .value("分钟", (allTime.daily[day] ?? 0) / 60), width: 6)
+              .foregroundStyle(day == Day.today ? Ink.amber : Ink.text).clipShape(Capsule())
+          }
+        }.chartXAxis {
+          AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) }
+        }.chartYAxis {
+          AxisMarks(position: .trailing) {
+            AxisGridLine().foregroundStyle(Ink.line)
+            AxisValueLabel().foregroundStyle(Ink.text3)
+          }
+        }.frame(height: 140)
+        Hairline()
+        VStack(alignment: .leading, spacing: 0) {
+          HStack {
+            Text(overviewMonth == currentMonth ? "本月各领域投入" : "\(overviewMonth) 各领域投入")
+              .font(Ink.meta).foregroundStyle(Ink.text2)
+            Spacer()
+            Text(Clock.span(monthSeconds)).font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
+          }.padding(.bottom, 6)
+          ForEach(Array(domainRows.enumerated()), id: \.element.0.id) { idx, row in
+            if idx > 0 { Hairline() }
+            Button {
+              selectDomain(row.0.id)
+            } label: {
+              HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(row.0.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+                  if row.2 > 0 {
+                    Text("\(row.2) 个番茄钟").font(Ink.micro).foregroundStyle(Ink.text3)
+                  }
+                }
+                Spacer()
+                Text(Clock.span(row.1))
+                  .font(.system(size: 14, weight: .semibold, design: .rounded))
+                  .monospacedDigit().foregroundStyle(Ink.text)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
+              }.padding(.vertical, 10)
+            }.buttonStyle(.plain)
+          }
+          if orphanSeconds > 0 || orphanPomos > 0 {
+            if !domainRows.isEmpty { Hairline() }
+            HStack {
+              VStack(alignment: .leading, spacing: 2) {
+                Text("已删除领域").font(Ink.row).foregroundStyle(Ink.text2).lineLimit(1)
+                if orphanPomos > 0 {
+                  Text("\(orphanPomos) 个番茄钟").font(Ink.micro).foregroundStyle(Ink.text3)
+                }
+              }
+              Spacer()
+              Text(Clock.span(orphanSeconds))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .monospacedDigit().foregroundStyle(Ink.text2)
+            }.padding(.vertical, 10)
+          }
+          if crossOverlap >= 60 {
+            Text("各领域合计含跨领域重叠 \(Clock.span(crossOverlap))，全领域总量已自动去重。")
+              .font(Ink.micro).foregroundStyle(Ink.text3).padding(.top, 6)
+          }
+        }
+      }
+      PomodoroRhythmCard(
+        summary: globalPomo,
+        domains: domains,
+        domainFilter: nil,
+        activityFilter: nil,
+        month: overviewMonth,
+        showStreaks: true
+      )
     }
   }
 }
@@ -644,4 +841,256 @@ struct ManualSessionSheet: View {
 
 extension String {
   func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}
+
+private struct PomodoroRhythmCard: View {
+  let summary: PomodoroSummary
+  let domains: [Record]
+  let domainFilter: Record?
+  let activityFilter: Record?
+  let month: String
+  let showStreaks: Bool
+  @State private var selectedDay = Day.today
+  @State private var limit = 6
+
+  private static let shanghaiZone = TimeZone(identifier: "Asia/Shanghai")!
+  private static let isoWithFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+  private static let isoPlain = Date.ISO8601FormatStyle()
+  private static let clockFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = shanghaiZone
+    f.dateFormat = "HH:mm"
+    return f
+  }()
+
+  private func shanghaiClock(_ iso: String?) -> String {
+    guard let iso else { return "" }
+    guard let date = (try? Self.isoWithFraction.parse(iso)) ?? (try? Self.isoPlain.parse(iso)) else {
+      return ""
+    }
+    return Self.clockFormatter.string(from: date)
+  }
+
+  private func pomodoroSpan(_ count: Int) -> String {
+    guard count > 0 else { return "—" }
+    let mins = count * 25
+    if mins < 60 { return "\(mins)m" }
+    let h = mins / 60
+    let m = mins % 60
+    return m == 0 ? "\(h)h" : "\(h)h \(String(format: "%02d", m))m"
+  }
+
+  private func cellColor(level: Int, future: Bool) -> Color {
+    if future { return .clear }
+    switch level {
+    case 1: return Ink.text.opacity(0.28)
+    case 2: return Ink.text.opacity(0.50)
+    case 3: return Ink.text.opacity(0.75)
+    case 4: return Ink.text
+    default: return Ink.raised
+    }
+  }
+
+  var body: some View {
+    let today = Day.today
+    let currentMonth = String(today.prefix(7))
+    let globalSummary = summary
+    let records: [PomodoroRecord]
+    let dailyCounts: [String: Int]
+    let dailyMaxStreak: [String: Int]
+    let bestDayCount: Int
+    let bestDay: String?
+    let maxStreak: Int
+    if let domainFilter {
+      let filtered = globalSummary.records.filter {
+        $0.domainId == domainFilter.id && (activityFilter == nil || $0.activityId == activityFilter?.id)
+      }
+      var counts: [String: Int] = [:]
+      var best = 0
+      var bestDate: String?
+      for rec in filtered {
+        let next = (counts[rec.day] ?? 0) + 1
+        counts[rec.day] = next
+        if next > best {
+          best = next
+          bestDate = rec.day
+        }
+      }
+      records = filtered
+      dailyCounts = counts
+      dailyMaxStreak = [:]
+      bestDayCount = best
+      bestDay = bestDate
+      maxStreak = 0
+    } else {
+      records = globalSummary.records
+      dailyCounts = globalSummary.dailyCounts
+      dailyMaxStreak = globalSummary.dailyMaxStreak
+      bestDayCount = globalSummary.bestDayCount
+      bestDay = globalSummary.bestDay
+      maxStreak = globalSummary.maxStreak
+    }
+    let totalCompleted = records.count
+    let todayCount = dailyCounts[today] ?? 0
+    let monthCount = dailyCounts
+      .filter { $0.key.hasPrefix(month) }
+      .values.reduce(0, +)
+    let domainNames = Dictionary(uniqueKeysWithValues: domains.map { ($0.id, $0.title) })
+
+    // 18 weeks ending this week (Sunday on top) to fit iPhone widths cleanly.
+    let weekdayIndex: Int = {
+      guard let date = CalendarDays.date(today) else { return 0 }
+      return CalendarDays.calendar.component(.weekday, from: date) - 1
+    }()
+    let gridStart = Day.shift(today, -(17 * 7 + weekdayIndex))
+    let weeks: [[String]] = (0..<18).map { w in
+      (0..<7).map { d in Day.shift(gridStart, w * 7 + d) }
+    }
+    let peak = max(1, weeks.flatMap { $0 }.map { dailyCounts[$0] ?? 0 }.max() ?? 1)
+    let inspectedDay = selectedDay <= today ? selectedDay : today
+    let inspectedCount = dailyCounts[inspectedDay] ?? 0
+    let inspectedStreak = showStreaks ? (dailyMaxStreak[inspectedDay] ?? 0) : 0
+    let visibleRecords = Array(records.prefix(limit))
+    let remaining = max(0, records.count - visibleRecords.count)
+    let cardTitle = (activityFilter ?? domainFilter).map { "\($0.title) · 番茄钟节奏" } ?? "全领域番茄钟节奏"
+    let cardMeta = showStreaks ? "全部领域 · 共 \(totalCompleted) 个" : "共 \(totalCompleted) 个"
+    let monthLabel = month == currentMonth ? "本月" : month
+
+    let metrics: [(String, Int, String, String)] = showStreaks ? [
+      ("今日", todayCount, "个", pomodoroSpan(todayCount)),
+      (monthLabel, monthCount, "个", pomodoroSpan(monthCount)),
+      ("单日最高", bestDayCount, "个", bestDay.map { String($0.dropFirst(5)) } ?? "—"),
+      ("最高连续", maxStreak, "连", pomodoroSpan(maxStreak)),
+    ] : [
+      ("今日", todayCount, "个", pomodoroSpan(todayCount)),
+      (monthLabel, monthCount, "个", pomodoroSpan(monthCount)),
+      ("单日最高", bestDayCount, "个", bestDay.map { String($0.dropFirst(5)) } ?? "—"),
+      ("累计", totalCompleted, "个", pomodoroSpan(totalCompleted)),
+    ]
+
+    return Card(icon: "timer", title: cardTitle, meta: cardMeta) {
+      HStack(spacing: 0) {
+        ForEach(Array(metrics.enumerated()), id: \.offset) { idx, item in
+          if idx > 0 {
+            Rectangle().fill(Ink.line).frame(width: 1).padding(.vertical, 6)
+          }
+          VStack(alignment: .leading, spacing: 2) {
+            Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+              Text("\(item.1)")
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .monospacedDigit().foregroundStyle(Ink.text)
+              Text(item.2).font(.system(size: 11)).foregroundStyle(Ink.text3)
+            }
+            Text(item.3).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(1)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+      }
+      .background(Ink.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      Hairline()
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Text("近 18 周 · 周日起").font(Ink.micro).foregroundStyle(Ink.text3)
+          Spacer()
+          HStack(spacing: 3) {
+            Text("少").font(Ink.micro).foregroundStyle(Ink.text3)
+            ForEach(0..<5, id: \.self) { lv in
+              RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(cellColor(level: lv, future: false))
+                .frame(width: 9, height: 9)
+            }
+            Text("多").font(Ink.micro).foregroundStyle(Ink.text3)
+          }
+        }
+        HStack(spacing: 3) {
+          ForEach(0..<weeks.count, id: \.self) { w in
+            VStack(spacing: 3) {
+              ForEach(weeks[w], id: \.self) { d in
+                let future = d > today
+                let count = dailyCounts[d] ?? 0
+                let lv = count <= 0 ? 0 : min(4, 1 + Int(floor((Double(count) / Double(peak)) * 3.999)))
+                let isSelected = !future && d == inspectedDay
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                  .fill(cellColor(level: lv, future: future))
+                  .aspectRatio(1, contentMode: .fit)
+                  .overlay {
+                    if isSelected {
+                      RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .stroke(Ink.text, lineWidth: 1.2)
+                    } else if d == today {
+                      RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .stroke(Ink.text3, lineWidth: 1)
+                    }
+                  }
+                  .onTapGesture {
+                    if !future { selectedDay = d }
+                  }
+              }
+            }
+          }
+        }
+        Text(
+          "\(inspectedDay) · \(inspectedCount) 个番茄钟" +
+            (inspectedStreak >= 2 ? " · 最高连续 \(inspectedStreak) 个" : "")
+        )
+        .font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text2)
+      }
+      Hairline()
+      VStack(alignment: .leading, spacing: 0) {
+        HStack {
+          Text("番茄钟记录 · 每次 25 分钟").font(Ink.meta).foregroundStyle(Ink.text2)
+          Spacer()
+          Text("\(records.count) 条").font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
+        }.padding(.bottom, 6)
+        if records.isEmpty {
+          EmptyNote(text: "完成满 25 分钟的番茄钟后会记在这里")
+        } else {
+          ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { idx, rec in
+            if idx > 0 { Hairline() }
+            let domainName = rec.domainId.flatMap { domainNames[$0] }
+            let clock = shanghaiClock(rec.endedAt)
+            HStack(spacing: 8) {
+              Text(String(rec.day.dropFirst(5)) + (clock.isEmpty ? "" : " \(clock)"))
+                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(rec.title.isEmpty ? (domainName ?? "番茄钟") : rec.title)
+                  .font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+                if showStreaks, let domainName, !rec.title.isEmpty, rec.title != domainName {
+                  Text(domainName).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1)
+                }
+              }
+              Spacer(minLength: 4)
+              if showStreaks && rec.chainLength >= 2 {
+                Text("连击 \(rec.chainIndex)/\(rec.chainLength)")
+                  .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                  .foregroundStyle(Ink.text2)
+                  .padding(.horizontal, 6).padding(.vertical, 2)
+                  .background(Ink.raised, in: Capsule())
+              }
+            }.padding(.vertical, 9)
+          }
+          if remaining > 0 {
+            Button {
+              limit += 20
+            } label: {
+              Text("加载更多（剩余 \(remaining) 条）")
+                .font(Ink.meta).foregroundStyle(Ink.text2)
+                .frame(maxWidth: .infinity).padding(.top, 8)
+            }.buttonStyle(.plain)
+          } else if limit > 6 {
+            Button {
+              limit = 6
+            } label: {
+              Text("收起记录")
+                .font(Ink.meta).foregroundStyle(Ink.text2)
+                .frame(maxWidth: .infinity).padding(.top, 8)
+            }.buttonStyle(.plain)
+          }
+        }
+      }
+    }
+  }
 }

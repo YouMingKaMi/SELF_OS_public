@@ -5,8 +5,8 @@ import { composeRules } from "../../services/api/compose.ts";
 import { client } from "../support.ts";
 
 // Every module's rules, composed exactly as the server composes them, over an in-memory store.
-const setup = () =>
-  client(new SyncService(new MemoryStore(), composeRules()), "owner");
+const setup = (now?: () => Date) =>
+  client(new SyncService(new MemoryStore(), composeRules(), now), "owner");
 
 test("WeChat expense titles keep merchant identity and only change defaults on confirmation", async () => {
   const c = setup();
@@ -88,28 +88,58 @@ test("tasks: a discarded task must be reopened before it can be completed", asyn
     (await c.update(reopened, { status: "completed" })).data.completedAt,
   );
 });
-test("practice: an older client cannot overrun or discard a running Pomodoro", async () => {
-  const c = setup();
+const pomodoroStart = "2026-12-05T12:00:00.000Z";
+const pomodoroCutoff = "2026-12-05T12:25:00.000Z";
+async function startPomodoro(c: ReturnType<typeof setup>) {
   const domain = await c.create("domain", { name: "A" });
-  const startedAt = "2026-12-05T12:00:00.000Z";
-  const data = {
-    domainId: domain.id, title: "Run", day: "2026-12-05", startedAt,
-  };
-  const start = () => c.create("session", { ...data, runningSince: startedAt, status: "running", timerMode: "pomodoro" });
-  const late = await c.update(await start(), {
-    ...data, status: "paused", elapsedSeconds: 3600,
-    segments: [startedAt + "/2026-12-05T13:00:00.000Z"],
+  return c.create("session", {
+    domainId: domain.id, title: "Run", day: "2026-12-05", startedAt: pomodoroStart,
+    runningSince: pomodoroStart, status: "running", timerMode: "pomodoro",
+  });
+}
+
+test("practice: cap a late pause and allow an early cancel of a Pomodoro", async () => {
+  const c = setup();
+  const late = await c.update(await startPomodoro(c), {
+    status: "paused", runningSince: undefined, elapsedSeconds: 3600,
+    segments: [pomodoroStart + "/2026-12-05T13:00:00.000Z"],
   });
   assert.equal(late.data.timerMode, "pomodoro");
   assert.equal(late.data.status, "finished");
   assert.equal(late.data.elapsedSeconds, 1500);
-  assert.equal(late.data.endedAt, "2026-12-05T12:25:00.000Z");
-  assert.deepEqual(late.data.segments, [startedAt + "/" + late.data.endedAt]);
-  const early = await c.update(await start(), {
-    ...data, status: "cancelled", endedAt: "2026-12-05T12:02:00.000Z",
+  assert.equal(late.data.endedAt, pomodoroCutoff);
+  assert.deepEqual(late.data.segments, [pomodoroStart + "/" + pomodoroCutoff]);
+  const endedAt = "2026-12-05T12:02:00.000Z";
+  const early = await c.update(await startPomodoro(c), {
+    status: "cancelled", runningSince: undefined, endedAt, elapsedSeconds: 120,
+    segments: [pomodoroStart + "/" + endedAt],
   });
-  assert.equal(early.data.status, "finished");
+  assert.equal(early.data.status, "cancelled");
   assert.equal(early.data.elapsedSeconds, 120);
+});
+
+test("practice: a Pomodoro cancelled offline stays cancelled when uploaded after its deadline", async () => {
+  const uploadedAt = "2026-12-05T13:00:00.000Z";
+  const c = setup(() => new Date(uploadedAt));
+  const running = await startPomodoro(c);
+  const endedAt = "2026-12-05T12:24:59.999Z";
+  const command = c.command("session", running.id, running.version, {
+    ...running.data, status: "cancelled", runningSince: undefined, endedAt,
+  });
+  const receipt = await c.send({ ...command, occurredAt: uploadedAt });
+  assert.equal(receipt.outcome, "accepted");
+  assert.equal(receipt.entity.data.status, "cancelled");
+  assert.equal(receipt.entity.data.endedAt, endedAt);
+});
+
+test("practice: cancelling a Pomodoro exactly at its deadline saves 1500 seconds", async () => {
+  const c = setup();
+  const session = await c.update(await startPomodoro(c), {
+    status: "cancelled", runningSince: undefined, endedAt: pomodoroCutoff,
+  });
+  assert.equal(session.data.status, "finished");
+  assert.equal(session.data.elapsedSeconds, 1500);
+  assert.equal(session.data.endedAt, pomodoroCutoff);
 });
 
 test("practice: records sit on one consistent branch and solutions form a tree", async () => {

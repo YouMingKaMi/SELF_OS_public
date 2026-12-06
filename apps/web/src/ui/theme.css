@@ -112,6 +112,16 @@ body {
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   letter-spacing: 0.005em;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Opt in at the authored text itself so nearby controls stay unselectable. */
+.selectable-text,
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 h1,
 h2,

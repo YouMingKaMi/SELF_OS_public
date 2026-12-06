@@ -314,7 +314,7 @@ export function Excerpts() {
               </button>
             </div>
           </div>
-          <blockquote className="excerpt-stroll-text">
+          <blockquote className="excerpt-stroll-text selectable-text">
             {strollItem.data.text}
           </blockquote>
           {strollItem.data.thought && (
@@ -733,7 +733,7 @@ export function Excerpts() {
                     </div>
                   </div>
 
-                  <blockquote className="excerpt-quote-text">
+                  <blockquote className="excerpt-quote-text selectable-text">
                     {item.data.text}
                   </blockquote>
 

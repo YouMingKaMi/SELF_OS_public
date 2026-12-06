@@ -67,7 +67,7 @@ public enum TimeMath {
     return (ranges, min(limit, closed + unlocated + running), 0, unlocated)
   }
   private static let iso = Date.ISO8601FormatStyle.iso8601
-  private static let fractionalISO = iso.time(includingFractionalSeconds: true)
+  private static let fractionalISO = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
   static func instant(_ timestamp: String) -> Date? {
     (try? fractionalISO.parse(timestamp)) ?? (try? iso.parse(timestamp))

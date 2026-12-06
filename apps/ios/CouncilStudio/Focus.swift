@@ -38,6 +38,7 @@ enum FocusFormat {
 
 struct TodayFocusCard: View {
   @Environment(Studio.self) private var studio
+  @AppStorage("studio-practice-pomodoro") private var pomodoro = false
   var onOpen: () -> Void = {}
   @State private var selectedFocus: Record?
   @State private var creating = false
@@ -141,7 +142,7 @@ struct TodayFocusCard: View {
               if let targetDomain, studio.runningSession == nil {
                 Button {
                   let act = studio.record(item.text("activityId"), in: "activity")
-                  Task { await studio.start(domain: targetDomain, activity: act, focus: item) }
+                  Task { await studio.start(domain: targetDomain, activity: act, focus: item, pomodoro: pomodoro) }
                 } label: {
                   Image(systemName: "play.fill")
                     .font(.system(size: 12, weight: .bold))
@@ -340,6 +341,7 @@ struct FocusScreen: View {
 
 private struct FocusRowCard: View {
   @Environment(Studio.self) private var studio
+  @AppStorage("studio-practice-pomodoro") private var pomodoro = false
   let focus: Record
   let shortProgress: ShortFocusProgress?
   let longProgress: LongFocusProgress?
@@ -387,7 +389,7 @@ private struct FocusRowCard: View {
           if status == "active", let domain, studio.runningSession == nil {
             Button {
               let act = studio.record(focus.text("activityId"), in: "activity")
-              Task { await studio.start(domain: domain, activity: act, focus: focus) }
+              Task { await studio.start(domain: domain, activity: act, focus: focus, pomodoro: pomodoro) }
             } label: {
               Image(systemName: "play.fill")
                 .font(.system(size: 13, weight: .bold))
@@ -446,6 +448,7 @@ private struct FocusRowCard: View {
 struct FocusDetailScreen: View {
   @Environment(Studio.self) private var studio
   @Environment(\.dismiss) private var dismiss
+  @AppStorage("studio-practice-pomodoro") private var pomodoro = false
   let focusId: String
 
   @State private var editingFocus = false
@@ -556,7 +559,7 @@ struct FocusDetailScreen: View {
             } else if status == "active", let targetDomain {
               Button {
                 let act = studio.record(focus.text("activityId"), in: "activity")
-                Task { await studio.start(domain: targetDomain, activity: act, focus: focus) }
+                Task { await studio.start(domain: targetDomain, activity: act, focus: focus, pomodoro: pomodoro) }
               } label: {
                 HStack {
                   Image(systemName: "play.fill")

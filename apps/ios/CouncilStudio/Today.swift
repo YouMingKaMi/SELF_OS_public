@@ -298,13 +298,11 @@ struct LiveSession: View {
         }
         Spacer()
         Menu {
-          Button("结束并保存", systemImage: "stop.fill") {
+          Button(pomodoro ? "提前结束（计入总时长）" : "结束并保存", systemImage: "stop.fill") {
             Task { await studio.control(session, "finish") }
           }
-          if !pomodoro {
-            Button("取消本次计时", systemImage: "xmark", role: .destructive) {
-              Task { await studio.control(session, "cancel") }
-            }
+          Button(pomodoro ? "废弃不计入" : "取消本次计时", systemImage: "xmark", role: .destructive) {
+            Task { await studio.control(session, "cancel") }
           }
         } label: {
           Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold))

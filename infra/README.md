@@ -23,6 +23,8 @@ cd /opt/council-next/app && sudo -u council env DATABASE_URL='postgresql://counc
 
 服务器地址不入库：`deploy.sh` 读取本机 `infra/deploy/site.env`（已在 .gitignore，示例见 deploy.sh 顶部）；iPhone 默认服务地址在构建时注入：`xcodebuild … COUNCIL_ENDPOINT=https://你的域名`，不注入时在设置里手填。
 
+Web 和 API 从干净的 `HEAD` 快照发布，分别在 `/opt/council-next/.web-release.lock` 和 `.api-release.lock` 内复核并更新 `.deployed-web-rev` 或 `.deployed-api-rev`。初始化、发布中断及回退流程见 [发布手册](../docs/RELEASING.md)。
+
 本地开发仍用 compose.yaml 的 PostgreSQL 与 `COUNCIL_DEV_TOKEN` 开发身份。
 
 灾难恢复步骤见 [docs/RECOVERY.md](../docs/RECOVERY.md)。

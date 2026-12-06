@@ -1,6 +1,6 @@
 import type { Rules } from "../kernel/index.ts";
 import type { AnyEntity } from "../../packages/contracts/entities.ts";
-import { isPomodoro, pomodoroDeadline, pomodoroSeconds, sessionElapsedSeconds } from "./domain/time.ts";
+import { isPomodoro, pomodoroDeadline, pomodoroSeconds } from "./domain/time.ts";
 
 type Placement = {
   domainId?: string;
@@ -90,14 +90,14 @@ export const rules: Rules = {
       ));
       if (!Number.isFinite(stopped)) return data;
       const expired = deadline !== undefined && deadline <= stopped;
-      if (!expired && data.status !== "cancelled") return data;
+      if (!expired) return data;
       const start = current.data.runningSince;
-      const end = new Date(expired ? deadline : stopped).toISOString();
+      const end = new Date(deadline).toISOString();
       const segments = [...(current.data.segments ?? [])];
       if (start && Date.parse(start) < Date.parse(end)) segments.push(start + "/" + end);
       return {
         ...data, segments, status: "finished", endedAt: end, runningSince: undefined,
-        elapsedSeconds: expired ? pomodoroSeconds : sessionElapsedSeconds(current, stopped),
+        elapsedSeconds: pomodoroSeconds,
       };
     },
   },

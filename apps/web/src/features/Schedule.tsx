@@ -1091,6 +1091,7 @@ export function Schedule({ navigate }: { navigate: Navigate }) {
               )}
               {detailOcc.data.note && (
                 <div
+                  className="selectable-text"
                   style={{
                     fontSize: "var(--fs-sm)",
                     color: "var(--text-2)",

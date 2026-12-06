@@ -222,7 +222,7 @@ export function MobileImportantDays() {
             {` · ${repeatBadge(hero.e)}`}
           </div>
           {str(hero.e, "note") && (
-            <div className="mfx-hero-note">{str(hero.e, "note")}</div>
+            <div className="mfx-hero-note selectable-text">{str(hero.e, "note")}</div>
           )}
         </InkCard>
       )}

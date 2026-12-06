@@ -1,5 +1,5 @@
 import { browserLaunchOptions } from "./options.ts";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { applyPatch } from "../../packages/contracts/edit.ts";
 import type {
   AnyEntity as Entity,
@@ -421,7 +421,7 @@ test("narrow stable practice controls clear the digits and Mac receives the chos
   await expect(sound).toHaveValue("sound");
 });
 
-test("stable mobile practice can start and save a Pomodoro", async ({ page }) => {
+test("stable mobile practice can finish early or discard a Pomodoro", async ({ page }) => {
   const { rows } = await syntheticWorkspace(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.install();
@@ -430,9 +430,18 @@ test("stable mobile practice can start and save a Pomodoro", async ({ page }) =>
   await page.getByRole("button", { name: "开始推进", exact: true }).click();
   await expect(page.getByLabel("番茄钟剩余时间")).toHaveText("25:00");
   await page.clock.fastForward(75_000);
-  await page.getByRole("button", { name: "提前结束并保存", exact: true }).click();
+  await page.getByRole("button", { name: "本次计时选项", exact: true }).click();
+  await page.getByRole("button", { name: "提前结束（计入总时长）", exact: true }).click();
   await expect.poll(() => rows.find((row) => row.type === "session" && row.data.timerMode === "pomodoro")?.data.status)
     .toBe("finished");
+
+  await page.getByRole("button", { name: "开始推进", exact: true }).click();
+  await expect(page.getByLabel("番茄钟剩余时间")).toHaveText("25:00");
+  await page.clock.fastForward(20_000);
+  await page.getByRole("button", { name: "本次计时选项", exact: true }).click();
+  await page.getByRole("button", { name: "废弃不计入", exact: true }).click();
+  await expect.poll(() => rows.filter((row) => row.type === "session" && row.data.timerMode === "pomodoro" && row.data.status === "cancelled").length)
+    .toBe(1);
 });
 
 test("home refreshes the indexed daily expenses when a record moves between dates", async ({ page }) => {
@@ -562,6 +571,65 @@ test("home stays compact at desktop and phone widths in both themes", async ({
     path: testInfo.outputPath("polish-home-mobile.png"),
     fullPage: true,
   });
+});
+
+async function dragAcrossText(page: Page, locator: Locator) {
+  await locator.scrollIntoViewIfNeeded();
+  const { left, right, y } = await locator.evaluate((el) => {
+    const text = Array.from(el.childNodes).find((node) =>
+      node.nodeType === Node.TEXT_NODE && node.textContent?.trim()
+    )!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const rect = range.getClientRects()[0];
+    return { left: rect.left + 1, right: rect.right - 1, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.move(left, y);
+  await page.mouse.down();
+  await page.mouse.move(right, y, { steps: 10 });
+  await page.mouse.up();
+  return page.evaluate(() => window.getSelection()?.toString() ?? "");
+}
+
+test("interface text does not select while authored text and sidebar dragging still work", async ({ page }, testInfo) => {
+  await syntheticWorkspace(page);
+  await page.goto(base + "/thoughts");
+  const sidebar = page.locator(".studio-sidebar nav");
+  expect(await dragAcrossText(page, sidebar.locator(".nav-section-row"))).toBe("");
+  const practice = sidebar.getByRole("button", { name: "个人推进台", exact: true });
+  const tasks = sidebar.getByRole("button", { name: "任务", exact: true });
+  await tasks.dragTo(practice);
+  await expect.poll(async () => {
+    const labels = (await sidebar.locator("button[draggable]").allTextContents()).map((label) => label.trim());
+    return labels.slice(labels.indexOf("任务"), labels.indexOf("任务") + 2);
+  }).toEqual(["任务", "个人推进台"]);
+  await page.locator(".article-list").getByRole("button", { name: /把注意力放回可以做的事/ }).click();
+  const paragraph = page.locator(".document-paper article").getByText(/每天给自己留一点时间/);
+  expect(await dragAcrossText(page, paragraph)).toContain("每天给自己留一点时间");
+  await page.screenshot({ path: testInfo.outputPath("selection-desktop.png") });
+
+  await page.locator(".document-paper > header").getByRole("button", { name: "编辑", exact: true }).click();
+  const editor = page.getByLabel("文章正文", { exact: true });
+  await editor.press("ControlOrMeta+a");
+  expect(await editor.evaluate((el: HTMLTextAreaElement) =>
+    el.value.slice(el.selectionStart, el.selectionEnd),
+  )).toContain("每天给自己留一点时间");
+});
+
+test("mobile journal text remains selectable beside fixed labels", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await syntheticWorkspace(page);
+  await page.goto(base + "/chronicle");
+  const record = page.locator(".mw-journal-text").getByText(/晨间散步后/);
+  expect(await dragAcrossText(page, record)).toContain("晨间散步后");
+  const editor = page.getByText("编辑记录", { exact: true });
+  await expect(editor).toBeHidden();
+  expect(await page.getByText("编年史", { exact: true }).first().evaluate((el) =>
+    getComputedStyle(el).userSelect,
+  )).toBe("none");
+  await page.screenshot({ path: testInfo.outputPath("selection-mobile.png") });
+  await record.click();
+  await expect(editor).toBeVisible();
 });
 
 test("article search does not change the edited document and drafts survive navigation and reload", async ({

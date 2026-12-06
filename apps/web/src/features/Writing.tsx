@@ -224,7 +224,7 @@ export function Journal({
           </div>
         ) : (
           <>
-            <div className="journal-text">{str(e, "body")}</div>
+            <div className="journal-text selectable-text">{str(e, "body")}</div>
             {queued && <span className="pill">待同步</span>}
             <div className="row-tools">
               <button
@@ -961,6 +961,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   }
   const currentBody = str(current, "body");
   const draftBody = String(draft.body ?? "");
+  const previewTitle = String(draft.title ?? "").trim();
   const analysis = useMemo(
     () => analyzeArticle(editing ? draftBody : currentBody),
     [editing, draftBody, currentBody],
@@ -1216,7 +1217,9 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                     : "编辑文章"
               : editorial && current
                 ? title
-                : str(current, "title", "选择一篇文章")
+                : current
+                  ? <span className="selectable-text">{str(current, "title")}</span>
+                  : "选择一篇文章"
           }
           aside={
             <div className="document-paper-actions">
@@ -1349,8 +1352,8 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                     {current && (
                       <details>
                         <summary>查看当前同步版本</summary>
-                        <strong>{str(current, "title")}</strong>
-                        <pre className="editor-current-version">{str(current, "body")}</pre>
+                        <strong className="selectable-text">{str(current, "title")}</strong>
+                        <pre className="editor-current-version selectable-text">{str(current, "body")}</pre>
                         <button onClick={() => persist(draftKey,
                           savedDraft?.base
                             ? applyPatch(current.data, fieldPatch(savedDraft.base.data, draft))
@@ -1430,7 +1433,9 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                     <div className="editorial-preview-pane" aria-label="实时排版预览">
                       <div className="editorial-sheet editorial-preview-sheet">
                         <h1 className="editorial-hero-title">
-                          {String(draft.title ?? "").trim() || "未命名文章"}
+                          {previewTitle ? (
+                            <span className="selectable-text">{previewTitle}</span>
+                          ) : "未命名文章"}
                         </h1>
                         <div className="editorial-hero-meta">
                           <span className="editorial-preview-badge">实时阅读效果</span>
@@ -1442,7 +1447,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                           <span>·</span>
                           <span>约 {analysis.readMinutes} 分钟阅读</span>
                         </div>
-                        <article className="prose editorial-prose">
+                        <article className={"prose editorial-prose" + (draftBody.trim() ? " selectable-text" : "")}>
                           {draftBody.trim() ? (
                             <Markdown>{draftBody}</Markdown>
                           ) : (
@@ -1469,8 +1474,8 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                     {current && (
                       <details>
                         <summary>查看当前同步版本</summary>
-                        <strong>{str(current, "title")}</strong>
-                        <pre className="editor-current-version">{str(current, "body")}</pre>
+                        <strong className="selectable-text">{str(current, "title")}</strong>
+                        <pre className="editor-current-version selectable-text">{str(current, "body")}</pre>
                         <button onClick={() => persist(draftKey,
                           savedDraft?.base
                             ? applyPatch(current.data, fieldPatch(savedDraft.base.data, draft))
@@ -1571,7 +1576,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                   >
                     <div className="editorial-sheet">
                       <header className="editorial-hero">
-                        <h1 className="editorial-hero-title">{str(current, "title")}</h1>
+                        <h1 className="editorial-hero-title selectable-text">{str(current, "title")}</h1>
                         <div className="editorial-hero-meta">
                           <span className="mono">
                             {str(current, kind === "monthly" ? "month" : "day")}
@@ -1582,7 +1587,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                           <span>约 {analysis.readMinutes} 分钟阅读</span>
                         </div>
                       </header>
-                      <article ref={articleRef} className="prose editorial-prose">
+                      <article ref={articleRef} className="prose editorial-prose selectable-text">
                         <Markdown>{currentBody}</Markdown>
                       </article>
                       {(prevDoc || nextDoc) && (
@@ -1725,7 +1730,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                   )}
                   <span>{currentBody.length} 字</span>
                 </div>
-                <article className="prose">
+                <article className="prose selectable-text">
                   <Markdown>{currentBody}</Markdown>
                 </article>
               </>
@@ -1814,12 +1819,12 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
             {peeking ? (
               <div className="doc-drawer-peek">
                 <div className="doc-drawer-peek-head">
-                  <h3>{str(peeking, "title")}</h3>
+                  <h3 className="selectable-text">{str(peeking, "title")}</h3>
                   <small className="mono">
                     {str(peeking, kind === "monthly" ? "month" : "day")} · {str(peeking, "body").length} 字
                   </small>
                 </div>
-                <article className="prose doc-drawer-prose">
+                <article className="prose doc-drawer-prose selectable-text">
                   <Markdown>{str(peeking, "body")}</Markdown>
                 </article>
               </div>

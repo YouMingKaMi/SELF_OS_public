@@ -549,7 +549,7 @@ import WidgetKit
       error = "已有一段推进正在计时，请先结束或取消。"
       return
     }
-    let now = ISO8601DateFormatter().string(from: Date())
+    let now = Clock.stamp(Date())
     let rawTitle = event?.title ?? solution?.title ?? problem?.title ?? focus?.title ?? activity?.title ?? domain.title
     var data: [String: JSONValue] = [
       "domainId": .string(domain.id),
@@ -587,7 +587,7 @@ import WidgetKit
     let expired = deadline.map { $0 <= now } ?? false
     if action == "expire" && !expired { return false }
     let instant = min(now, deadline ?? now)
-    let stamp = instant.formatted(.iso8601.time(includingFractionalSeconds: true))
+    let stamp = Clock.stamp(instant)
     if running {
       data["elapsedSeconds"] = .number(expired ? TimeMath.pomodoroSeconds : Clock.elapsed(current, instant))
       if let start = Clock.parse(current.text("runningSince")), start < instant {
@@ -598,8 +598,7 @@ import WidgetKit
       }
     }
     data.removeValue(forKey: "runningSince")
-    let savePomodoro = TimeMath.isPomodoro(current) && (running || paused) && action == "cancel"
-    let status = expired || savePomodoro ? "finished"
+    let status = expired ? "finished"
       : ["pause": "paused", "resume": "running", "cancel": "cancelled"][action] ?? "finished"
     data["status"] = .string(status)
     if status == "running" { data["runningSince"] = .string(stamp) }
@@ -625,10 +624,16 @@ import WidgetKit
 }
 
 enum Clock {
-  static func parse(_ text: String) -> Date? {
+  private static func fractionalISO() -> ISO8601DateFormatter {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    return f
+  }
+  static func stamp(_ date: Date) -> String {
+    fractionalISO().string(from: date)
+  }
+  static func parse(_ text: String) -> Date? {
+    fractionalISO().date(from: text) ?? ISO8601DateFormatter().date(from: text)
   }
   static func elapsed(_ session: Record, _ now: Date = Date()) -> Double {
     TimeMath.elapsed(session, now: now)

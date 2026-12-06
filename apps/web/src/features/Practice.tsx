@@ -1,8 +1,25 @@
-import { isPomodoro, timeSummary } from "../../../../modules/practice/index.ts";
-import React, { useState, useEffect } from "react";
+import {
+  isPomodoro,
+  timeSummary,
+  type PomodoroSummary,
+} from "../../../../modules/practice/index.ts";
+import React, { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import "./practice.css";
 import { Icon } from "../ui/Icon.tsx";
 import { readingLink } from "./reading-links.ts";
+import {
+  practiceTimerMode,
+  subscribePracticeTimerMode,
+} from "../data/practice-sessions.ts";
+import {
+  buildPomodoroHeatGrid,
+  formatPomodoroSpan,
+  formatShanghaiTime,
+  pomodoroHeatLevel,
+  projectPomodoroScope,
+  usePomodoroSummary,
+  type ScopedPomodoroStats,
+} from "./pomodoro-ui.ts";
 import {
   useEntities,
   put,
@@ -39,6 +56,10 @@ import {
   bindPracticeShortcut, hasMacPracticeShortcut, observePracticeShortcutBinding, practiceShortcutTarget, samePracticeTarget,
 } from "./mac-practice-shortcut.ts";
 export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
+  const timerMode = useSyncExternalStore(
+    subscribePracticeTimerMode,
+    practiceTimerMode,
+  );
   const requestedEvent = eventRequest?.id;
   const { entities } = useEntities(
     "domain",
@@ -81,6 +102,8 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
     (readingLink(str(source, "note")) ?? readingLink(str(source, "title")));
 
   const [tab, setTab] = useState("activities");
+  const [overview, setOverview] = useState(false);
+  const [overviewMonth, setOverviewMonth] = useState(monthNow());
   const [problemId, setProblem] = useState("");
   const [solutionId, setSolution] = useState("");
   const [form, setForm] = useState<
@@ -112,6 +135,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
       (e) => e.type === "practiceEvent" && e.id === requestedEvent,
     );
     if (!target) return;
+    setOverview(false);
     setDomain(str(target, "domainId"));
     setActivity(str(target, "activityId"));
     setEvent(target.id);
@@ -160,13 +184,37 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
         ? str(scopeProblem, "title")
         : str(activities.find((e) => e.id === activityId), "name", str(domain, "name"));
   const isBound = Boolean(bound && target && samePracticeTarget(bound, target));
-  const sessions = entities.filter(
-    (e) => e.type === "session" && e.data.domainId === domain?.id,
+  const allSessions = useMemo(
+    () => entities.filter((e) => e.type === "session"),
+    [entities],
   );
-  const running = entities.find(
-    (e) =>
-      e.type === "session" && ["running", "paused"].includes(str(e, "status")),
+  const sessions = allSessions.filter((e) => e.data.domainId === domain?.id);
+  const running = allSessions.find((e) =>
+    ["running", "paused"].includes(str(e, "status")),
   );
+  const pomodoro = usePomodoroSummary(allSessions, running);
+  const scopedPomodoro = useMemo(
+    () =>
+      pomodoro && domain
+        ? projectPomodoroScope(pomodoro, {
+            domainId: domain.id,
+            activityId: activityId || undefined,
+          })
+        : null,
+    [pomodoro, domain?.id, activityId],
+  );
+  const domainNames = useMemo(
+    () => new Map(domains.map((d) => [d.id, str(d, "name")])),
+    [domains],
+  );
+  const selectDomain = (id: string) => {
+    setOverview(false);
+    setDomain(id);
+    setActivity("");
+    setProblem("");
+    setSolution("");
+    setEvent("");
+  };
   const logs = entities
     .filter(
       (e) =>
@@ -262,33 +310,37 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
         description="在领域和子领域里推进事件，或沿着问题的方案继续。"
       >
         <button onClick={() => open("domain")}>＋ 领域</button>
-        <button
-          disabled={!domain}
-          onClick={() => open("manual")}
-        >
-          ＋ 补记时间
-        </button>
+        {!overview && (
+          <button
+            disabled={!domain}
+            onClick={() => open("manual")}
+          >
+            ＋ 补记时间
+          </button>
+        )}
       </Heading>
       <div className="practice-bar">
         <div className="domain-chips">
+          {domains.length > 0 && (
+            <button
+              className={overview ? "selected" : ""}
+              onClick={() => setOverview(true)}
+            >
+              总览
+            </button>
+          )}
           {domains.map((e) => (
             <button
               key={e.id}
-              className={domain?.id === e.id ? "selected" : ""}
-              onClick={() => {
-                setDomain(e.id);
-                setActivity("");
-                setProblem("");
-                setSolution("");
-                setEvent("");
-              }}
+              className={!overview && domain?.id === e.id ? "selected" : ""}
+              onClick={() => selectDomain(e.id)}
             >
               {e.data.focused ? <i className="focus-dot" /> : null}
               {str(e, "name")}
             </button>
           ))}
         </div>
-        {domain && (
+        {domain && !overview && (
           <div className="toolbar">
             <button
               className="ghost"
@@ -310,7 +362,19 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
           </div>
         )}
       </div>
-      {domain ? (
+      {overview && domains.length > 0 && pomodoro ? (
+        <PracticeOverview
+          domains={domains}
+          allSessions={allSessions}
+          pomodoro={pomodoro}
+          running={running}
+          month={overviewMonth}
+          setMonth={setOverviewMonth}
+          domainNames={domainNames}
+          hours={hours}
+          onSelectDomain={selectDomain}
+        />
+      ) : domain ? (
         <div
           className={
             "columns practice" +
@@ -384,12 +448,25 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
               {running ? (
                 <>
                   <div className="timer-face">
-                    <small>
-                      {running.data.status === "running"
-                        ? isPomodoro(running) ? "番茄钟" : "正在推进"
-                        : "已暂停"}{" "}
-                      · {str(running, "title")}
-                    </small>
+                    <div className="timer-face-head">
+                      <small>
+                        {running.data.status === "running"
+                          ? isPomodoro(running) ? "番茄钟" : "正在推进"
+                          : "已暂停"}{" "}
+                        · {str(running, "title")}
+                      </small>
+                      {isPomodoro(running) &&
+                        pomodoro?.live.state === "running" &&
+                        pomodoro.live.sessionId === running.id && (
+                          <span className="pomodoro-live-pill">
+                            {pomodoro.live.pendingCompletion
+                              ? "即将记入完成"
+                              : pomodoro.live.chainPosition >= 2
+                                ? `连续第 ${pomodoro.live.chainPosition} 个`
+                                : "第 1 个"}
+                          </span>
+                        )}
+                    </div>
                     <Timer session={running} />
                   </div>
                   <div className="timer-controls">
@@ -413,12 +490,13 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                     >
                       结束
                     </button>
-                    {!isPomodoro(running) && <button
+                    <button
                       className="muted"
+                      title={isPomodoro(running) ? "误触废弃，不计入时长与番茄钟" : undefined}
                       onClick={() => perform(controlSession(running, "cancel"))}
                     >
-                      取消本次
-                    </button>}
+                      {isPomodoro(running) ? "废弃不计入" : "取消本次"}
+                    </button>
                   </div>
                 </>
               ) : (
@@ -463,6 +541,14 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                 </>
               )}
             </div>
+            {!running &&
+              timerMode === "pomodoro" &&
+              pomodoro?.live.state === "resting" && (
+                <div className="pomodoro-rest-hint" role="status">
+                  已连续完成 {pomodoro.live.completedInChain} 个番茄钟 · 30 分钟内续开记为第{" "}
+                  {pomodoro.live.nextPosition} 个
+                </div>
+              )}
             <div className="capture-box">
               <textarea
                 className="capture-text"
@@ -501,7 +587,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                     <span>{str(e, "day").slice(5)}</span>
                   </aside>
                   <div>
-                    <p>{str(e, "body")}</p>
+                    <p className="selectable-text">{str(e, "body")}</p>
                     <small>
                       {e.data.eventId
                         ? str(
@@ -661,6 +747,16 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                   month={monthNow()}
                   hours={hours}
                 />
+                {scopedPomodoro && (
+                  <PomodoroRhythm
+                    key={`${domain.id}:${activityId}`}
+                    name={activityName || str(domain, "name")}
+                    summary={scopedPomodoro}
+                    month={monthNow()}
+                    domainNames={domainNames}
+                    showStreaks={false}
+                  />
+                )}
               </>
             )}
             {tab === "events" && (
@@ -709,7 +805,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                     </button>
                     {entry.id === eventId && (entry.data.note || source) && (
                       <div className="event-detail">
-                        {entry.data.note && <p>{str(entry, "note")}</p>}
+                        {entry.data.note && <p className="selectable-text">{str(entry, "note")}</p>}
                         {source && (
                           <p>
                             研究收藏 · {str(source, "title")}{" "}
@@ -818,7 +914,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                                   str(e, "status")}
                               </span>
                             </button>
-                            {e.data.reason && <p>{str(e, "reason")}</p>}
+                            {e.data.reason && <p className="selectable-text">{str(e, "reason")}</p>}
                             <span className="row-tools">
                               <button
                                 onClick={() => {
@@ -1255,5 +1351,420 @@ function Rhythm({
         </div>
       </div>
     </section>
+  );
+}
+
+/** Beta-only dedicated Pomodoro rhythm heatmap, peak stats, and pure-Pomodoro history. */
+function PomodoroRhythm({
+  name,
+  summary,
+  month,
+  domainNames,
+  showStreaks,
+  embedded = false,
+}: {
+  name?: string;
+  summary: ScopedPomodoroStats;
+  month: string;
+  domainNames: Map<string, string>;
+  showStreaks: boolean;
+  embedded?: boolean;
+}) {
+  const [limit, setLimit] = useState(8);
+  const now = today();
+  const days = daysInMonth(month);
+  const todayCount = summary.dailyCounts[now] ?? 0;
+  const monthCount = days.reduce((n, d) => n + (summary.dailyCounts[d] ?? 0), 0);
+  const cells = useMemo(() => buildPomodoroHeatGrid(now, 26), [now]);
+  const peak = Math.max(1, ...cells.map((d) => summary.dailyCounts[d] ?? 0));
+  const visibleRecords = summary.records.slice(0, limit);
+  const remaining = Math.max(0, summary.records.length - visibleRecords.length);
+  return (
+    <section className={"rhythm pomodoro-rhythm" + (embedded ? " embedded" : "")}>
+      {!embedded && (
+        <header>
+          <strong>{name ? `${name} · 番茄钟节奏` : "番茄钟节奏"}</strong>
+          <small>
+            {showStreaks
+              ? `全部领域 · 累计 ${summary.totalCompleted} 个`
+              : `累计 ${summary.totalCompleted} 个`}
+          </small>
+        </header>
+      )}
+      <div className="pomo-metrics">
+        {(showStreaks
+          ? [
+              { label: "今日", value: todayCount, unit: "个", sub: formatPomodoroSpan(todayCount) },
+              {
+                label: month === monthNow() ? "本月" : month,
+                value: monthCount,
+                unit: "个",
+                sub: formatPomodoroSpan(monthCount),
+              },
+              {
+                label: "单日最高",
+                value: summary.bestDayCount,
+                unit: "个",
+                sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
+              },
+              {
+                label: "最高连续",
+                value: summary.maxStreak,
+                unit: "连",
+                sub: formatPomodoroSpan(summary.maxStreak),
+              },
+            ]
+          : [
+              { label: "今日", value: todayCount, unit: "个", sub: formatPomodoroSpan(todayCount) },
+              {
+                label: month === monthNow() ? "本月" : month,
+                value: monthCount,
+                unit: "个",
+                sub: formatPomodoroSpan(monthCount),
+              },
+              {
+                label: "单日最高",
+                value: summary.bestDayCount,
+                unit: "个",
+                sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
+              },
+              {
+                label: "累计",
+                value: summary.totalCompleted,
+                unit: "个",
+                sub: formatPomodoroSpan(summary.totalCompleted),
+              },
+            ]
+        ).map((item) => (
+          <div className="pomo-metric" key={item.label}>
+            <span className="pomo-metric-label">{item.label}</span>
+            <span className="pomo-metric-val">
+              <strong className="mono">{item.value}</strong>
+              <em>{item.unit}</em>
+            </span>
+            <span className="pomo-metric-sub mono">{item.sub}</span>
+          </div>
+        ))}
+      </div>
+      <BarChart
+        label={month === monthNow() ? "本月每日番茄钟" : `${month} 每日番茄钟`}
+        unit=" 个"
+        points={days.map((d) => ({
+          x: d,
+          y: summary.dailyCounts[d] === undefined ? null : summary.dailyCounts[d],
+          done: true,
+        }))}
+      />
+      <div className="heat">
+        <div className="heat-caption">
+          <span>近半年 · 周日起</span>
+          <small>
+            少
+            {[0, 1, 2, 3, 4].map((l) => (
+              <i key={l} data-level={l} />
+            ))}
+            多
+          </small>
+        </div>
+        <div className="heat-grid">
+          {cells.map((d) => {
+            const count = summary.dailyCounts[d] ?? 0;
+            const dayStreak = showStreaks ? (summary.dailyMaxStreak[d] ?? 0) : 0;
+            const tip =
+              `${d} · ${count} 个番茄钟` +
+              (dayStreak >= 2 ? ` · 最高连续 ${dayStreak} 个` : "");
+            return (
+              <i
+                key={d}
+                data-level={d > now ? undefined : pomodoroHeatLevel(count, peak)}
+                className={d > now ? "future" : d === now ? "today" : ""}
+                title={tip}
+              />
+            );
+          })}
+        </div>
+      </div>
+      <div className="pomodoro-history">
+        <div className="pomodoro-history-head">
+          <span>番茄钟记录 · 每次 25 分钟</span>
+          <small>{summary.records.length} 条</small>
+        </div>
+        {summary.records.length === 0 ? (
+          <p className="pomodoro-history-empty">
+            完成满 25 分钟的番茄钟后会记在这里
+          </p>
+        ) : (
+          <>
+            <div className="pomodoro-history-list">
+              {visibleRecords.map((rec) => {
+                const domainName = rec.domainId
+                  ? domainNames.get(rec.domainId)
+                  : undefined;
+                const endClock = formatShanghaiTime(rec.endedAt);
+                return (
+                  <div className="pomodoro-history-row" key={rec.id}>
+                    <span className="mono pomodoro-history-date">
+                      {rec.day.slice(5)}
+                      {endClock ? ` ${endClock}` : ""}
+                    </span>
+                    <span className="pomodoro-history-title selectable-text">
+                      {rec.title || domainName || "番茄钟"}
+                      {showStreaks && domainName && rec.title && rec.title !== domainName && (
+                        <small> · {domainName}</small>
+                      )}
+                    </span>
+                    {showStreaks && rec.chainLength >= 2 && (
+                      <span className="pomodoro-chain-pill">
+                        连击 {rec.chainIndex}/{rec.chainLength}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {(remaining > 0 || limit > 8) && (
+              <div className="pomodoro-history-actions">
+                {remaining > 0 && (
+                  <button
+                    type="button"
+                    className="ghost pomodoro-history-toggle"
+                    onClick={() => setLimit((n) => n + 20)}
+                  >
+                    加载更多（剩余 {remaining} 条）
+                  </button>
+                )}
+                {limit > 8 && (
+                  <button
+                    type="button"
+                    className="ghost pomodoro-history-toggle"
+                    onClick={() => setLimit(8)}
+                  >
+                    收起
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Beta-only All-Domains Time & Pomodoro Overview inside Practice. */
+function PracticeOverview({
+  domains,
+  allSessions,
+  pomodoro,
+  running,
+  month,
+  setMonth,
+  domainNames,
+  hours,
+  onSelectDomain,
+}: {
+  domains: Entity[];
+  allSessions: Entity[];
+  pomodoro: PomodoroSummary;
+  running?: Entity;
+  month: string;
+  setMonth: (m: string) => void;
+  domainNames: Map<string, string>;
+  hours: (seconds: number) => string;
+  onSelectDomain: (id: string) => void;
+}) {
+  const now = today();
+  const effectiveMonth = month || monthNow();
+  const days = daysInMonth(effectiveMonth);
+
+  const monthPomoByDomain = useMemo(() => {
+    const counts = new Map<string, number>();
+    let orphanCount = 0;
+    const known = new Set(domains.map((d) => d.id));
+    for (const rec of pomodoro.records) {
+      if (!rec.day.startsWith(effectiveMonth)) continue;
+      if (rec.domainId && known.has(rec.domainId)) {
+        counts.set(rec.domainId, (counts.get(rec.domainId) ?? 0) + 1);
+      } else {
+        orphanCount++;
+      }
+    }
+    return { counts, orphanCount };
+  }, [pomodoro.records, domains, effectiveMonth]);
+
+  const { allTime, domainRows, orphanSeconds, monthSeconds, crossDomainOverlap } = useMemo(() => {
+    const snapshotNow = Date.now();
+    const globalSummary = timeSummary(allSessions, snapshotNow);
+    const totalMonth = days.reduce((sum, d) => sum + (globalSummary.daily[d] ?? 0), 0);
+    const known = new Set(domains.map((d) => d.id));
+    const rows = domains
+      .map((d) => {
+        const s = timeSummary(
+          allSessions.filter((x) => x.data.domainId === d.id),
+          snapshotNow,
+        );
+        const seconds = days.reduce((sum, day) => sum + (s.daily[day] ?? 0), 0);
+        return {
+          domain: d,
+          seconds,
+          pomodoros: monthPomoByDomain.counts.get(d.id) ?? 0,
+        };
+      })
+      .sort((a, b) => b.seconds - a.seconds || b.pomodoros - a.pomodoros);
+    const orphanList = allSessions.filter((x) => !known.has(str(x, "domainId")));
+    const orphanSec = orphanList.length
+      ? days.reduce(
+          (sum, day) => sum + (timeSummary(orphanList, snapshotNow).daily[day] ?? 0),
+          0,
+        )
+      : 0;
+    const sumBuckets = rows.reduce((sum, r) => sum + r.seconds, 0) + orphanSec;
+    return {
+      allTime: globalSummary,
+      domainRows: rows,
+      orphanSeconds: orphanSec,
+      monthSeconds: totalMonth,
+      crossDomainOverlap: Math.max(0, sumBuckets - totalMonth),
+    };
+  }, [domains, allSessions, days, monthPomoByDomain]);
+
+  const todaySeconds = allTime.daily[now] ?? 0;
+
+  return (
+    <div className="practice-overview-wrap">
+      {running && (
+        <div className="timer-stage live practice-overview-live">
+          <div className="timer-face">
+            <div className="timer-face-head">
+              <small>
+                {running.data.status === "running"
+                  ? isPomodoro(running) ? "番茄钟" : "正在推进"
+                  : "已暂停"}{" "}
+                · {str(running, "title")}
+              </small>
+              {isPomodoro(running) &&
+                pomodoro.live.state === "running" &&
+                pomodoro.live.sessionId === running.id && (
+                  <span className="pomodoro-live-pill">
+                    {pomodoro.live.pendingCompletion
+                      ? "即将记入完成"
+                      : pomodoro.live.chainPosition >= 2
+                        ? `连续第 ${pomodoro.live.chainPosition} 个`
+                        : "第 1 个"}
+                  </span>
+                )}
+            </div>
+            <Timer session={running} />
+          </div>
+          <div className="timer-controls">
+            <button
+              onClick={() =>
+                perform(
+                  controlSession(
+                    running,
+                    running.data.status === "running" ? "pause" : "resume",
+                  ),
+                )
+              }
+            >
+              {running.data.status === "running" ? "暂停" : "继续"}
+            </button>
+            <button
+              className="primary"
+              onClick={() => perform(controlSession(running, "finish"))}
+            >
+              结束
+            </button>
+            <button
+              className="muted"
+              title={isPomodoro(running) ? "误触废弃，不计入时长与番茄钟" : undefined}
+              onClick={() => perform(controlSession(running, "cancel"))}
+            >
+              {isPomodoro(running) ? "废弃不计入" : "取消本次"}
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="columns practice-overview">
+        <Panel
+          title="全领域时间积累"
+          aside={<Month value={effectiveMonth} onChange={(m) => setMonth(m || monthNow())} />}
+        >
+          <div className="practice-overview-stack">
+            <Stats
+              items={[
+                ["今日", hours(todaySeconds)],
+                [effectiveMonth === monthNow() ? "本月" : effectiveMonth, hours(monthSeconds)],
+                ["累计", hours(allTime.totalSeconds)],
+              ]}
+            />
+            <BarChart
+              label={effectiveMonth === monthNow() ? "本月每日投入" : `${effectiveMonth} 每日投入`}
+              unit=" 分钟"
+              points={days.map((d) => ({
+                x: d,
+                y: allTime.daily[d] === undefined ? null : Math.round(allTime.daily[d] / 60),
+                done: true,
+              }))}
+            />
+            <div className="overview-domains">
+              <div className="pomodoro-history-head">
+                <span>{effectiveMonth === monthNow() ? "本月各领域投入" : `${effectiveMonth} 各领域投入`}</span>
+                <small>{domains.length} 个领域</small>
+              </div>
+              <div className="overview-domain-list">
+                {domainRows.map(({ domain, seconds, pomodoros }) => (
+                  <button
+                    key={domain.id}
+                    type="button"
+                    className="overview-domain-row"
+                    onClick={() => onSelectDomain(domain.id)}
+                  >
+                    <span className="overview-domain-name">
+                      {domain.data.focused ? <i className="focus-dot" /> : null}
+                      <strong>{str(domain, "name")}</strong>
+                      {pomodoros > 0 && <small>{pomodoros} 个番茄钟</small>}
+                    </span>
+                    <span className="mono overview-domain-time">
+                      {hours(seconds)}
+                    </span>
+                  </button>
+                ))}
+                {(orphanSeconds > 0 || monthPomoByDomain.orphanCount > 0) && (
+                  <div className="overview-domain-row static">
+                    <span className="overview-domain-name">
+                      <strong>已删除领域</strong>
+                      {monthPomoByDomain.orphanCount > 0 && (
+                        <small>{monthPomoByDomain.orphanCount} 个番茄钟</small>
+                      )}
+                    </span>
+                    <span className="mono overview-domain-time">
+                      {hours(orphanSeconds)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              {crossDomainOverlap >= 60 && (
+                <p className="pomodoro-history-empty">
+                  各领域合计含跨领域重叠 {hours(crossDomainOverlap)}，全领域总量已自动去重。
+                </p>
+              )}
+            </div>
+          </div>
+        </Panel>
+        <Panel
+          title="全领域番茄钟"
+          aside={<small className="mono">累计 {pomodoro.totalCompleted} 个</small>}
+        >
+          <PomodoroRhythm
+            summary={pomodoro}
+            month={effectiveMonth}
+            domainNames={domainNames}
+            showStreaks
+            embedded
+          />
+        </Panel>
+      </div>
+    </div>
   );
 }

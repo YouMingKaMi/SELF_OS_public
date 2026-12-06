@@ -36,7 +36,7 @@ import {
   scheduleLabel,
 } from "../../scheduling.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { perform, today } from "../../ui/shared.tsx";
+import { perform, today, useSelectableRow } from "../../ui/shared.tsx";
 import { taskLayers } from "../TaskGraph.tsx";
 import {
   DURATION_PRESETS,
@@ -136,6 +136,7 @@ function compactScheduleText(task: Task, groupLabel?: string): string {
 
 export function MobileTasks() {
   const { tasks, pending } = useTasks();
+  const selectableRow = useSelectableRow();
   const { entities: listAndFocus } = useEntities("taskList", "focus");
   const lists = useMemo(
     () =>
@@ -548,17 +549,17 @@ export function MobileTasks() {
         <button
           type="button"
           className="mt-task-body"
-          onClick={() =>
+          {...selectableRow(() => {
             setTaskSheet({
               open: true,
               task,
               initialListId: activeFolderId ?? "",
-            })
-          }
+            });
+          })}
         >
           <span
             className={
-              "mt-task-title" +
+              "mt-task-title selectable-text" +
               (isDone ? " done" : isDropped ? " dropped" : "")
             }
           >

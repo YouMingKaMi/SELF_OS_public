@@ -407,7 +407,7 @@ export function ImportantDays() {
                 <span>提前 {num(e, "remindDays")} 天提醒</span>
               </div>
               <footer>{(once ? "日期 · " : "下次 · ") + (next ?? "—")}</footer>
-              {str(e, "note") && <p className="day-card-note">{str(e, "note")}</p>}
+              {str(e, "note") && <p className="day-card-note selectable-text">{str(e, "note")}</p>}
             </article>
           );
         })}

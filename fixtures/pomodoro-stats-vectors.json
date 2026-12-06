@@ -1,0 +1,248 @@
+[
+  {
+    "name": "integer millisecond fallback, recorded duration priority, and untimed legacy records",
+    "now": "2026-02-01T19:00:00Z",
+    "sessions": [
+      {"id": "exact", "data": {"status": "finished", "timerMode": "pomodoro", "title": "Three segments", "domainId": "work", "activityId": "reading", "segments": ["broken", "2026-02-01T00:00:00Z/2026-02-01T00:07:07.222Z", "2026-02-01T00:10:00Z/2026-02-01T00:19:58.487Z", "2026-02-01T00:22:00Z/2026-02-01T00:29:54.291Z"]}},
+      {"id": "one-ms-short", "data": {"status": "finished", "timerMode": "pomodoro", "segments": ["2026-02-01T01:00:00Z/2026-02-01T01:07:07.222Z", "2026-02-01T01:10:00Z/2026-02-01T01:19:58.487Z", "2026-02-01T01:22:00Z/2026-02-01T01:29:54.290Z"]}},
+      {"id": "frozen-short", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1499.999, "segments": ["2026-02-01T02:00:00Z/2026-02-01T02:25:00Z"]}},
+      {"id": "capped", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": -1, "day": "2026-02-02", "startedAt": "2026-02-01T15:00:00Z", "endedAt": "2026-02-01T16:10:00Z", "segments": ["2026-02-01T15:34:59.999Z/2026-02-01T16:10:00Z", "2026-02-01T16:20:00Z/2026-02-01T16:30:00Z"]}},
+      {"id": "untimed", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "day": "2026-02-02"}},
+      {"id": "invalid-day", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "day": "2026-02-30"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-02-01": 2, "2026-02-02": 1},
+      "dailyMaxStreak": {"2026-02-01": 1, "2026-02-02": 1},
+      "totalCompleted": 3,
+      "bestDayCount": 2,
+      "bestDay": "2026-02-01",
+      "maxStreak": 1,
+      "records": [
+        {"id": "untimed", "day": "2026-02-02", "startedAt": null, "endedAt": null, "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1},
+        {"id": "capped", "day": "2026-02-01", "startedAt": "2026-02-01T15:34:59.999Z", "endedAt": "2026-02-01T15:59:59.999Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1},
+        {"id": "exact", "day": "2026-02-01", "startedAt": "2026-02-01T00:00:00.000Z", "endedAt": "2026-02-01T00:29:54.291Z", "title": "Three segments", "domainId": "work", "activityId": "reading", "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "idle", "completedInChain": 0, "nextPosition": 1}
+    }
+  },
+  {
+    "name": "global historical chains, break cutoffs and interruptions",
+    "now": "2026-12-06T12:00:00Z",
+    "sessions": [
+      {"id": "b", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T00:55:00Z", "endedAt": "2026-01-17T01:20:00Z", "domainId": "two"}},
+      {"id": "a", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T00:00:00Z", "endedAt": "2026-01-17T00:25:00Z", "domainId": "one"}},
+      {"id": "manual", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T00:30:00Z", "endedAt": "2026-01-17T00:35:00Z", "manual": true}},
+      {"id": "cancelled", "data": {"status": "cancelled", "timerMode": "pomodoro", "startedAt": "2026-01-17T00:40:00Z", "endedAt": "2026-01-17T00:45:00Z"}},
+      {"id": "c", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T01:50:01Z", "endedAt": "2026-01-17T02:15:01Z"}},
+      {"id": "direct", "data": {"status": "finished", "startedAt": "2026-01-17T02:20:00Z", "endedAt": "2026-01-17T02:30:00Z"}},
+      {"id": "e", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T02:35:00Z", "endedAt": "2026-01-17T03:00:00Z"}},
+      {"id": "early", "data": {"timerMode": "pomodoro", "status": "finished", "elapsedSeconds": 600, "startedAt": "2026-01-17T03:05:00Z", "endedAt": "2026-01-17T03:15:00Z"}},
+      {"id": "g", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T03:20:00Z", "endedAt": "2026-01-17T03:45:00Z"}},
+      {"id": "h", "data": {"timerMode": "pomodoro", "status": "finished", "elapsedSeconds": 1500, "segments": ["2026-01-17T03:50:00Z/2026-01-17T03:55:00Z", "2026-01-17T04:25:00.001Z/2026-01-17T04:45:00.001Z"]}},
+      {"id": "i", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-01-17T04:45:00.001Z", "endedAt": "2026-01-17T05:10:00.001Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-01-17": 7},
+      "dailyMaxStreak": {"2026-01-17": 2},
+      "totalCompleted": 7,
+      "bestDayCount": 7,
+      "bestDay": "2026-01-17",
+      "maxStreak": 2,
+      "records": [
+        {"id": "i", "day": "2026-01-17", "startedAt": "2026-01-17T04:45:00.001Z", "endedAt": "2026-01-17T05:10:00.001Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 2, "chainLength": 2},
+        {"id": "h", "day": "2026-01-17", "startedAt": "2026-01-17T03:50:00.000Z", "endedAt": "2026-01-17T04:45:00.001Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 2},
+        {"id": "g", "day": "2026-01-17", "startedAt": "2026-01-17T03:20:00.000Z", "endedAt": "2026-01-17T03:45:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1},
+        {"id": "e", "day": "2026-01-17", "startedAt": "2026-01-17T02:35:00.000Z", "endedAt": "2026-01-17T03:00:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1},
+        {"id": "c", "day": "2026-01-17", "startedAt": "2026-01-17T01:50:01.000Z", "endedAt": "2026-01-17T02:15:01.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1},
+        {"id": "b", "day": "2026-01-17", "startedAt": "2026-01-17T00:55:00.000Z", "endedAt": "2026-01-17T01:20:00.000Z", "title": "", "domainId": "two", "activityId": null, "chainIndex": 2, "chainLength": 2},
+        {"id": "a", "day": "2026-01-17", "startedAt": "2026-01-17T00:00:00.000Z", "endedAt": "2026-01-17T00:25:00.000Z", "title": "", "domainId": "one", "activityId": null, "chainIndex": 1, "chainLength": 2}
+      ],
+      "live": {"state": "idle", "completedInChain": 0, "nextPosition": 1}
+    }
+  },
+  {
+    "name": "cross-midnight chain and most recent best-day tie",
+    "now": "2026-12-05T17:00:00Z",
+    "sessions": [
+      {"id": "before", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-05T15:30:00.001Z", "endedAt": "2026-12-05T15:55:00.001Z"}},
+      {"id": "after", "data": {"status": "finished", "timerMode": "pomodoro", "day": "2026-12-05", "segments": ["2026-12-05T23:55:00.0019+08:00/2026-12-06T00:20:00.0019+08:00"]}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-05": 1, "2026-12-06": 1},
+      "dailyMaxStreak": {"2026-12-05": 1, "2026-12-06": 2},
+      "totalCompleted": 2,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-06",
+      "maxStreak": 2,
+      "records": [
+        {"id": "after", "day": "2026-12-06", "startedAt": "2026-12-05T15:55:00.001Z", "endedAt": "2026-12-05T16:20:00.001Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 2, "chainLength": 2},
+        {"id": "before", "day": "2026-12-05", "startedAt": "2026-12-05T15:30:00.001Z", "endedAt": "2026-12-05T15:55:00.001Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 2}
+      ],
+      "live": {"state": "idle", "completedInChain": 0, "nextPosition": 1}
+    }
+  },
+  {
+    "name": "business timezone override",
+    "now": "2026-12-05T17:00:00Z",
+    "timezone": "UTC",
+    "sessions": [
+      {"id": "utc", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-05T15:55:00Z", "endedAt": "2026-12-05T16:20:00Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-05": 1},
+      "dailyMaxStreak": {"2026-12-05": 1},
+      "totalCompleted": 1,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-05",
+      "maxStreak": 1,
+      "records": [
+        {"id": "utc", "day": "2026-12-05", "startedAt": "2026-12-05T15:55:00.000Z", "endedAt": "2026-12-05T16:20:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "idle", "completedInChain": 0, "nextPosition": 1}
+    }
+  },
+  {
+    "name": "offline overlaps and resting at the inclusive cutoff",
+    "now": "2026-12-06T02:13:00Z",
+    "sessions": [
+      {"id": "a", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T00:00:00Z", "endedAt": "2026-12-06T00:25:00Z"}},
+      {"id": "outer-direct", "data": {"status": "finished", "startedAt": "2026-12-06T00:26:00Z", "endedAt": "2026-12-06T01:00:00Z"}},
+      {"id": "b", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T00:28:00Z", "endedAt": "2026-12-06T00:53:00Z"}},
+      {"id": "c", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T00:53:00Z", "endedAt": "2026-12-06T01:18:00Z"}},
+      {"id": "d", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T01:18:00Z", "endedAt": "2026-12-06T01:43:00Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-06": 4},
+      "dailyMaxStreak": {"2026-12-06": 2},
+      "totalCompleted": 4,
+      "bestDayCount": 4,
+      "bestDay": "2026-12-06",
+      "maxStreak": 2,
+      "records": [
+        {"id": "d", "day": "2026-12-06", "startedAt": "2026-12-06T01:18:00.000Z", "endedAt": "2026-12-06T01:43:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 2, "chainLength": 2},
+        {"id": "c", "day": "2026-12-06", "startedAt": "2026-12-06T00:53:00.000Z", "endedAt": "2026-12-06T01:18:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 2},
+        {"id": "b", "day": "2026-12-06", "startedAt": "2026-12-06T00:28:00.000Z", "endedAt": "2026-12-06T00:53:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1},
+        {"id": "a", "day": "2026-12-06", "startedAt": "2026-12-06T00:00:00.000Z", "endedAt": "2026-12-06T00:25:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "resting", "completedInChain": 2, "nextPosition": 3, "restEndsAt": 1796523180000}
+    }
+  },
+  {
+    "name": "running at its deadline remains pending",
+    "now": "2026-12-06T11:55:00.500Z",
+    "sessions": [
+      {"id": "previous", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T11:00:00Z", "endedAt": "2026-12-06T11:25:00Z"}},
+      {"id": "running", "data": {"timerMode": "pomodoro", "status": "running", "elapsedSeconds": 0, "startedAt": "2026-12-06T11:30:00.500Z", "runningSince": "2026-12-06T11:30:00.500Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-06": 1},
+      "dailyMaxStreak": {"2026-12-06": 1},
+      "totalCompleted": 1,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-06",
+      "maxStreak": 1,
+      "records": [
+        {"id": "previous", "day": "2026-12-06", "startedAt": "2026-12-06T11:00:00.000Z", "endedAt": "2026-12-06T11:25:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "running", "sessionId": "running", "completedInChain": 1, "chainPosition": 2, "pendingCompletion": true}
+    }
+  },
+  {
+    "name": "overlapping active timers identify the session used for live stats",
+    "now": "2026-12-06T11:30:00Z",
+    "sessions": [
+      {"id": "later", "data": {"status": "running", "timerMode": "pomodoro", "startedAt": "2026-12-06T11:15:00Z", "runningSince": "2026-12-06T11:15:00Z"}},
+      {"id": "earlier", "data": {"status": "running", "timerMode": "pomodoro", "startedAt": "2026-12-06T11:00:00Z", "runningSince": "2026-12-06T11:00:00Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {},
+      "dailyMaxStreak": {},
+      "totalCompleted": 0,
+      "bestDayCount": 0,
+      "bestDay": null,
+      "maxStreak": 0,
+      "records": [],
+      "live": {"state": "running", "sessionId": "later", "completedInChain": 0, "chainPosition": 1, "pendingCompletion": false}
+    }
+  },
+  {
+    "name": "paused at exactly thirty minutes keeps the chain",
+    "now": "2026-12-06T12:05:00Z",
+    "sessions": [
+      {"id": "previous", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T11:00:00Z", "endedAt": "2026-12-06T11:25:00Z"}},
+      {"id": "paused", "data": {"timerMode": "pomodoro", "status": "paused", "elapsedSeconds": 300, "segments": ["2026-12-06T11:30:00Z/2026-12-06T11:35:00Z"]}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-06": 1},
+      "dailyMaxStreak": {"2026-12-06": 1},
+      "totalCompleted": 1,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-06",
+      "maxStreak": 1,
+      "records": [
+        {"id": "previous", "day": "2026-12-06", "startedAt": "2026-12-06T11:00:00.000Z", "endedAt": "2026-12-06T11:25:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "running", "sessionId": "paused", "completedInChain": 1, "chainPosition": 2, "pendingCompletion": false}
+    }
+  },
+  {
+    "name": "paused one millisecond over the window starts a new chain",
+    "now": "2026-12-06T12:05:00.001Z",
+    "sessions": [
+      {"id": "previous", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T11:00:00Z", "endedAt": "2026-12-06T11:25:00Z"}},
+      {"id": "paused", "data": {"timerMode": "pomodoro", "status": "paused", "elapsedSeconds": 300, "segments": ["2026-12-06T11:30:00Z/2026-12-06T11:35:00Z"]}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-06": 1},
+      "dailyMaxStreak": {"2026-12-06": 1},
+      "totalCompleted": 1,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-06",
+      "maxStreak": 1,
+      "records": [
+        {"id": "previous", "day": "2026-12-06", "startedAt": "2026-12-06T11:00:00.000Z", "endedAt": "2026-12-06T11:25:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "running", "sessionId": "paused", "completedInChain": 0, "chainPosition": 1, "pendingCompletion": false}
+    }
+  },
+  {
+    "name": "resumed after a long internal pause starts a new chain",
+    "now": "2026-12-06T12:10:00Z",
+    "sessions": [
+      {"id": "previous", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T11:00:00Z", "endedAt": "2026-12-06T11:25:00Z"}},
+      {"id": "resumed", "data": {"timerMode": "pomodoro", "status": "running", "elapsedSeconds": 300, "segments": ["2026-12-06T11:30:00Z/2026-12-06T11:35:00Z"], "runningSince": "2026-12-06T12:05:00.001Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-06": 1},
+      "dailyMaxStreak": {"2026-12-06": 1},
+      "totalCompleted": 1,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-06",
+      "maxStreak": 1,
+      "records": [
+        {"id": "previous", "day": "2026-12-06", "startedAt": "2026-12-06T11:00:00.000Z", "endedAt": "2026-12-06T11:25:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "running", "sessionId": "resumed", "completedInChain": 0, "chainPosition": 1, "pendingCompletion": false}
+    }
+  },
+  {
+    "name": "an active direct timer suppresses resting",
+    "now": "2026-12-06T11:35:00Z",
+    "sessions": [
+      {"id": "previous", "data": {"status": "finished", "timerMode": "pomodoro", "elapsedSeconds": 1500, "startedAt": "2026-12-06T11:00:00Z", "endedAt": "2026-12-06T11:25:00Z"}},
+      {"id": "running-direct", "data": {"status": "running", "startedAt": "2026-12-06T11:30:00Z"}}
+    ],
+    "expected": {
+      "dailyCounts": {"2026-12-06": 1},
+      "dailyMaxStreak": {"2026-12-06": 1},
+      "totalCompleted": 1,
+      "bestDayCount": 1,
+      "bestDay": "2026-12-06",
+      "maxStreak": 1,
+      "records": [
+        {"id": "previous", "day": "2026-12-06", "startedAt": "2026-12-06T11:00:00.000Z", "endedAt": "2026-12-06T11:25:00.000Z", "title": "", "domainId": null, "activityId": null, "chainIndex": 1, "chainLength": 1}
+      ],
+      "live": {"state": "idle", "completedInChain": 0, "nextPosition": 1}
+    }
+  }
+]

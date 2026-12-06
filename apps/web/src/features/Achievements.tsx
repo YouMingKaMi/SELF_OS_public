@@ -1684,7 +1684,7 @@ function AchievementDetailModal({
               </span>
             </div>
             <h2>{item.title}</h2>
-            {item.description && <p>{item.description}</p>}
+            {item.description && <p className="selectable-text">{item.description}</p>}
           </div>
           <button
             className="muted"

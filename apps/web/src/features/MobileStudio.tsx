@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import "./mobile-studio.css";
-import { timeSummary } from "../../../../modules/practice/index.ts";
+import { isPomodoro, timeSummary } from "../../../../modules/practice/index.ts";
 import {
   longFocusProgress,
   shortFocusProgress,
@@ -809,7 +809,7 @@ function MobileTodayScreen({
   const [showPastSchedule, setShowPastSchedule] = useState(false);
   const [domainId, setDomainId] = usePreference("practice-domain", "");
   const [activityId, setActivityId] = useState("");
-  const [timerMenu, setTimerMenu] = useState(false);
+  const [timerMenuSessionId, setTimerMenuSessionId] = useState<string | null>(null);
 
   const { entities: ref } = useEntities(
     "focus",
@@ -1492,7 +1492,7 @@ function MobileTodayScreen({
                       type="button"
                       className="ms-more-circle"
                       aria-label="本次计时选项"
-                      onClick={() => setTimerMenu(true)}
+                      onClick={() => setTimerMenuSessionId(running.id)}
                     >
                       <Icon name="ellipsis" size={18} />
                     </button>
@@ -1878,15 +1878,24 @@ function MobileTodayScreen({
         return null;
       })}
 
-      {timerMenu && running && (
-        <div className="ms-sheet-backdrop" onClick={() => setTimerMenu(false)}>
-          <div className="ms-sheet" onClick={(e) => e.stopPropagation()}>
+      {running && timerMenuSessionId === running.id && (
+        <div
+          className="ms-sheet-backdrop"
+          onClick={() => setTimerMenuSessionId(null)}
+        >
+          <div
+            className="ms-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="本次计时"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="ms-sheet-head">
               <strong>本次计时</strong>
               <button
                 type="button"
                 className="ms-sheet-done"
-                onClick={() => setTimerMenu(false)}
+                onClick={() => setTimerMenuSessionId(null)}
               >
                 关闭
               </button>
@@ -1896,21 +1905,21 @@ function MobileTodayScreen({
                 type="button"
                 className="ms-sheet-row"
                 onClick={() => {
-                  setTimerMenu(false);
+                  setTimerMenuSessionId(null);
                   perform(controlSession(running, "finish"));
                 }}
               >
-                <span>结束并保存</span>
+                <span>{isPomodoro(running) ? "提前结束（计入总时长）" : "结束并保存"}</span>
               </button>
               <button
                 type="button"
                 className="ms-sheet-row danger"
                 onClick={() => {
-                  setTimerMenu(false);
+                  setTimerMenuSessionId(null);
                   perform(controlSession(running, "cancel"));
                 }}
               >
-                <span>取消本次计时</span>
+                <span>{isPomodoro(running) ? "废弃不计入" : "取消本次计时"}</span>
               </button>
             </div>
           </div>

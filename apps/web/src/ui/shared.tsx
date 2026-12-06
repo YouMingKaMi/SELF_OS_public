@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, type ReactNode } from "react";
+import React, { useEffect, useState, useRef, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type {
   AnyEntity as Entity,
   Data,
@@ -27,6 +27,23 @@ export function perform(promise: Promise<unknown>) {
       }),
     ),
   );
+}
+export function useSelectableRow() {
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  return (open: () => void) => ({
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      pointerStart.current = { x: event.clientX, y: event.clientY };
+    },
+    onClick(event: MouseEvent<HTMLElement>) {
+      const start = pointerStart.current;
+      pointerStart.current = null;
+      if (event.detail > 0 && start && Math.hypot(start.x - event.clientX, start.y - event.clientY) >= 4) {
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+      }
+      open();
+    },
+  });
 }
 export function usePreference<T>(
   key: string,
@@ -77,7 +94,7 @@ export function Panel({
   children,
   className = "",
 }: {
-  title?: string;
+  title?: ReactNode;
   aside?: ReactNode;
   children: ReactNode;
   className?: string;
