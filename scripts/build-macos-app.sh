@@ -73,10 +73,36 @@ swiftc \
   -framework WebKit \
   "$SRC_DIR/SelfOSMacCore.swift" \
   "$SRC_DIR/SelfOSMacApp.swift" \
+  "$SRC_DIR/SelfOSMacTreasury.swift" \
   "$SRC_DIR/SelfOSMacPractice.swift" \
+  "$SRC_DIR/AppLockCore.swift" \
+  "$SRC_DIR/AppLockReviewer.swift" \
+  "$SRC_DIR/AppLockBridge.swift" \
   -o "$MACOS_DIR/SelfOSMac"
 
-codesign --force --deep --sign - "$APP_BUNDLE"
+# Private, signed runtime. Never resolve executable paths using the GUI process PATH.
+SIGN_IDENTITY="${SELF_OS_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+  if [ "${SELF_OS_SKIP_INSTALL:-0}" != "1" ] && [ "$INSTALL_DIR" = "/Applications" ]; then
+    SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development:/ { print $2; exit }' || true)
+  fi
+  if [ -z "$SIGN_IDENTITY" ]; then
+    SIGN_IDENTITY="-"
+  fi
+fi
+
+NODE_BIN=$(node -p 'process.execPath')
+mkdir -p "$CONTENTS/Helpers" "$CONTENTS/Library/LaunchAgents"
+cp "$SRC_DIR/org.personalcouncil.next.mac.applock.plist" "$CONTENTS/Library/LaunchAgents/"
+# shellcheck disable=SC2086
+swiftc $SWIFT_FLAGS -framework AppKit "$SRC_DIR/AppLockCore.swift" "$SRC_DIR/AppLockShield.swift" "$SRC_DIR/AppLockAgent.swift" \
+  -o "$CONTENTS/Helpers/SelfOSAppLock"
+codesign --force --sign "$SIGN_IDENTITY" -i "org.personalcouncil.next.mac.applock" "$CONTENTS/Helpers/SelfOSAppLock"
+cp "$NODE_BIN" "$CONTENTS/Helpers/treasury-node"
+cp "$(dirname "$NODE_BIN")/../LICENSE" "$RESOURCES_DIR/node-LICENSE"
+"$ROOT/node_modules/.bin/rolldown" "$ROOT/services/treasury-connectors/mac.ts" --platform node --format esm -o "$RESOURCES_DIR/treasury.mjs"
+codesign --force --sign "$SIGN_IDENTITY" -i "org.personalcouncil.next.mac.treasury-node" "$CONTENTS/Helpers/treasury-node"
+codesign --force --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 ENDPOINT_STATUS="unconfigured"

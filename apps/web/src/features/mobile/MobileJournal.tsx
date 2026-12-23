@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./mobile-writing.css";
 import { Icon } from "../../ui/Icon.tsx";
-import { monthNow, perform, str, today, usePreference, useSelectableRow } from "../../ui/shared.tsx";
+import { useCurrentPeriod, monthNow, perform, str, today, usePreference, useSelectableRow } from "../../ui/shared.tsx";
 import {
   put,
   remove,
@@ -102,9 +102,9 @@ function MobileChronicleScreen({
   const nowDay = today();
   const selectableRow = useSelectableRow();
   const [viewMode, setViewMode] = useState<"day" | "month">("day");
-  const [day, setDay] = useState(nowDay);
-  const [month, setMonth] = useState(monthNow());
   const [draft, setDraft] = usePreference("draft-chronicle", "");
+  const [day, setDay] = useCurrentPeriod(nowDay, nowDay, !!draft);
+  const [month, setMonth] = useCurrentPeriod(monthNow(), monthNow(), !!draft);
   const [editing, setEditing] = useState<Entity | null>(null);
   const [editBody, setEditBody] = useState("");
   const [editDay, setEditDay] = useState(nowDay);
@@ -408,9 +408,9 @@ function MobileRawScreen({
   const nowDay = today();
   const selectableRow = useSelectableRow();
   const [scope, setScope] = useState<"day" | "all">("day");
-  const [day, setDay] = useState(nowDay);
-  const [completeFilter, setCompleteFilter] = useState<"pending" | "all" | "done">("all");
   const [draft, setDraft] = usePreference("draft-raw", "");
+  const [day, setDay] = useCurrentPeriod(nowDay, nowDay, !!draft);
+  const [completeFilter, setCompleteFilter] = useState<"pending" | "all" | "done">("all");
 
   const [actionRow, setActionRow] = useState<Entity | null>(null);
   const [editing, setEditing] = useState<Entity | null>(null);

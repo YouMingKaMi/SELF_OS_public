@@ -68,31 +68,33 @@ test("collects links and title-only articles and synchronizes offline changes", 
     await expect(otherRow.locator(".reading-note")).toHaveText(
       "想再看一遍开头。",
     );
-    await page.screenshot({ path: "/tmp/council-reading-desktop.png" });
+    await page.screenshot({ path: test.info().outputPath("council-reading-desktop.png") });
     await other.setViewportSize({ width: 390, height: 844 });
+    await expect(other.locator(".ms-shell")).toBeVisible();
     await other.screenshot({
-      path: "/tmp/council-reading-narrow.png",
+      path: test.info().outputPath("council-reading-narrow.png"),
       animations: "disabled",
     });
     expect(
-      await other
-        .locator(".reading-list")
-        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      await other.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
     ).toBe(true);
-    await otherRow.getByRole("button", { name: "标记初读" }).click();
-    await expect(otherRow).toBeVisible();
-    await other.getByRole("button", { name: "已初读", exact: true }).click();
-    await expect(otherRow).toBeVisible();
-    await otherRow.getByRole("button", { name: "撤销初读" }).click();
-    await other.getByRole("button", { name: "未初读", exact: true }).click();
-    await otherRow.getByRole("button", { name: "移除" }).click();
+    const mobileRow = other.locator(".mfx-check-row").filter({ hasText: title });
+    await expect(mobileRow).toBeVisible();
+    await mobileRow.getByRole("button", { name: "标为已读" }).click();
+    await other.getByRole("button", { name: /已读/ }).first().click();
+    await expect(mobileRow).toBeVisible();
+    await mobileRow.getByRole("button", { name: "标为待研究" }).click();
+    await other.getByRole("button", { name: /待研究/ }).first().click();
+    await expect(mobileRow).toBeVisible();
+    await mobileRow.getByRole("button", { name: title }).click();
+    await other.getByRole("button", { name: "移入回收站", exact: true }).click();
     await other
+      .locator(".mk-action-stack")
       .getByRole("button", { name: "移入回收站", exact: true })
       .click();
-    await expect(otherRow).toHaveCount(0);
-    await expect(other.getByRole("button", { name: "全系统同步" })).toHaveText(
-      "已同步",
-    );
+    await expect(mobileRow).toHaveCount(0);
     await expect(row).toHaveCount(0);
   } finally {
     await other.close();
@@ -189,7 +191,7 @@ test("a research bookmark and a standalone event use the practice timer and note
     await expect(received).toContainText(activity);
     await expect(received.locator("time")).toHaveText(/^00:25:\d{2}$/);
     await other.screenshot({
-      path: "/tmp/council-research-desktop.png",
+      path: test.info().outputPath("council-research-desktop.png"),
       animations: "disabled",
     });
     await received.getByRole("button", { name: "打开推进事件" }).click();
@@ -198,7 +200,7 @@ test("a research bookmark and a standalone event use the practice timer and note
     ).toBeVisible();
     await other.setViewportSize({ width: 390, height: 844 });
     await other.screenshot({
-      path: "/tmp/council-research-narrow.png",
+      path: test.info().outputPath("council-research-narrow.png"),
       animations: "disabled",
     });
   } finally {

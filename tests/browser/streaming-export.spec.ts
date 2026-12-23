@@ -129,7 +129,7 @@ test("exports the offline projection and original Markdown through the download 
     ],
   );
   await page.getByRole("button", { name: "查看回收站" }).click();
-  await expect(page.getByText("回收站原文", { exact: true })).toBeVisible();
+  await expect(page.locator(".trash-row", { hasText: "回收站原文" })).toBeVisible();
 
   await context.setOffline(false);
   await page.goto(origin + "/thoughts");

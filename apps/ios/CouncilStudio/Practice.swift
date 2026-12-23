@@ -4,7 +4,9 @@ import SwiftUI
 
 struct PracticeScreen: View {
   var requestedEventId: String? = nil
+  var initialDomainId: String? = nil
   @Environment(Studio.self) private var studio
+  @State private var appliedInitialDomain = false
   @AppStorage("studio-practice-domain") private var domainId = ""
   @AppStorage("studio-practice-activity") private var activityId = ""
   @AppStorage("studio-practice-pomodoro") private var pomodoro = false
@@ -143,6 +145,12 @@ struct PracticeScreen: View {
       }
     }
     .studioScreen("推进台")
+    .onAppear {
+      if let initialDomainId, !appliedInitialDomain {
+        appliedInitialDomain = true
+        selectDomain(initialDomainId)
+      }
+    }
     .onChange(of: domainId) { _, _ in progressLimit = 60 }
     .onChange(of: activityId) { _, _ in progressLimit = 60 }
     .onChange(of: eventId) { _, _ in progressLimit = 60 }
@@ -616,6 +624,9 @@ struct PracticeScreen: View {
               VStack(alignment: .leading, spacing: 2) {
                 Text(s.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
                 if s.flag("manual") { Text("补记").font(.system(size: 11)).foregroundStyle(Ink.text3) }
+                else if s.text("pomodoroPauseLimit") == "expired" {
+                  Text("番茄钟暂停超时").font(Ink.meta).foregroundStyle(Ink.text2)
+                }
               }
               Spacer()
               Text(Clock.span(Clock.elapsed(s))).font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -865,7 +876,7 @@ extension String {
   func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
 
-private struct DurationHeatmapSection: View {
+struct DurationHeatmapSection: View {
   let daily: [String: Double]
   @State private var selectedDay = Day.today
 

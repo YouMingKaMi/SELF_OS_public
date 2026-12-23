@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { features, feature, type FeatureKey } from "./navigation.ts";
+import { features as sharedFeatures, feature as sharedFeature, type FeatureKey as SharedKey } from "./navigation.ts";
 import { Icon } from "./ui/Icon.tsx";
 import {
   isLocalMode,
@@ -9,11 +9,21 @@ import {
   startSync,
   synchronize,
 } from "./data/entities.ts";
-import { usePreference } from "./ui/shared.tsx";
-import { watchPomodoroDeadline } from "./data/practice-sessions.ts";
+import { useBusinessDayRefresh, usePreference } from "./ui/shared.tsx";
+import { pomodoroPauseExpiredEvent, watchPomodoroDeadline } from "./data/practice-sessions.ts";
 import { Pairing } from "./ui/Pairing.tsx";
 import { syncAndroidTheme } from "./ui/android-bridge.ts";
 import { useReleaseChannel } from "./features/workspace-config.ts";
+import { hasMacAppLock, installAppLockSync } from "./data/mac-app-lock.ts";
+// Local desktop routes never enter the shared feature or department catalogs.
+const macLock = { key: "appLock", name: "应用锁" } as const;
+type FeatureKey = SharedKey | typeof macLock.key;
+const MacAppLockPage = React.lazy(() =>
+  import("./features/MacAppLock.tsx").then((m) => ({ default: m.MacAppLockPage })),
+);
+const MacAppLockHost = React.lazy(() =>
+  import("./features/MacAppLock.tsx").then((m) => ({ default: m.MacAppLockHost })),
+);
 import { installMacPracticeShortcut, notifyPomodoroCompleted } from "./features/mac-practice-shortcut.ts";
 const MobileStudio = React.lazy(() =>
   import("./features/MobileStudio.tsx").then((m) => ({
@@ -78,6 +88,9 @@ const Metrics = React.lazy(() =>
 const Checklists = React.lazy(() =>
   import("./features/Life.tsx").then((m) => ({ default: m.Checklists })),
 );
+const Academy = React.lazy(() =>
+  import("./features/Workspace.tsx").then((m) => ({ default: m.Academy })),
+);
 const Departments = React.lazy(() =>
   import("./features/Workspace.tsx").then((m) => ({ default: m.Departments })),
 );
@@ -89,14 +102,15 @@ const Settings = React.lazy(() =>
 );
 import "./ui/theme.css";
 import "./ui/mobile-ink.css";
+const MOBILE_MEDIA_QUERY = "(max-width: 760px), (pointer: coarse) and (max-height: 500px)";
 function useIsMobile() {
   const [mobile, setMobile] = useState(() =>
     typeof window !== "undefined"
-      ? window.matchMedia("(max-width: 760px)").matches
+      ? window.matchMedia(MOBILE_MEDIA_QUERY).matches
       : false,
   );
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 760px)");
+    const mq = window.matchMedia(MOBILE_MEDIA_QUERY);
     const onChange = () => setMobile(mq.matches);
     onChange();
     mq.addEventListener("change", onChange);
@@ -106,7 +120,13 @@ function useIsMobile() {
 }
 
 function App() {
+  useBusinessDayRefresh();
   const isMobile = useIsMobile();
+  const { isBeta, isEnabled: enabledShared, setChannel } = useReleaseChannel();
+  const showLock = isBeta && hasMacAppLock();
+  const features = showLock ? [...sharedFeatures, macLock] : sharedFeatures;
+  const feature = (key: string) => showLock && key === macLock.key ? macLock : sharedFeature(key);
+  const isEnabled = (key: string) => key === macLock.key ? showLock : enabledShared(key);
   const initial = feature(location.pathname.slice(1)).key;
   const [active, setActive] = useState<FeatureKey>(initial);
   const [savedTabs, setTabs] = usePreference<FeatureKey[]>("open-tabs", [
@@ -114,28 +134,30 @@ function App() {
     ...(initial !== "home" ? [initial] : []),
   ]);
   const knownTabs = savedTabs.filter((key) => feature(key).key === key);
-  const tabs = knownTabs.length > 0 ? knownTabs : [initial];
+  const tabs = showLock && active === macLock.key && !knownTabs.includes(active)
+    ? [...knownTabs, active] : knownTabs.length > 0 ? knownTabs : [initial];
   // Split view, VS Code style: a second feature on the right, remembered across reloads.
   const [savedRight, setRight] = usePreference<FeatureKey | null>("split-right", null);
-  const right = savedRight && feature(savedRight).key === savedRight ? savedRight : null;
+  const right = savedRight && feature(savedRight).key === savedRight && savedRight !== active ? savedRight : null;
   const [ratio, setRatio] = usePreference("split-ratio", 0.5);
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState(false);
   const panes = useRef<HTMLDivElement>(null);
   // Sidebar favourites: the user's own list and order.
   const [favorites, setFavorites] = usePreference<FeatureKey[]>("sidebar-favorites", [
-    "focus", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "excerpts", "storage", "raw", "monthly", "notes",
+    "focus", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "excerpts", "storage", "raw", "monthly",
   ]);
   const [editingNav, setEditingNav] = useState(false);
   const [dropBefore, setDropBefore] = useState<string | null>(null);
   const [theme, setTheme] = usePreference("theme", "dark");
   const [error, setError] = useState("");
-  const [practiceNotice, setPracticeNotice] = useState(false);
+  const [practiceNotice, setPracticeNotice] = useState<"completed" | "pauseExpired">();
   const { state: syncState, message } = useSyncStatus(true);
   const conflicts = usePending().filter(
     (p) => p.state === "conflict" || p.state === "error",
   );
   const [focusRequest, setFocusRequest] = useState<string>();
+  const [academyDomain, setAcademyDomain] = useState("");
   const [practiceRequest, setPracticeRequest] = useState<{ id: string }>();
   const [journalFocus, setJournalFocus] = useState<{
     kind: "idea" | "raw";
@@ -150,7 +172,6 @@ function App() {
     false,
   );
   const [mobileMenu, setMobileMenu] = useState(false);
-  const { isBeta, isEnabled, setChannel } = useReleaseChannel();
   useEffect(() => {
     try {
       let next = favorites;
@@ -179,9 +200,14 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if (isBeta) return;
-    const nextTabs = tabs.filter((k) => isEnabled(k));
-    if (nextTabs.length !== tabs.length) {
+    if (!showLock) {
+      history.current = history.current.filter((k) => k !== macLock.key);
+      forwardHistory.current = forwardHistory.current.filter((k) => k !== macLock.key);
+      if (location.pathname === "/appLock") historyReplace("home");
+      if (savedRight === macLock.key) setRight(null);
+    }
+    const nextTabs = savedTabs.filter((k) => isEnabled(k));
+    if (nextTabs.length !== savedTabs.length) {
       setTabs(nextTabs.length ? nextTabs : ["home"]);
     }
     if (right && !isEnabled(right)) setRight(null);
@@ -189,7 +215,7 @@ function App() {
       setActive("home");
       historyReplace("home");
     }
-  }, [isBeta, isEnabled, active, right, tabs]);
+  }, [isBeta, showLock, active, right, savedRight, savedTabs]);
   function navigate(key: FeatureKey, pane: "left" | "right" = "left") {
     if (!features.some((f) => f.key === key) || !isEnabled(key)) return;
     if (pane === "right") {
@@ -251,17 +277,22 @@ function App() {
     };
   }, []);
   useEffect(installMacPracticeShortcut, []);
+  useEffect(installAppLockSync, []);
   useEffect(() => {
     let dismiss: number | undefined;
-    const show = () => {
-      setPracticeNotice(true);
+    const show = (event: Event) => {
+      if (event.type === pomodoroPauseExpiredEvent &&
+          document.documentElement.dataset.pomodoroPauseScheduler === "native") return;
+      setPracticeNotice(event.type === pomodoroPauseExpiredEvent ? "pauseExpired" : "completed");
       window.clearTimeout(dismiss);
-      dismiss = window.setTimeout(() => setPracticeNotice(false), 20_000);
+      dismiss = window.setTimeout(() => setPracticeNotice(undefined), 20_000);
     };
     window.addEventListener("selfos-pomodoro-completed", show);
+    window.addEventListener(pomodoroPauseExpiredEvent, show);
     return () => {
       window.clearTimeout(dismiss);
       window.removeEventListener("selfos-pomodoro-completed", show);
+      window.removeEventListener(pomodoroPauseExpiredEvent, show);
     };
   }, []);
   useEffect(() => watchPomodoroDeadline(
@@ -281,7 +312,7 @@ function App() {
     return () => media.removeEventListener("change", apply);
   }, [theme]);
   useEffect(() => {
-    if (isMobile) return;
+    if (isMobile && !showLock) return;
     window.__selfOSHandleBack = () => {
       if (mobileMenu) {
         setMobileMenu(false);
@@ -305,7 +336,7 @@ function App() {
     return () => {
       delete window.__selfOSHandleBack;
     };
-  }, [isMobile, mobileMenu, picker, active]);
+  }, [isMobile, showLock, mobileMenu, picker, active]);
   function screen(key: FeatureKey, nav: typeof navigate = navigate) {
     switch (key) {
       case "home":
@@ -388,9 +419,20 @@ function App() {
       case "checklists":
         return <Checklists />;
       case "departments":
-        return <Departments navigate={nav} />;
+        return <Departments navigate={nav} openAcademy={(id = "") => {
+          setAcademyDomain(id);
+          nav("academy");
+        }} />;
+      case "academy":
+        return <Academy navigate={nav} domainId={academyDomain} setDomainId={setAcademyDomain} openPractice={(id) => {
+          setPracticeRequest(undefined);
+          localStorage.setItem("pc-next-practice-domain", JSON.stringify(id));
+          nav("practice");
+        }} />;
       case "discover":
         return <Discover navigate={nav} />;
+      case "appLock":
+        return showLock ? <MacAppLockPage /> : <Home navigate={nav} />;
       case "settings":
         return <Settings theme={theme} setTheme={setTheme} />;
     }
@@ -432,17 +474,19 @@ function App() {
     </div>
   );
 
-  if (isMobile) {
+  const timerNotice = practiceNotice && <PomodoroNotice kind={practiceNotice} onDismiss={() => setPracticeNotice(undefined)} />;
+  if (isMobile && !showLock) {
     return (
       <>
         {syncState === "unauthorized" && <Pairing />}
         <React.Suspense fallback={<div className="quiet-empty">正在打开…</div>}>
           <MobileStudio
-            initialFeature={active}
+            initialFeature={active === macLock.key ? "home" : active}
             theme={theme}
             setTheme={setTheme}
           />
         </React.Suspense>
+        {timerNotice}
         {error && (
           <div className="toast" role="alert">
             <span>{error}</span>
@@ -454,7 +498,7 @@ function App() {
   }
 
   return (
-    <div className={"studio-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
+    <div data-beta={isBeta || undefined} className={"studio-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
       {syncState === "unauthorized" && <Pairing />}
       {mobileMenu && (
         <div
@@ -477,7 +521,7 @@ function App() {
           <div className="nav-section">工作区</div>
           {features
             .filter((f) =>
-              ["home", "departments", "discover"].includes(f.key),
+              ["home", "departments", "academy", "discover", "appLock"].includes(f.key) && isEnabled(f.key),
             )
             .map((f) => (
               <button
@@ -486,7 +530,10 @@ function App() {
                 className={active === f.key ? "active" : ""}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData("feature", f.key)}
-                onClick={() => navigate(f.key)}
+                onClick={() => {
+                  if (f.key === "academy") setAcademyDomain("");
+                  navigate(f.key);
+                }}
               >
                 <Icon name={f.key} />
                 {f.name}
@@ -506,7 +553,7 @@ function App() {
             </button>
           </div>
           {favorites
-            .filter((key) => features.some((f) => f.key === key) && isEnabled(key))
+            .filter((key) => key !== macLock.key && features.some((f) => f.key === key) && isEnabled(key))
             .map((key) => (
               <button
                 key={key}
@@ -522,7 +569,7 @@ function App() {
                   e.preventDefault();
                   e.stopPropagation();
                   const moved = e.dataTransfer.getData("feature") as FeatureKey;
-                  if (!moved || moved === key) return;
+                  if (!moved || moved === key || moved === macLock.key) return;
                   const rest = favorites.filter((k) => k !== moved);
                   rest.splice(rest.indexOf(key), 0, moved);
                   setFavorites(rest);
@@ -553,7 +600,7 @@ function App() {
               {features
                 .filter(
                   (f) =>
-                    !["home", "departments", "discover", "settings"].includes(f.key) &&
+                    !["home", "departments", "academy", "discover", "settings", "appLock"].includes(f.key) &&
                     isEnabled(f.key) &&
                     !favorites.includes(f.key),
                 )
@@ -574,8 +621,8 @@ function App() {
             className={"channel-toggle" + (isBeta ? " beta" : "")}
             title={
               isBeta
-                ? "当前为测试版（已开启当下焦点、日程），点击切回正式版"
-                : "当前为正式版，点击切换至测试版体验实验功能（当下焦点、日程）"
+                ? "当前为测试版（已开启当下焦点、书摘金句等实验功能），点击切回正式版"
+                : "当前为正式版，点击切换至测试版体验实验功能（当下焦点、书摘金句等）"
             }
             onClick={() => setChannel(isBeta ? "stable" : "beta")}
           >
@@ -802,7 +849,12 @@ function App() {
             <button onClick={() => setError("")}>关闭</button>
           </div>
         )}
-        {practiceNotice && <PomodoroNotice onDismiss={() => setPracticeNotice(false)} />}
+        {timerNotice}
+        {isBeta && hasMacAppLock() && (
+          <React.Suspense fallback={null}>
+            <MacAppLockHost navigate={navigate} />
+          </React.Suspense>
+        )}
         <FloatingTimer />
         <nav className="mobile-dock">
           {(["home", "departments", "discover", "settings"] as const).map(

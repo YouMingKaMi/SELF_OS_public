@@ -5,6 +5,8 @@ import { commandBatchSchema, type CommandBatch } from "../../packages/contracts/
 import { recoveryRequestSchema, type RecoveryRequest } from "../../packages/contracts/recovery.ts";
 import { purgeTrashRequestSchema, type PurgeTrashRequest } from "../../packages/contracts/trash.ts";
 import { hasTreasurySyncJsonTypes, treasurySyncRequestSchema, type TreasurySyncRequest } from "../../packages/contracts/treasury-sync.ts";
+import { authenticateGrant, connectionStatus, changeConnection, type Grant } from "./treasury-connections.ts";
+import { connectionsPath, connectionActionSchema, validConnectionAction, type ConnectionAction } from "../../packages/contracts/treasury-connections.ts";
 import { syncTreasuryBalances } from "./treasury-sync.ts";
 import {
   hasWeChatPayStatusJsonTypes, weChatPayStatusReportSchema, type WeChatPayStatusReport,
@@ -108,12 +110,13 @@ const deviceHeader = {
 /** Rules report failures as `CODE` or `CODE:field`; anything else is a server fault. */
 function clientError(error: unknown) {
   const code = error instanceof Error ? error.message : "";
+  if (code === "COLLECTOR_SCOPE") return { status: 403, code };
   if (!/^[A-Z][A-Z_]+(:\w+)?$/.test(code)) return null;
   return {
     status: [
       "OPERATION_REUSED", "NOT_FOUND", "ENTITY_TYPE_COLLISION", "DATASET_MISMATCH",
       "GENERATION_MISMATCH", "CURSOR_AHEAD", "SNAPSHOT_EXPIRED", "SNAPSHOT_BUSY",
-      "SYNC_UPGRADE_REQUIRED", "STALE_SYNC_PLAN", "STALE_TREASURY_SNAPSHOT",
+      "SYNC_UPGRADE_REQUIRED", "STALE_SYNC_PLAN", "STALE_TREASURY_SNAPSHOT", "EXCHANGE_IDENTITY_MISMATCH", "EXPLICIT_WALLET_REQUIRED", "COLLECTOR_PAUSED", "LEGACY_COLLECTOR", "COLLECTOR_DISCONNECTED",
       "AMBIGUOUS_WALLET", "AMBIGUOUS_ASSET", "WALLET_NOT_FOUND", "WALLET_CATEGORY_MISMATCH", "ASSET_QUOTE_MISMATCH",
     ].includes(code) ? 409 : 400,
     code,
@@ -148,6 +151,7 @@ export function buildApp(
     ajv: { customOptions: { removeAdditional: false } },
   });
   const hub = options.hub ?? new ChangeHub();
+  const grants = new WeakMap<object, Grant>();
   const callers = new WeakMap<object, Caller>();
   const pairingByAddress = new Limiter(10, 15 * 60_000);
   const pairingOverall = new Limiter(60, 60 * 60_000);
@@ -172,7 +176,16 @@ export function buildApp(
     const cookie = bearer ? undefined : cookieOf(req.headers.cookie);
     if (cookie && forged(req)) return reply.code(403).send({ error: "FORBIDDEN" });
     const device = req.headers["x-device-id"];
-    const caller = await authenticate({
+    let parent: Caller | undefined;
+    if (bearer?.startsWith("tc1.")) {
+      if (req.method !== "POST" || ![connectionsPath, "/v1/treasury/sync-balances"].includes(req.routeOptions.url ?? ""))
+        return reply.code(403).send({ error: "COLLECTOR_SCOPE" });
+      const verified = options.identity && await authenticateGrant(bearer, sync, options.identity);
+      if (!verified) return reply.code(401).send({ error: "UNAUTHORIZED" });
+      parent = verified.caller;
+      grants.set(req, verified.grant);
+    }
+    const caller = parent ?? await authenticate({
       bearer,
       cookie,
       deviceHeader: typeof device === "string" ? device : undefined,
@@ -215,6 +228,18 @@ export function buildApp(
       return receipt;
     },
   );
+  app.get("/v1/treasury/connections", async req => connectionStatus(sync, caller(req), options.identity));
+  app.post<{ Body: ConnectionAction }>("/v1/treasury/connections", {
+    schema: { body: connectionActionSchema },
+    async preValidation(req) {
+      if (!validConnectionAction(req.body)) throw Error("INVALID_REQUEST");
+    },
+  }, async req => {
+    const user = caller(req);
+    const result = await changeConnection(sync, user, req.body, grants.get(req));
+    if (result.revision) hub.publish(user.owner, result.revision);
+    return result;
+  });
   app.post<{ Body: TreasurySyncRequest }>(
     "/v1/treasury/sync-balances",
     {
@@ -225,7 +250,8 @@ export function buildApp(
     },
     async (req) => {
       const identity = caller(req);
-      const result = await syncTreasuryBalances(sync, identity, req.body, options.quotes);
+      if (req.body.connection && !options.identity) throw Error("PAIRING_REQUIRED");
+      const result = await syncTreasuryBalances(sync, identity, req.body, options.quotes, grants.get(req));
       if (result.revision) hub.publish(identity.owner, result.revision);
       return result;
     },

@@ -1,11 +1,11 @@
 import { loadEntities, observeEntities, type AnyEntity } from "../data/entities.ts";
-import { activePracticeSession, controlSession, pomodoroAlarmEnabled, practiceTimerMode, startPracticeSession, subscribePracticeTimerMode, type PracticeTarget } from "../data/practice-sessions.ts";
-import { isPomodoro, pomodoroDeadline, pomodoroSeconds } from "../../../../modules/practice/index.ts";
+import { activePracticeSession, controlSession, pomodoroAlarmEnabled, pomodoroPauseExpiredEvent, practiceTimerMode, startPracticeSession, subscribePracticeTimerMode, type PracticeTarget } from "../data/practice-sessions.ts";
+import { isPomodoro, pomodoroDeadline, pomodoroPauseDeadline, pomodoroSeconds } from "../../../../modules/practice/index.ts";
 import { duration, pomodoroNoticeText } from "./PracticeTimer.tsx";
 import { getReleaseChannel, subscribeReleaseChannel } from "../data/release-channel.ts";
 
-type Feedback = { kind: "started" | "paused" | "resumed" | "bound" | "blocked" | "completed"; text: string };
-type NativeDeadline = { sessionID: string; deadline: number; sound: boolean };
+type Feedback = { kind: "started" | "paused" | "resumed" | "bound" | "blocked" | "completed" | "pauseLimitExpired"; text: string };
+type NativeDeadline = { sessionID: string; deadline: number; sound: boolean; pauseLimit?: boolean };
 type NativeMessage = string | Feedback | { kind: "completed"; sound: boolean }
   | { kind: "pomodoroSchedule"; alarm: NativeDeadline | null } | ({ kind: "pomodoroExpired" } & NativeDeadline);
 type ShortcutTarget = Omit<PracticeTarget, "focusId">;
@@ -69,6 +69,7 @@ export function observePracticeShortcutBinding(notify: () => void) {
 }
 
 const pomodoroCompleted = { kind: "completed", text: pomodoroNoticeText } as const;
+const pauseLimitExpired = { kind: "pauseLimitExpired", text: "番茄钟暂停超时 · 专注时间已保留" } as const;
 
 export function notifyPomodoroCompleted(session: AnyEntity, deadline: number) {
   const native = handler();
@@ -87,14 +88,22 @@ const activeSessions = async () => (await loadEntities("session")).filter(active
 export function installMacPracticeShortcut() {
   const native = handler();
   if (!native) return;
+  const supportsPauseDeadline = () => document.documentElement.dataset.pomodoroPauseScheduler === "native";
+  const notifyPauseExpired = () => {
+    if (supportsPauseDeadline()) native.postMessage(pauseLimitExpired);
+  };
+  window.addEventListener(pomodoroPauseExpiredEvent, notifyPauseExpired);
   let latest: AnyEntity[] = [];
   const publishDeadline = () => {
     if (document.documentElement.dataset.pomodoroScheduler !== "native") return;
     let alarm: NativeDeadline | null = null;
     for (const session of latest) {
-      const deadline = pomodoroDeadline(session);
+      const pauseDeadline = supportsPauseDeadline() ? pomodoroPauseDeadline(session) : undefined;
+      const deadline = pauseDeadline ?? pomodoroDeadline(session);
       if (deadline !== undefined && (!alarm || deadline < alarm.deadline)) {
-        alarm = { sessionID: session.id, deadline, sound: pomodoroAlarmEnabled() };
+        alarm = pauseDeadline === undefined
+          ? { sessionID: session.id, deadline, sound: pomodoroAlarmEnabled() }
+          : { sessionID: session.id, deadline, sound: false, pauseLimit: true };
       }
     }
     native.postMessage({ kind: "pomodoroSchedule", alarm });
@@ -128,6 +137,7 @@ export function installMacPracticeShortcut() {
         const action = current.data.status === "running" ? "pause" : "resume";
         const result = await controlSession(current, action);
         if (!result) return { kind: "blocked", text: "计时状态已更新，请重试" };
+        if (result.pauseExpired) return pauseLimitExpired;
         if (result.status === "finished") {
           const deadline = pomodoroDeadline(current);
           if (deadline !== undefined) notifyPomodoroCompleted(current, deadline);
@@ -181,6 +191,7 @@ export function installMacPracticeShortcut() {
   return () => {
     unsubscribe();
     unsubscribeMode();
+    window.removeEventListener(pomodoroPauseExpiredEvent, notifyPauseExpired);
     delete window.__selfOSPracticeShortcut;
   };
 }

@@ -21,6 +21,28 @@ public enum TimeMath {
     return start.addingTimeInterval((remaining * 1000).rounded() / 1000)
   }
 
+  /// First millisecond over the shared pause budget, reconstructed from the focus segments.
+  public static func pomodoroPauseDeadline(_ session: Record) -> Date? {
+    guard isPomodoro(session), session.text("pomodoroPauseLimit") == "enabled",
+      session.text("status") == "paused" else { return nil }
+    var lastEnd: Date?
+    var pausedMs = 0.0
+    for segment in session.data["segments"]?.strings ?? [] {
+      let parts = segment.split(separator: "/", omittingEmptySubsequences: false)
+      guard parts.count == 2, let start = instant(String(parts[0])),
+        let end = instant(String(parts[1])), end >= start else { continue }
+      if let lastEnd { pausedMs += max(0, (start.timeIntervalSince(lastEnd) * 1000).rounded()) }
+      lastEnd = max(lastEnd ?? end, end)
+    }
+    guard let pausedAt = lastEnd ?? instant(session.text("startedAt")) else { return nil }
+    let expiryMs = (pausedAt.timeIntervalSince1970 * 1000).rounded() + max(0, 300_001 - pausedMs)
+    return Date(timeIntervalSince1970: expiryMs / 1000)
+  }
+
+  public static func nextPomodoroDeadline(_ session: Record) -> Date? {
+    pomodoroDeadline(session) ?? pomodoroPauseDeadline(session)
+  }
+
   private static func recordedSeconds(_ session: Record) -> Double {
     let elapsed = session.number("elapsedSeconds")
     return elapsed.isFinite ? max(0, elapsed) : 0

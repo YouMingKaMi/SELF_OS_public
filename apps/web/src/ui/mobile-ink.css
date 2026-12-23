@@ -7,7 +7,7 @@
  * under `apps/web/src/features/mobile/`; desktop (> 760px) stays 100% untouched.
  */
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   /* ───────────── OLED Ink Dark Palette (default) ───────────── */
   :root:not([data-theme="light"]) {
     --bg: #000000;
@@ -87,6 +87,8 @@
     bottom: calc(82px + var(--inset-bottom));
     left: 16px;
     right: 16px;
+    max-width: none;
+    transform: none;
     border: 0;
     border-radius: 16px;
     background: var(--surface-2);

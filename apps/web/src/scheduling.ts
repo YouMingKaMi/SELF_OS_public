@@ -4,6 +4,10 @@ import {
   overlaps,
   validDay,
 } from "../../../modules/tasks/index.ts";
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
 export function localDay(date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Shanghai",
@@ -11,6 +15,39 @@ export function localDay(date = new Date()) {
     month: "2-digit",
     day: "2-digit",
   }).format(date);
+}
+export function deadlineCountdown(
+  task: Pick<Task, "status" | "schedule">,
+  now = Date.now(),
+): string | null {
+  if (task.status !== "pending" || task.schedule.kind !== "deadline") {
+    return null;
+  }
+  const dueDate = task.schedule.date;
+  if (!validDay(dueDate)) return null;
+  const today = new Date(now + SHANGHAI_OFFSET_MS).toISOString().slice(0, 10);
+  if (dueDate < today) return null;
+  if (dueDate > today) {
+    const days = Math.round(
+      (Date.parse(dueDate + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) /
+        DAY_MS,
+    );
+    return days > 0 ? `还剩 ${days} 天` : null;
+  }
+  const nextMidnight = Date.parse(today + "T00:00:00+08:00") + DAY_MS;
+  const hours = Math.floor((nextMidnight - now) / HOUR_MS);
+  return hours >= 1 ? `还剩 ${hours} 小时` : "不足 1 小时";
+}
+export function hasTodayDeadline(
+  tasks: ReadonlyArray<Pick<Task, "status" | "schedule">>,
+  todayDay: string,
+): boolean {
+  return tasks.some(
+    (t) =>
+      t.status === "pending" &&
+      t.schedule.kind === "deadline" &&
+      t.schedule.date === todayDay,
+  );
 }
 export function sameSchedule(a?: Schedule, b?: Schedule) {
   return (

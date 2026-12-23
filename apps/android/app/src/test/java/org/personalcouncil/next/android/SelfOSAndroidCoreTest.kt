@@ -266,4 +266,51 @@ class SelfOSAndroidCoreTest {
         assertNotNull(newStore.finish(fresh))
         newStore.abort(fresh)
     }
+
+    @Test
+    fun webViewInsetsComputeOverlapWithoutDoubleShrinkAndZeroBottomInsetBehindIme() {
+        // Edge-to-edge phone with keyboard closed: full height + preserve bottom system bar inset.
+        assertEquals(
+            WebViewImeLayout(bottomInsetPx = 0, cssBottomInsetPx = 60),
+            SelfOSWebViewInsets.compute(windowHeight = 2400, viewBottom = 2400, systemBarBottom = 60, imeBottom = 0),
+        )
+        // Edge-to-edge phone with docked keyboard open: lift WebView by 900px and zero bottom CSS inset.
+        assertEquals(
+            WebViewImeLayout(bottomInsetPx = 900, cssBottomInsetPx = 0),
+            SelfOSWebViewInsets.compute(windowHeight = 2400, viewBottom = 2400, systemBarBottom = 60, imeBottom = 900),
+        )
+        // Legacy adjustResize already resized root above keyboard: overlap is 0 (no double-shrink) and IME covers nav bar.
+        assertEquals(
+            WebViewImeLayout(bottomInsetPx = 0, cssBottomInsetPx = 0),
+            SelfOSWebViewInsets.compute(windowHeight = 2400, viewBottom = 1500, systemBarBottom = 60, imeBottom = 900),
+        )
+        // Partial overlap when window is partially shrunk: only deduct the remaining overlap.
+        assertEquals(
+            WebViewImeLayout(bottomInsetPx = 200, cssBottomInsetPx = 0),
+            SelfOSWebViewInsets.compute(windowHeight = 2400, viewBottom = 1700, systemBarBottom = 60, imeBottom = 900),
+        )
+        // Negative / malformed inputs clamp safely to 0.
+        assertEquals(
+            WebViewImeLayout(bottomInsetPx = 0, cssBottomInsetPx = 0),
+            SelfOSWebViewInsets.compute(windowHeight = 2400, viewBottom = 2400, systemBarBottom = -10, imeBottom = -5),
+        )
+    }
+
+    @Test
+    fun filePickerRelaxesStrictMimeOnlyForMarkdownAndJsonWhileKeepingImageFilters() {
+        assertEquals(
+            emptyList<String>(),
+            SelfOSFilePicker.resolveMimeTypes(listOf(".md,.markdown")) { "text/markdown" },
+        )
+        assertEquals(
+            emptyList<String>(),
+            SelfOSFilePicker.resolveMimeTypes(listOf(".json,application/json")) { "application/json" },
+        )
+        assertEquals(
+            listOf("image/png", "image/jpeg"),
+            SelfOSFilePicker.resolveMimeTypes(listOf(".png, image/jpeg, bad/type/extra")) { ext ->
+                if (ext == "png") "image/png" else null
+            },
+        )
+    }
 }

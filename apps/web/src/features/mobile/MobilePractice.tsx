@@ -28,6 +28,7 @@ import {
 } from "../../data/entities.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import {
+  useCurrentPeriod,
   num,
   perform,
   str,
@@ -239,8 +240,8 @@ export function MobilePractice({
   );
   const [problemDraft, setProblemDraft] = useState("");
 
-  // Honour eventRequest?.id once the requested event exists in the store
-  const consumedReqRef = useRef<{ id: string } | undefined>(undefined);
+  // Honour eventRequest?.id once per mounted route once the requested event exists in the store
+  const consumedReqRef = useRef<string | undefined>(undefined);
   const requestedEvent = eventRequest?.id
     ? entities.find(
         (e) => e.type === "practiceEvent" && e.id === eventRequest.id,
@@ -249,15 +250,15 @@ export function MobilePractice({
 
   useEffect(() => {
     if (!eventRequest || !requestedEvent) return;
-    if (consumedReqRef.current === eventRequest) return;
-    consumedReqRef.current = eventRequest;
+    if (consumedReqRef.current === eventRequest.id) return;
+    consumedReqRef.current = eventRequest.id;
     setOverview(false);
     setDomainId(str(requestedEvent, "domainId"));
     setActivityId(str(requestedEvent, "activityId"));
     setTab("events");
     setDetailProblemId(null);
     setDetailEventId(requestedEvent.id);
-  }, [eventRequest, requestedEvent, setDomainId]);
+  }, [eventRequest?.id, requestedEvent, setDomainId]);
 
   const allActivities = useMemo(
     () =>
@@ -871,7 +872,9 @@ export function MobilePractice({
                             ? "已取消"
                             : s.data.manual
                               ? "补录时长"
-                              : "计时记录"}
+                              : s.data.pomodoroPauseLimit === "expired"
+                                ? "番茄钟暂停超时"
+                                : "计时记录"}
                         </span>
                       </span>
                       <span className="mp-session-val">
@@ -2216,7 +2219,9 @@ export function MobilePractice({
                                       ? "正在计时"
                                       : s.data.status === "paused"
                                         ? "已暂停"
-                                        : "计时记录"}
+                                        : s.data.pomodoroPauseLimit === "expired"
+                                          ? "番茄钟暂停超时"
+                                          : "计时记录"}
                               </span>
                             </span>
                             <span className="mp-session-val">
@@ -3200,7 +3205,7 @@ function MobilePomodoroCard({
   domainNames: Map<string, string>;
   showStreaks: boolean;
 }) {
-  const [selectedDay, setSelectedDay] = useState(todayIso);
+  const [selectedDay, setSelectedDay] = useCurrentPeriod(todayIso);
   const [limit, setLimit] = useState(6);
 
   const todayCount = summary.dailyCounts[todayIso] ?? 0;
@@ -3528,7 +3533,7 @@ function MobileOverviewCards({
   const showTime = mode === "time";
   const showPomodoro = mode === "pomodoro";
 
-  const [selectedHeatDay, setSelectedHeatDay] = useState(todayIso);
+  const [selectedHeatDay, setSelectedHeatDay] = useCurrentPeriod(todayIso);
   const heatWeeks = 18;
   const heatCells = useMemo(() => buildPomodoroHeatGrid(todayIso, heatWeeks), [todayIso]);
   const heatMonths = useMemo(() => buildHeatMonthTicks(heatCells, todayIso), [heatCells, todayIso]);

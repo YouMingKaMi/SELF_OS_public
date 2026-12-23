@@ -3,6 +3,8 @@ export type { DailyCostInput, Rational, UsageKind } from "./domain/cost.ts";
 export { validateFinance } from "./domain/validate.ts";
 export {
   dayCount,
+  isInMonth,
+  resolveRootCategoryId,
   add,
   round,
   net,

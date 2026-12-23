@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { intervalsFor, pomodoroDeadline, sessionElapsedSeconds, timeSummary } from "../index.ts";
+import { readFileSync } from "node:fs";
+import { intervalsFor, pomodoroDeadline, pomodoroPauseDeadline, pomodoroSummary, sessionElapsedSeconds, timeSummary } from "../index.ts";
 const session = (
   id: string,
   segments: string[],
@@ -79,3 +80,19 @@ test("pomodoro deadline caps both totals and timeline and excludes paused gaps",
   assert.equal(pomodoroDeadline(paused), undefined);
   assert.equal(sessionElapsedSeconds(paused, now), 300);
 });
+
+const pauseVectors: {
+  name: string;
+  data: Record<string, unknown>;
+  deadline?: string;
+  timeSeconds: number;
+}[] = JSON.parse(readFileSync(new URL("../../../fixtures/pomodoro-pause-vectors.json", import.meta.url), "utf8"));
+for (const vector of pauseVectors) {
+  test(vector.name, () => {
+    const session = { id: "pomodoro", data: vector.data };
+    const now = Date.parse("2026-12-05T13:00:00Z");
+    assert.equal(pomodoroPauseDeadline(session), vector.deadline && Date.parse(vector.deadline));
+    assert.equal(timeSummary([session], now).totalSeconds, vector.timeSeconds);
+    assert.equal(pomodoroSummary([session], now).totalCompleted, 0);
+  });
+}

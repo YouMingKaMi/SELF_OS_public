@@ -178,7 +178,7 @@ function toAchievement(entity: AnyEntity): Achievement {
     id: entity.id,
     entity,
     scope: entity.data.scope === "annual" ? "annual" : "lifetime",
-    year: str(entity, "year", "2026"),
+    year: str(entity, "year").trim() || today().slice(0, 4),
     category: str(entity, "category", ""),
     title: str(entity, "title"),
     description: str(entity, "description"),
@@ -210,7 +210,7 @@ function toPayload(item: Omit<Achievement, "entity">): EntityData<"achievement">
     title: item.title,
     description: item.description,
     scope: item.scope,
-    ...(item.scope === "annual" ? { year: item.year || "2026" } : {}),
+    ...(item.scope === "annual" ? { year: item.year || today().slice(0, 4) } : {}),
     category: item.category,
     icon: item.icon,
     prevIds: item.prevIds,
@@ -301,7 +301,7 @@ export function AchievementCard({
   const ready = Boolean(resolved?.readyToClaim && !item.completed);
   const tagText =
     item.scope === "annual"
-      ? `${item.year || "2026"} 年度`
+      ? `${item.year || today().slice(0, 4)} 年度`
       : item.category || "人生";
 
   return (
@@ -596,6 +596,7 @@ export function Achievements() {
     [items],
   );
 
+  const businessDay = today();
   const progressContext: FocusProgressContext = useMemo(
     () => ({
       now: Date.now(),
@@ -605,7 +606,7 @@ export function Achievements() {
       sessions,
       focuses,
     }),
-    [habits, habitRules, habitLogs, sessions, focuses],
+    [habits, habitRules, habitLogs, sessions, focuses, businessDay],
   );
 
   const resolvedById = useMemo(() => {
@@ -654,6 +655,16 @@ export function Achievements() {
     () => filteredItems.filter((i) => i.scope === "annual"),
     [filteredItems],
   );
+
+  const annualByYear = useMemo(() => {
+    const groups = new Map<string, Achievement[]>();
+    for (const item of annualItems) {
+      const group = groups.get(item.year) ?? [];
+      group.push(item);
+      groups.set(item.year, group);
+    }
+    return [...groups].sort(([a], [b]) => b.localeCompare(a));
+  }, [annualItems]);
 
   const { trees, unlinked } = useMemo(
     () => buildConnectedTrees(filteredItems),
@@ -1050,20 +1061,20 @@ export function Achievements() {
             </section>
           )}
 
-          {annualItems.length > 0 && (
-            <section className="ach-group-section">
+          {annualByYear.map(([year, group]) => (
+            <section key={year} className="ach-group-section">
               <div className="ach-group-head">
                 <div className="ach-group-head-left">
-                  <h2>2026 年度成就</h2>
+                  <h2>{year} 年度成就</h2>
                   <small>
-                    今年想要完成的阶段目标清单 ·{" "}
-                    {annualItems.filter((i) => i.completed).length} /{" "}
-                    {annualItems.length} 已完成
+                    阶段目标清单 ·{" "}
+                    {group.filter((i) => i.completed).length} /{" "}
+                    {group.length} 已完成
                   </small>
                 </div>
               </div>
               <div className="ach-cards-grid">
-                {annualItems.map((item) => (
+                {group.map((item) => (
                   <AchievementCard
                     key={item.id}
                     item={item}
@@ -1074,7 +1085,7 @@ export function Achievements() {
                 ))}
               </div>
             </section>
-          )}
+          ))}
         </div>
       )}
 
@@ -1665,7 +1676,7 @@ function AchievementDetailModal({
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <span className="pill">
                 {item.scope === "annual"
-                  ? `${item.year || "2026"} 年度成就`
+                  ? `${item.year || today().slice(0, 4)} 年度成就`
                   : "人生成就"}
               </span>
               {item.category && <span className="pill">{item.category}</span>}
@@ -1885,7 +1896,7 @@ function AchievementEditorModal({
   const [scope, setScope] = useState<AchievementScope>(
     initial?.scope ?? "lifetime",
   );
-  const [year, setYear] = useState(initial?.year ?? "2026");
+  const [year, setYear] = useState(initial?.year ?? today().slice(0, 4));
   const [category, setCategory] = useState(
     initial?.category ?? categories[0] ?? "",
   );
@@ -1903,7 +1914,8 @@ function AchievementEditorModal({
   const [hasTarget, setHasTarget] = useState((initial?.target ?? 1) > 1);
   const [current, setCurrent] = useState(initial?.current ?? 0);
   const [target, setTarget] = useState(
-    (initial?.target ?? 1) > 1 ? initial!.target! : 10,
+    (initial?.target ?? 1) > 1 || (initial?.target === 1 && autoSource !== "manual")
+      ? initial!.target! : 10,
   );
   const [unit, setUnit] = useState(initial?.unit ?? "次");
   const [prevIds, setPrevIds] = useState<string[]>(initial?.prevIds ?? []);
@@ -1961,7 +1973,7 @@ function AchievementEditorModal({
                   : 1;
             const finalCurrent =
               autoSource !== "manual"
-                ? 0
+                ? initial?.current ?? 0
                 : hasTarget
                   ? Math.max(0, Number(current) || 0)
                   : initial?.completed
@@ -1970,7 +1982,7 @@ function AchievementEditorModal({
             onSave({
               id,
               scope,
-              year: scope === "annual" ? year.trim() || "2026" : "2026",
+              year: scope === "annual" ? year.trim() || today().slice(0, 4) : "",
               category: category.trim(),
               title: title.trim(),
               description: description.trim(),
@@ -2040,7 +2052,7 @@ function AchievementEditorModal({
               <span>所属年份</span>
               <input
                 value={year}
-                placeholder="2026"
+                placeholder={today().slice(0, 4)}
                 onChange={(e) => setYear(e.target.value)}
               />
             </label>

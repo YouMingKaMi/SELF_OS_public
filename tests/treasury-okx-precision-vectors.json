@@ -1,0 +1,251 @@
+[
+  {
+    "name": "BTC credited OKX yield flags the positive 2-sat boundary",
+    "asset": {
+      "kind": "crypto",
+      "symbol": "BTC",
+      "costBasisAt": "2026-11-01T00:00:00Z",
+      "costBasisQuantity": "1",
+      "costBasisAmount": "11"
+    },
+    "actual": {
+      "wallet": "1.10000002"
+    },
+    "live": null,
+    "entries": [
+      {
+        "id": "earn",
+        "at": "2026-11-01T01:00:00Z",
+        "quantity": "0",
+        "costKind": "yield",
+        "costQuantity": "0.1",
+        "costAmount": "0",
+        "costSourceId": "okx:earn:demo:BTC:1793494800000"
+      }
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1.1",
+      "totalCost": "11",
+      "averageCost": "10",
+      "actualQuantity": "1.10000002",
+      "unreconciledDelta": "0.00000002",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {
+          "id": "asset",
+          "at": "2026-11-01T00:00:00Z",
+          "kind": "basis",
+          "averageCost": "11"
+        },
+        {
+          "id": "earn",
+          "at": "2026-11-01T01:00:00Z",
+          "kind": "yield",
+          "averageCost": "10"
+        }
+      ]
+    }
+  },
+  {
+    "name": "BTC credited OKX yield flags the negative 2-sat boundary",
+    "asset": {
+      "kind": "crypto",
+      "symbol": "BTC",
+      "costBasisAt": "2026-11-01T00:00:00Z",
+      "costBasisQuantity": "1",
+      "costBasisAmount": "11"
+    },
+    "actual": {
+      "wallet": "1.09999998"
+    },
+    "live": null,
+    "entries": [
+      {
+        "id": "earn",
+        "at": "2026-11-01T01:00:00Z",
+        "quantity": "0",
+        "costKind": "yield",
+        "costQuantity": "0.1",
+        "costAmount": "0",
+        "costSourceId": "okx:earn:demo:BTC:1793494800000"
+      }
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1.1",
+      "totalCost": "11",
+      "averageCost": "10",
+      "actualQuantity": "1.09999998",
+      "unreconciledDelta": "-0.00000002",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {
+          "id": "asset",
+          "at": "2026-11-01T00:00:00Z",
+          "kind": "basis",
+          "averageCost": "11"
+        },
+        {
+          "id": "earn",
+          "at": "2026-11-01T01:00:00Z",
+          "kind": "yield",
+          "averageCost": "10"
+        }
+      ]
+    }
+  },
+  {
+    "name": "BTC still flags a discrepancy outside 2 sats",
+    "asset": {
+      "kind": "crypto",
+      "symbol": "BTC",
+      "costBasisAt": "2026-11-01T00:00:00Z",
+      "costBasisQuantity": "1",
+      "costBasisAmount": "11"
+    },
+    "actual": {
+      "wallet": "1.100000020001"
+    },
+    "live": null,
+    "entries": [
+      {
+        "id": "earn",
+        "at": "2026-11-01T01:00:00Z",
+        "quantity": "0",
+        "costKind": "yield",
+        "costQuantity": "0.1",
+        "costAmount": "0",
+        "costSourceId": "okx:earn:demo:BTC:1793494800000"
+      }
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1.1",
+      "totalCost": "11",
+      "averageCost": "10",
+      "actualQuantity": "1.100000020001",
+      "unreconciledDelta": "0.000000020001",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {
+          "id": "asset",
+          "at": "2026-11-01T00:00:00Z",
+          "kind": "basis",
+          "averageCost": "11"
+        },
+        {
+          "id": "earn",
+          "at": "2026-11-01T01:00:00Z",
+          "kind": "yield",
+          "averageCost": "10"
+        }
+      ]
+    }
+  },
+  {
+    "name": "BTC without a credited yield stays strict",
+    "asset": {
+      "kind": "crypto",
+      "symbol": "BTC",
+      "costBasisAt": "2026-11-01T00:00:00Z",
+      "costBasisQuantity": "1",
+      "costBasisAmount": "11"
+    },
+    "actual": {
+      "wallet": "1.000000000011"
+    },
+    "live": null,
+    "entries": [
+      {
+        "id": "earn",
+        "at": "2026-10-31T23:00:00Z",
+        "quantity": "0",
+        "costKind": "yield",
+        "costQuantity": "0.1",
+        "costAmount": "0",
+        "costSourceId": "okx:earn:demo:BTC:1793487600000"
+      }
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1",
+      "totalCost": "11",
+      "averageCost": "11",
+      "actualQuantity": "1.000000000011",
+      "unreconciledDelta": "0.000000000011",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {
+          "id": "asset",
+          "at": "2026-11-01T00:00:00Z",
+          "kind": "basis",
+          "averageCost": "11"
+        }
+      ]
+    }
+  },
+  {
+    "name": "ETH credited OKX yield flags the positive 2e-8 boundary",
+    "asset": {
+      "kind": "crypto",
+      "symbol": "ETH",
+      "costBasisAt": "2026-11-01T00:00:00Z",
+      "costBasisQuantity": "1",
+      "costBasisAmount": "11"
+    },
+    "actual": {
+      "wallet": "1.10000002"
+    },
+    "live": null,
+    "entries": [
+      {
+        "id": "earn",
+        "at": "2026-11-01T01:00:00Z",
+        "quantity": "0",
+        "costKind": "yield",
+        "costQuantity": "0.1",
+        "costAmount": "0",
+        "costSourceId": "okx:earn:demo:ETH:1793494800000"
+      }
+    ],
+    "expected": {
+      "currency": "USD",
+      "hasCost": true,
+      "coveredQuantity": "1.1",
+      "totalCost": "11",
+      "averageCost": "10",
+      "actualQuantity": "1.10000002",
+      "unreconciledDelta": "0.00000002",
+      "status": "unreconciled",
+      "unrealizedPnl": null,
+      "unrealizedReturnPct": null,
+      "points": [
+        {
+          "id": "asset",
+          "at": "2026-11-01T00:00:00Z",
+          "kind": "basis",
+          "averageCost": "11"
+        },
+        {
+          "id": "earn",
+          "at": "2026-11-01T01:00:00Z",
+          "kind": "yield",
+          "averageCost": "10"
+        }
+      ]
+    }
+  }
+]

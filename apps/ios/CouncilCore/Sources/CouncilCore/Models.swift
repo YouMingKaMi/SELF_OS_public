@@ -100,6 +100,13 @@ public enum BusinessDate {
     return f.string(from: date)
   }
 
+  /// Only advance a selection that was following the previous business day or month.
+  public static func following(_ selection: String, from previous: String, to current: String) -> String {
+    if selection == previous { return current }
+    if selection == String(previous.prefix(7)) { return String(current.prefix(7)) }
+    return selection
+  }
+
   /// The next business day begins at this instant, independent of the device's display time zone.
   public static func nextMidnight(after date: Date) -> Date? {
     CalendarDays.calendar.dateInterval(of: .day, for: date)?.end

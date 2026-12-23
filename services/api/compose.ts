@@ -1,4 +1,5 @@
-import type { Rules } from "../../modules/kernel/index.ts";
+import { guardedParents, referenceFields } from "../../packages/contracts/trash-order.ts";
+import type { Reader, Rules } from "../../modules/kernel/index.ts";
 import {
   IdentityService,
   PostgresIdentityStore,
@@ -8,7 +9,7 @@ import {
   createPool,
   migrate,
 } from "../../modules/kernel/server.ts";
-import { schema, type EntityType } from "../../packages/contracts/entities.ts";
+import { schema, type AnyEntity, type EntityType } from "../../packages/contracts/entities.ts";
 import { calendarRules } from "../../modules/calendar/index.ts";
 import { LunarMonth } from "lunar-typescript";
 import { rules as documents } from "../../modules/documents/index.ts";
@@ -54,6 +55,19 @@ export function composeRules(): Rules {
         throw new Error(`${module} may not attach rules to ${type}`);
       Object.assign(all, { [type]: rules[type] });
     }
+  for (const target of guardedParents) {
+    const incoming = referenceFields.filter((ref) => ref.target === target);
+    const existing = all[target]?.checkDelete;
+    const guard: Rules[typeof target] = {
+      async checkDelete(row: AnyEntity, reader: Reader) {
+        await existing?.(row as never, reader);
+        for (const { source, field } of incoming)
+          if (await reader.count(source, { eq: { [field]: row.id } }))
+            throw new Error("REFERENCED_BY_LIVE_RECORD:" + source);
+      },
+    };
+    Object.assign(all, { [target]: { ...all[target], ...guard } });
+  }
   return all;
 }
 

@@ -1,6 +1,6 @@
 /**
  * Treasury valuation, replayed once in time order.
- * Plain wallets (人民币, 外部投资) carry one balance each. Exchange and brokerage wallets carry
+ * Plain wallets (人民币, 外部投资) carry one balance each. Exchange, brokerage and bank accounts carry
  * holdings per asset: an entry with `assetId` sets or moves that asset's quantity in that wallet.
  * An asset's total is the sum over wallets; its CNY price is the live quote, else the last price
  * recorded on an entry, else the asset's manual price.
@@ -93,6 +93,7 @@ export type TreasuryReport = {
   entryChanges: Record<string, EntryChange>;
   /** CNY cents of everything with a known value. */
   total: bigint;
+  known: number;
   unknown: number;
   points: TreasuryPoint[];
   history: { at: string; value: bigint | null }[];
@@ -137,6 +138,7 @@ export function treasury(input: {
   const recorded = new Map<string, bigint>();
   for (const a of assets) {
     held.set(a.id, new Map());
+    if (a.data.kind === "fiat" && a.data.currency === "CNY") recorded.set(a.id, SCALE * SCALE);
     const manual = parseDecimal(text(a, "manualPrice"));
     if (manual !== null) manualPrices.set(a.id, manual * SCALE);
   }
@@ -144,7 +146,7 @@ export function treasury(input: {
   const selection = input.historyOf;
   const selectedPlain = (id: string) => !selection || selection.wallets.has(id);
   const selectedAsset = (id: string) => !selection || selection.assets.has(id);
-  const recordedPrice = (id: string) => recorded.get(id) ?? (selection ? undefined : manualPrices.get(id));
+  const recordedPrice = (id: string) => recorded.get(id);
   const plainValue = ({ quantity, price, rate }: Plain): bigint | null =>
     quantity === null || price === null || rate === null ? null : quantity * price * rate;
   const assetValue = (quantity: bigint | undefined, price: bigint | undefined): bigint | null => {
@@ -161,7 +163,7 @@ export function treasury(input: {
     projection.known += increment;
     projection.unknown -= increment;
   };
-  const until = input.until === undefined ? Infinity : Date.parse(input.until);
+  const until = input.until || input.now ? Date.parse(input.until ?? input.now!) : Infinity;
   const before = input.before ?? Infinity;
   // Resolve repeated snapshots before filtering so an old entry cannot survive its tombstone.
   const entries = new Map<string, Row>();
@@ -184,7 +186,8 @@ export function treasury(input: {
       .filter((p) => !p.deleted && held.has(text(p, "assetId")))
       .map((row) => ({ row, observed: true, time: Date.parse(text(row, "at")) })),
   ].filter(({ time }) => Number.isFinite(time) && time <= until && time < before)
-    .sort((a, b) => a.time - b.time || a.row.id.localeCompare(b.row.id));
+    .sort((a, b) => a.time - b.time || Number(a.observed) - Number(b.observed) ||
+      Number(a.row.data.mode === "delta") - Number(b.row.data.mode === "delta") || a.row.id.localeCompare(b.row.id));
   const points: TreasuryReport["points"] = [];
   const history: TreasuryReport["history"] = [];
   const entryChanges: TreasuryReport["entryChanges"] = {};
@@ -318,30 +321,36 @@ export function treasury(input: {
       (prior.value !== roundedTotal || Boolean(prior.partial) !== partial))
     points.push({ at: input.now, value: roundedTotal, ...(partial ? { partial: true } : {}) });
   if (selected) selected.value = cents(selected.value);
-  return { wallets: walletTotals, assets: assetTotals, entryChanges, total: roundedTotal, unknown, points, history, selected };
+  return { wallets: walletTotals, assets: assetTotals, entryChanges, total: roundedTotal, known, unknown, points, history, selected };
 }
 
-/** Samples a window of a replayed series without drawing across missing valuations. */
+const shanghaiDay = new Intl.DateTimeFormat("en", { timeZone: "Asia/Shanghai" });
+
+/** Coalesces short bursts before sampling a window of the replayed series. */
 export function treasuryTrend(
   points: readonly TreasuryPoint[], from: string, maxPoints = 400,
 ): { at: string; value: bigint | null }[] {
   const start = from ? Date.parse(from) : -Infinity;
   const visible: TreasuryPoint[] = [];
   let preceding: TreasuryPoint | undefined;
-  let lastTime = -Infinity;
+  let cluster: { time: number; day: string } | undefined;
   for (const point of points) {
     const time = Date.parse(point.at);
+    if (!Number.isFinite(time)) continue;
     if (time < start) {
       preceding = point;
       continue;
     }
     if (!visible.length && preceding && time > start) {
       visible.push({ ...preceding, at: from });
-      lastTime = start;
     }
-    if (lastTime === time) visible[visible.length - 1] = point;
-    else visible.push(point);
-    lastTime = time;
+    const day = shanghaiDay.format(time);
+    if (cluster && time - cluster.time <= 600_000 && day === cluster.day) {
+      visible[visible.length - 1] = point;
+    } else {
+      visible.push(point);
+      cluster = { time, day };
+    }
   }
   if (!visible.length && preceding) visible.push({ ...preceding, at: from });
   const chartPoint = ({ at, value, partial }: TreasuryPoint) => ({ at, value: partial ? null : value });

@@ -1,12 +1,14 @@
+import { parseDecimal, validSettlement } from "../../../../modules/treasury/index.ts";
 import { entityTypes, spec, type EntityType } from "../../../../packages/contracts/schema.ts";
 import type { FieldSpec } from "../../../../packages/contracts/fields.ts";
 import type { AnyEntity, Data, Value } from "../../../../packages/contracts/entities.ts";
-import { fieldPatch } from "../../../../packages/contracts/edit.ts";
+import { fieldPatch, treasurySyncFields } from "../../../../packages/contracts/edit.ts";
 import { isCalendarOccurrence, type CalendarEventData } from "../../../../modules/calendar/index.ts";
-import { database } from "./db.ts";
+import { database, type Pending } from "./db.ts";
 import { isLocalMode } from "./local-mode.ts";
 import { readAll, replaceConfirmed } from "./store.ts";
-import { enqueue } from "./sync.ts";
+import { synchronize } from "./sync.ts";
+import { queueImport, type LocalWrite } from "./command-batch.ts";
 
 export type ParsedWorkspaceBackup = {
   exportedAt: string;
@@ -17,7 +19,8 @@ export type ParsedWorkspaceBackup = {
   skippedInvalid: number;
 };
 export type ImportStrategy = "merge" | "replace";
-export type ImportResult = { imported: number; updated: number; skipped: number; mode: "local" | "remote" };
+export type ImportResult = { imported: number; updated: number; skipped: number; mode: "local" | "remote";
+  outcome?: { confirmed: number; failed: number; waiting: number } };
 
 const maxBackupBytes = 64 * 1024 * 1024;
 const knownTypes = new Set<string>(entityTypes);
@@ -151,6 +154,7 @@ async function importLocal(backup: ParsedWorkspaceBackup, strategy: ImportStrate
   const result: ImportResult = { imported: 0, updated: 0, skipped: 0, mode: "local" };
   try {
     if (strategy === "replace") {
+      if (backup.skippedInvalid) throw new Error("备份含无效记录，不能覆盖本机数据。请先检查备份。");
       await confirmed.clear();
       await tx.objectStore("pending").clear();
       const meta = tx.objectStore("meta");
@@ -164,15 +168,31 @@ async function importLocal(backup: ParsedWorkspaceBackup, strategy: ImportStrate
         continue;
       }
       const existing = await confirmed.get(entity.id);
-      if (!existing) {
+      if (!existing && !entity.deleted) {
         await confirmed.put(entity);
         result.imported++;
-      } else if (newer(entity, existing)) {
-        await confirmed.put({ ...entity, version: Math.max(existing.version + 1, entity.version) });
-        result.updated++;
       } else {
         result.skipped++;
       }
+    }
+    for (const entry of backup.entities) {
+      if (entry.type !== "walletEntry" || !entry.data.transferPeerId) continue;
+      const row = await confirmed.get(entry.id);
+      if (row?.type !== "walletEntry" || !row.data.transferPeerId) continue;
+      const peer = await confirmed.get(String(row.data.transferPeerId));
+      const quantity = parseDecimal(String(row.data.quantity));
+      const invalid = new Error("备份中的划转或交易结算不完整，未写入本机。");
+      if (!quantity || !row.data.assetId || peer?.type !== "walletEntry" || peer.deleted !== row.deleted ||
+          peer.data.transferPeerId !== row.id || peer.data.at !== row.data.at ||
+          peer.data.mode !== "delta" || row.data.mode !== "delta") throw invalid;
+      if (row.data.costKind || peer.data.costKind) {
+        const [trade, cash] = row.data.costKind ? [row.data,peer.data] : [peer.data,row.data];
+        const asset = await confirmed.get(String(trade.assetId));
+        const funds = await confirmed.get(String(cash.assetId));
+        if (asset?.type !== "asset" || funds?.type !== "asset" ||
+            !validSettlement(trade,cash,asset.data,funds.data)) throw invalid;
+      } else if (peer.data.assetId !== row.data.assetId || peer.data.walletId === row.data.walletId ||
+                 parseDecimal(String(peer.data.quantity)) !== -quantity) throw invalid;
     }
     await tx.done;
   } catch (error) {
@@ -215,10 +235,15 @@ function* dependencies(
   // Schema refs include the calendar's same-type series link and its focus link.
   for (const [key, field] of Object.entries(spec(entity.type).fields)) {
     if (field.kind !== "ref") continue;
+    // On creation the parent must exist before its child can become the default.
+    if (!deleting && entity.type === "category" && key === "defaultChildId") continue;
     const id = entity.data[key];
     const target = typeof id === "string" ? byId.get(id) : undefined;
     if (target?.type === field.target) yield target;
   }
+  const list = entity.type === "taskList" ? entity.data.parentId : entity.type === "task" ? entity.data.listId : undefined;
+  const folder = typeof list === "string" && list ? byId.get(list) : undefined;
+  if (folder?.type === "taskList") yield folder;
   const links = entity.type === "task" ? [["task", entity.data.prerequisiteIds]] as const
     : entity.type === "achievement" ? [["achievement", entity.data.prevIds]] as const
     : entity.type === "focus" ? [
@@ -306,9 +331,74 @@ function calendarImportOrder(writes: AnyEntity[], deletions: AnyEntity[], curren
   };
 }
 
+
+export type ImportReview = {
+  backup: ParsedWorkspaceBackup;
+  additions: number;
+  missingIds: Set<string>;
+  protectedRows: number;
+  changes: { before: AnyEntity; after: AnyEntity }[];
+  approved: Set<string>;
+};
+
+// A backup is not authority to bind a live connector or advance a snapshot clock.
+function importable(row: AnyEntity, current?: AnyEntity): AnyEntity {
+  if (row.type !== "wallet" || isLocalMode()) return row;
+  const data = { ...row.data };
+  for (const key of treasurySyncFields) {
+    delete data[key];
+    if (current?.data[key] !== undefined) data[key] = current.data[key];
+  }
+  return { ...row, data };
+}
+
+function identical(a: AnyEntity, b: AnyEntity) {
+  return a.type === b.type && a.deleted === b.deleted &&
+    (a.deleted || Object.keys(fieldPatch(a.data, b.data)).length === 0);
+}
+
+export async function reviewImport(backup: ParsedWorkspaceBackup): Promise<ImportReview> {
+  const current = new Map((await readAll()).map((row) => [row.id, row]));
+  const review: ImportReview = { backup, additions: 0, missingIds: new Set(), protectedRows: 0, changes: [], approved: new Set() };
+  for (const row of backup.entities) {
+    const before = current.get(row.id);
+    const after = importable(row, before);
+    if (before && identical(before, after)) continue;
+    if (!before && after.deleted) continue;
+    if (!isLocalMode() && (after.data.costSourceId !== undefined || before?.data.costSourceId !== undefined))
+      review.protectedRows++;
+    else if (!before) { review.additions++; review.missingIds.add(after.id); }
+    else if (!isLocalMode() && before.type === after.type) review.changes.push({ before, after });
+  }
+  return review;
+}
+
+// Count logical records, including two-stage restores, after the outbox has had a chance to drain.
+export async function importOutcome(entries: Pending[]) {
+  const db = await database;
+  const tx = db.transaction(["pending", "confirmed"], "readonly");
+  const [outbox, records] = await Promise.all([
+    tx.objectStore("pending").getAll(), tx.objectStore("confirmed").getAll(),
+  ]);
+  await tx.done;
+  const pending = new Map(outbox.map(op => [op.operationId, op]));
+  const versions = new Map(records.map(row => [row.id, row.version]));
+  const failed = new Set<string>(), waiting = new Set<string>(), all = new Set<string>();
+  for (const op of entries) {
+    all.add(op.entityId);
+    const state = pending.get(op.operationId)?.state;
+    if (state === "conflict" || state === "error") failed.add(op.entityId);
+    else if (state || (versions.get(op.entityId) ?? 0) <= op.baseVersion) waiting.add(op.entityId);
+  }
+  for (const id of failed) waiting.delete(id);
+  return { confirmed: all.size - waiting.size - failed.size, failed: failed.size, waiting: waiting.size };
+}
+
 export async function importWorkspaceBackup(
   backup: ParsedWorkspaceBackup,
   strategy: ImportStrategy,
+  review?: ImportReview,
+  onQueued?: () => void,
 ): Promise<ImportResult> {
   if (isLocalMode()) return importLocal(backup, strategy);
   if (strategy === "replace")
@@ -316,55 +406,105 @@ export async function importWorkspaceBackup(
 
   const result: ImportResult = { imported: 0, updated: 0, skipped: 0, mode: "remote" };
   const current = new Map((await readAll()).map((entity) => [entity.id, entity]));
+  const allowed = new Map(review?.backup === backup ? review.changes
+    .filter(({ before }) => review.approved.has(before.id)).map(change => [change.before.id, change]) : []);
   const writes: AnyEntity[] = [];
   const deletions: AnyEntity[] = [];
-  for (const entity of backup.entities) {
-    const existing = current.get(entity.id);
-    // Version and timestamp belong to the source workspace. Compare what a command would write.
-    const identical = existing && existing.type === entity.type && existing.deleted === entity.deleted &&
-      (entity.deleted || Object.keys(fieldPatch(existing.data, entity.data)).length === 0);
-    if (identical || (!existing && entity.deleted)) {
+  for (const row of backup.entities) {
+    const existing = current.get(row.id);
+    const entity = importable(row, existing);
+    const approval = allowed.get(entity.id);
+    if (approval && (!existing || existing.version !== approval.before.version ||
+      !identical(existing, approval.before) || !identical(entity, approval.after)))
+      throw new Error("预览后记录已变化，请重新选择备份并核对。");
+    if ((existing && (!approval || existing.type !== entity.type || identical(existing, entity))) ||
+        (!existing && (entity.deleted || (review && !review.missingIds.has(entity.id)))) || entity.data.costSourceId !== undefined || existing?.data.costSourceId !== undefined) {
       result.skipped++;
       continue;
     }
-    if (entity.deleted) {
-      // Use the target workspace's links, since backup tombstones may omit them.
-      deletions.push({ ...entity, data: existing?.data ?? entity.data });
-    } else {
-      writes.push(entity);
-    }
+    if (entity.deleted) deletions.push({ ...entity, data: existing!.data });
+    else writes.push(entity);
   }
-
   const unwrittenAchievements = new Set(writes.filter(({ type, id }) =>
     type === "achievement" && (!current.has(id) || current.get(id)?.deleted)
   ).map(({ id }) => id));
   const ordered = calendarImportOrder(writes, deletions, current);
-  const deferred: { id: string; achievementIds: string[] }[] = [];
+  // Entries are leaves. Restore both wallets before their first leg, and later resets after transfers.
+  const entries = ordered.writes.filter(row => row.type === "walletEntry")
+    .sort((a, b) => Date.parse(String(a.data.at)) - Date.parse(String(b.data.at)));
+  ordered.writes = [...ordered.writes.filter(row => row.type !== "walletEntry"), ...entries];
+  const deferred: LocalWrite[] = [];
+  const commands: LocalWrite[] = [];
+  const prerequisites = new Set(writes.flatMap(({ type, data }) =>
+    type === "task" && Array.isArray(data.prerequisiteIds) ? data.prerequisiteIds : []));
+  const postpone = new Set<string>();
+  for (const { id, type, data } of ordered.writes) {
+    if (type !== "task" || current.has(id)) continue;
+    // Attach historical edges while newly restored prerequisites are pending.
+    // Complete the affected chain afterwards in topological order, preserving timestamps.
+    if ((prerequisites.has(id) && data.status !== "pending") ||
+        (data.status === "completed" && Array.isArray(data.prerequisiteIds) &&
+         data.prerequisiteIds.some(key => postpone.has(key)))) postpone.add(id);
+  }
   for (const entity of ordered.writes) {
+    const { type, id } = entity;
+    const baseVersion = current.get(id)?.version ?? 0;
     if (entity.deleted) {
-      await enqueue(entity.type, entity.id, "delete");
+      commands.push({ type, id, baseVersion, action: "delete" });
       result.updated++;
       continue;
     }
-    let data = entity.data;
-    if (entity.type === "focus" && Array.isArray(data.achievementIds)) {
-      const ready = data.achievementIds.filter((id) => !unwrittenAchievements.has(id));
+    const data = { ...entity.data };
+    const later: Data = {};
+    if (type === "focus" && Array.isArray(data.achievementIds)) {
+      const ready = data.achievementIds.filter((key) => !unwrittenAchievements.has(key));
       if (ready.length !== data.achievementIds.length) {
-        deferred.push({ id: entity.id, achievementIds: data.achievementIds });
-        data = { ...data, achievementIds: ready };
+        later.achievementIds = data.achievementIds;
+        data.achievementIds = ready;
       }
     }
-    await enqueue(entity.type, entity.id, "put", data);
-    if (entity.type === "achievement") unwrittenAchievements.delete(entity.id);
-    if (current.has(entity.id)) result.updated++;
+    if (type === "category" && data.defaultChildId) {
+      later.defaultChildId = data.defaultChildId;
+      delete data.defaultChildId;
+    }
+    if (postpone.has(id)) {
+      later.status = data.status;
+      if (data.completedAt) later.completedAt = data.completedAt;
+      delete data.completedAt;
+      data.status = "pending";
+    }
+    if (Object.keys(later).length) deferred.push({ type, id, action: "patch", data: later, baseVersion: baseVersion + 1 });
+    commands.push({ type, id, action: "put", data, baseVersion });
+    if (type === "achievement") unwrittenAchievements.delete(id);
+    if (current.has(id)) result.updated++;
     else result.imported++;
   }
-  for (const { id, achievementIds } of deferred) {
-    await enqueue("focus", id, "patch", { achievementIds });
-  }
-  for (const entity of ordered.deletions) {
-    await enqueue(entity.type, entity.id, "delete");
+  commands.push(...deferred);
+  for (const {type, id} of ordered.deletions) {
+    commands.push({ type, id, action: "delete", baseVersion: current.get(id)!.version });
     result.updated++;
+  }
+  if (commands.length) {
+    const byId = new Map(commands.filter(op => op.type === "walletEntry").map(op => [op.id, op]));
+    const link = (op: LocalWrite) => (op.data ?? current.get(op.id)?.data)?.transferPeerId;
+    for (const op of byId.values()) {
+      const peer = link(op);
+      if (!peer || op.importBatchId) continue;
+      const other = byId.get(String(peer));
+      if (!other || other.action !== op.action || link(other) !== op.id)
+        throw new Error("划转必须同时恢复或删除对应的两条流水，请重新核对。");
+      op.importBatchId = other.importBatchId = crypto.randomUUID();
+    }
+    const entries = await queueImport(commands);
+    if (onQueued) {
+      onQueued();
+      try {
+        await synchronize();
+        result.outcome = await importOutcome(entries);
+      } catch {
+        // The transaction has committed locally. A connectivity failure must not prompt a second import.
+      }
+    } else void synchronize();
   }
   return result;
 }

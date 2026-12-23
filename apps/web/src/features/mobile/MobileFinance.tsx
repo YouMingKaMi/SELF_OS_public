@@ -1,18 +1,24 @@
+import { createMealTemplate } from "../starter-categories.ts";
+import { useReleaseChannel } from "../workspace-config.ts";
 import React, { useMemo, useState } from "react";
 import {
   put,
   putKey,
   remove,
+  saveEdit,
   useEntities,
   type AnyEntity as Entity,
   type Data,
 } from "../../data/entities.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { arr, monthNow, perform, str, today } from "../../ui/shared.tsx";
+import { useCurrentPeriod, arr, monthNow, perform, str, today } from "../../ui/shared.tsx";
 import {
   add,
+  captureChildren,
   daily,
   dayCount,
+  defaultCaptureCategory,
+  defaultCaptureChild,
   effectiveEnd,
   isHistory,
   longTerm,
@@ -42,6 +48,7 @@ import {
   MobileToolbar,
   shiftDay,
   shiftMonth,
+  useBackDismiss,
   weekdayChar,
 } from "./MobileKit.tsx";
 import "./mobile-finance.css";
@@ -100,7 +107,7 @@ export function MobileFinance() {
     "recurringExpense",
   );
   const asOf = today();
-  const [month, setMonth] = useState(monthNow());
+  const [month, setMonth] = useCurrentPeriod(monthNow());
   const [view, setView] = useState<FinanceView>("ledger");
   const [basis, setBasis] = useState<Basis>("actual");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -130,6 +137,10 @@ export function MobileFinance() {
     wechatAlert.isAlert &&
     !modalBusy &&
     (wechatAlert.shouldPopup || wechatModalManual);
+  useBackDismiss(Boolean(showWeChatAlertModal && wechatAlert.status), () => {
+    wechatAlert.acknowledge();
+    setWeChatModalManual(false);
+  });
 
   const expenses = useMemo(
     () => entities.filter((e) => e.type === "expense" && !e.deleted),
@@ -949,9 +960,9 @@ function ExpenseSheet({
   );
   const [amount, setAmount] = useState("");
   const [title, setTitle] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [subcategoryId, setSubcategoryId] = useState("");
-  const [necessary, setNecessary] = useState(true);
+  const [categoryChoice, setCategoryId] = useState<string | null>(null);
+  const [childChoice, setSubcategoryId] = useState<string | null>(null);
+  const [necessaryChoice, setNecessary] = useState<boolean | null>(null);
   const [day, setDay] = useState(today());
   const [mode, setMode] = useState<"immediate" | "estimated" | "fixed">(
     "immediate",
@@ -964,27 +975,26 @@ function ExpenseSheet({
   const [note, setNote] = useState("");
   const [rememberMerchant, setRememberMerchant] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const openedSnapshotRef = React.useRef<Data | null>(null);
 
-  const children = useMemo(
-    () =>
-      categoryId
-        ? categories.filter((c) => str(c, "parentId") === categoryId)
-        : [],
-    [categories, categoryId],
-  );
+  const defaultParent = record ? undefined : defaultCaptureCategory(parents);
+  const categoryId = categoryChoice ?? defaultParent?.id ?? "";
+  const selectedParent = parents.find((p) => p.id === categoryId);
+  const subcategoryId = childChoice ?? (selectedParent && defaultCaptureChild(categories, selectedParent)?.id) ?? "";
+  const children = selectedParent ? captureChildren(categories, selectedParent, subcategoryId) : [];
+  const necessary = necessaryChoice ?? (record ? (record.data.necessary === true) : (selectedParent?.data.necessary !== false));
 
   React.useEffect(() => {
     if (!open) return;
     setRememberMerchant(false);
     setConfirmDelete(false);
     if (!record) {
+      openedSnapshotRef.current = null;
       setAmount("");
       setTitle("");
-      const first =
-        parents.find((p) => p.data.necessary !== false) ?? parents[0];
-      setCategoryId(first?.id ?? "");
-      setSubcategoryId(first ? str(first, "defaultChildId") : "");
-      setNecessary(first ? first.data.necessary !== false : true);
+      setCategoryId(null);
+      setSubcategoryId(null);
+      setNecessary(null);
       setDay(today());
       setMode("immediate");
       setStartDay(today());
@@ -995,11 +1005,14 @@ function ExpenseSheet({
       setNote("");
       return;
     }
+    openedSnapshotRef.current = { ...record.data };
     setAmount(yuanStr(str(record, "amountMinor")));
     setTitle(str(record, "title"));
     setCategoryId(str(record, "categoryId"));
     setSubcategoryId(str(record, "subcategoryId"));
-    setNecessary(record.data.necessary !== false);
+    setNecessary(
+      typeof record.data.necessary === "boolean" ? record.data.necessary : null,
+    );
     const d = str(record, "day", today());
     setDay(d);
     setMode(
@@ -1027,14 +1040,19 @@ function ExpenseSheet({
   function save() {
     if (!canSave || parsedMinor === null) return;
     const trimmedTitle = title.trim();
+    const baseData = record ? (openedSnapshotRef.current ?? record.data) : undefined;
     const data: Data = {
-      ...record?.data,
+      ...baseData,
       title: trimmedTitle,
       amountMinor: parsedMinor,
       day,
-      necessary,
       mode,
     };
+    if (record && baseData?.necessary === undefined && necessaryChoice === null) {
+      delete data.necessary;
+    } else {
+      data.necessary = necessary;
+    }
     if (categoryId) data.categoryId = categoryId;
     else delete data.categoryId;
     if (subcategoryId) data.subcategoryId = subcategoryId;
@@ -1078,7 +1096,10 @@ function ExpenseSheet({
     }
 
     perform(
-      put("expense", data, record ?? undefined).then(() => {
+      (record
+        ? saveEdit("expense", record.id, baseData ?? record.data, data)
+        : put("expense", data)
+      ).then(() => {
         onClose();
       }),
     );
@@ -1139,7 +1160,7 @@ function ExpenseSheet({
                       } else {
                         setCategoryId(p.id);
                         setNecessary(p.data.necessary !== false);
-                        setSubcategoryId(str(p, "defaultChildId"));
+                        setSubcategoryId(defaultCaptureChild(categories, p)?.id ?? "");
                       }
                     }}
                   >
@@ -1352,9 +1373,14 @@ function BudgetSheet({
       onRight={() => {
         if (parsed === null) return;
         perform(
-          putKey("budget", month, { month, amountMinor: parsed }).then(() =>
-            onClose(),
-          ),
+          (budget
+            ? saveEdit("budget", budget.id, budget.data, {
+                ...budget.data,
+                month,
+                amountMinor: parsed,
+              })
+            : putKey("budget", month, { month, amountMinor: parsed })
+          ).then(() => onClose()),
         );
       }}
     >
@@ -1384,13 +1410,19 @@ function CategorySheet({
   categories: Entity[];
   onClose: () => void;
 }) {
-  const parents = categories.filter((c) => !str(c, "parentId"));
+  const { isBeta } = useReleaseChannel();
+  const [editId, setEditId] = useState("");
+  const editing = categories.find(row => row.id === editId);
+  const [defaultChildId, setChild] = useState("");
+  const [showMeals, setShowMeals] = useState(false);
+  const parents = categories.filter(c => !str(c, "parentId") && c.id !== editId);
   const [name, setName] = useState("");
   const [parentId, setParentId] = useState("");
   const [necessary, setNecessary] = useState(true);
 
   React.useEffect(() => {
     if (!open) return;
+    setEditId(""); setChild(""); setShowMeals(false);
     setName("");
     setParentId("");
     setNecessary(true);
@@ -1399,7 +1431,7 @@ function CategorySheet({
   return (
     <InkSheet
       open={open}
-      title="新分类"
+      title={editing ? "编辑分类" : "新分类"}
       onClose={onClose}
       rightLabel="保存"
       rightDisabled={!name.trim()}
@@ -1408,9 +1440,9 @@ function CategorySheet({
         perform(
           put("category", {
             name: name.trim(),
-            ...(parentId ? { parentId } : {}),
-            necessary,
-          }).then(() => onClose()),
+            ...(parentId ? { parentId } : defaultChildId ? { defaultChildId } : {}),
+            necessary, showMealTypes: showMeals,
+          }, editing).then(() => onClose()),
         );
       }}
     >
@@ -1444,6 +1476,20 @@ function CategorySheet({
           <span className="mk-form-label">默认必要支出</span>
           <InkSwitch checked={necessary} onChange={setNecessary} />
         </div>
+        {isBeta && <>
+          {!categories.length && <button className="mk-pill" onClick={() => perform(createMealTemplate().then(onClose))}>创建餐饮与正餐</button>}
+          <label className="mk-form-row">管理分类<select className="mk-form-select" value={editId} onChange={e => {
+            const item = categories.find(row => row.id === e.target.value);
+            setEditId(e.target.value); setName(str(item, "name")); setParentId(str(item, "parentId"));
+            setNecessary(item?.data.necessary !== false); setShowMeals(Boolean(item?.data.showMealTypes));
+            setChild(str(item, "defaultChildId"));
+          }}><option value="">新分类</option>{categories.map(row => <option key={row.id} value={row.id}>{str(row, "name")}</option>)}</select></label>
+          {!parentId && ["餐饮", "饮食"].includes(name) && <div className="mk-form-row">显示早餐、午餐和晚餐<InkSwitch checked={showMeals} onChange={setShowMeals} /></div>}
+          {editing && !parentId && <label className="mk-form-row">默认子分类<select className="mk-form-select" value={defaultChildId} onChange={e => setChild(e.target.value)}>
+            <option value="">自动</option>{categories.filter(row => row.data.parentId === editId).map(row =>
+              <option key={row.id} value={row.id}>{str(row, "name")}</option>)}</select></label>}
+          {editing && <button className="mk-pill danger" onClick={() => perform(remove(editing).then(onClose))}>移入回收站</button>}
+        </>}
       </div>
     </InkSheet>
   );

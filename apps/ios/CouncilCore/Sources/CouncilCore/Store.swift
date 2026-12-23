@@ -56,6 +56,7 @@ public struct PendingOperation: Identifiable, Sendable, Equatable {
   public let data: Data
   public let state: String
   public let error: String?
+  public let server: Record?
   public let recoveryDraft: Record?
 }
 
@@ -73,6 +74,8 @@ public actor CouncilStore {
   nonisolated let database: DatabaseQueue
   private static let encoder = JSONEncoder()
   private static let decoder = JSONDecoder()
+  private static let schemaRefreshKey = "refreshExpandedFields"
+  private static let schemaReviewMessage = "此修改来自升级前的缓存。请核对服务器版本后重新编辑。"
 
   public init(path: String) throws {
     database = try DatabaseQueue(path: path)
@@ -106,6 +109,12 @@ public actor CouncilStore {
       for field in spec.fields where !existing.contains(field.column) {
         try db.execute(
           sql: "ALTER TABLE \"\(spec.table)\" ADD COLUMN \"\(field.column)\" \(field.storage)")
+        if ["transferPeerId", "showMealTypes", "archived"].contains(field.name) {
+          try db.execute(sql: """
+            INSERT OR IGNORE INTO metadata SELECT ?, '1' WHERE EXISTS (
+              SELECT 1 FROM metadata WHERE key='cursor')
+            """, arguments: [schemaRefreshKey])
+        }
       }
       for field in spec.fields where [.day, .ref].contains(field.kind) {
         try db.execute(
@@ -465,6 +474,14 @@ public actor CouncilStore {
     type: String, data: [String: JSONValue], id: String = UUID().uuidString.lowercased(),
     editBase: Record? = nil
   ) throws -> String {
+    if type == "walletEntry", let peerId = data["transferPeerId"]?.stringValue, editBase == nil,
+       let row = try record(type: type, id: id), row.deleted {
+      guard let peer = try record(type: type, id: peerId), peer.deleted, peer.text("transferPeerId") == id
+      else { throw StoreError.invalidBatch }
+      try checkTransferBalance(row, peer)
+      try putTogether([row, peer].map { BatchPut(type: type, id: $0.id, data: $0.data, version: $0.version) })
+      return id
+    }
     try database.write { db in
       guard let editBase else {
         try Self.enqueue(db, type: type, id: id, action: "put", data: data)
@@ -587,7 +604,28 @@ public actor CouncilStore {
       try Self.enqueue(db, type: "task", id: id, action: "put", data: data)
     }
   }
+  private func checkTransferBalance(_ row: Record, _ peer: Record) throws {
+    let entries = try records(type: "walletEntry")
+    let now = Date()
+    func reset(_ leg: Record) -> Bool {
+      guard let start = TimeMath.instant(leg.text("at")) else { return true }
+      return entries.contains { item in
+        guard item.text("mode") == "set", item.text("assetId") == leg.text("assetId"),
+              item.text("walletId") == leg.text("walletId"), let at = TimeMath.instant(item.text("at")) else { return false }
+        return at >= start && at <= now
+      }
+    }
+    if reset(row) != reset(peer) { throw StoreError.transferReset }
+  }
+
   public func remove(_ record: Record) throws {
+    if record.type == "walletEntry", !record.text("transferPeerId").isEmpty {
+      guard let peer = try self.record(type: record.type, id: record.text("transferPeerId")),
+            !peer.deleted, peer.text("transferPeerId") == record.id else { throw StoreError.invalidBatch }
+      try checkTransferBalance(record, peer)
+      try removeTogether([record, peer])
+      return
+    }
     try database.write { db in
       try Self.enqueue(db, type: record.type, id: record.id, action: "delete", data: nil)
     }
@@ -605,6 +643,39 @@ public actor CouncilStore {
       throw StoreError.unresolvedConflict
     }
     let current = try fetchOne(db, type: type, id: id)
+    if type == "walletEntry", batchId == nil,
+       (data?["transferPeerId"]?.stringValue != nil ||
+        (current?.text("transferPeerId").isEmpty == false && !isNotePatch(action, data))) {
+      throw StoreError.pairedTransfer
+    }
+    if current != nil, (type == "walletEntry" && !isNotePatch(action, data) ||
+      ["category", "checklist"].contains(type) && action == "put"),
+      try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM metadata WHERE key=?)",
+        arguments: [schemaRefreshKey]) == true {
+      throw StoreError.schemaRefresh
+    }
+    if type == "walletEntry", action != "delete", batchId == nil, let data,
+       !Set(data.keys).isDisjoint(with: ["at", "mode", "assetId", "walletId"]) {
+      let fields = (current?.data ?? [:]).merging(data) { _, new in new }
+      if let time = TimeMath.instant(fields["at"]?.text ?? ""), fields["costSourceId"] == nil,
+         try Self.fetch(db, Query(type)).contains(where: { other in
+           other.id != id && other.text("costSourceId").isEmpty && other.text("walletId") == fields["walletId"]?.text &&
+             other.text("assetId") == (fields["assetId"]?.text ?? "") && other.text("mode") != fields["mode"]?.text &&
+             TimeMath.instant(other.text("at")) == time
+         }) { throw StoreError.conflictingTime }
+    }
+    if type == "walletEntry", action != "delete", let raw = data?["at"]?.stringValue {
+      let fractional = ISO8601DateFormatter()
+      fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      if let at = fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw), at > Date() {
+        throw StoreError.futureEntry
+      }
+    }
+    if action == "delete", ["domain", "category", "wallet", "asset", "activity", "checklist"].contains(type) {
+      let target = PurgeTrashTarget(entityType: type, entityId: id)
+      let references = try trashReferences(db, targets: [TrashRules.key(target)], shadows: [], operations: [])
+      if references.contains(where: { !$0.deleted }) { throw StoreError.stillReferenced }
+    }
     let queued =
       try Int.fetchOne(
         db, sql: "SELECT count(*) FROM operations WHERE entity_id=?", arguments: [id]) ?? 0
@@ -671,6 +742,9 @@ public actor CouncilStore {
       PendingOperation(
         id: row["id"], entityId: row["entity_id"], entityType: row["entity_type"],
         batchId: row["batch_id"], data: row["payload"], state: row["state"], error: row["error"],
+        server: Data.fromDatabaseValue(row["server"]).flatMap {
+          try? decoder.decode(Record.self, from: $0)
+        },
         recoveryDraft: try (row["recovery_payload"] as Data?).map {
           try decoder.decode(Record.self, from: $0)
         })
@@ -753,6 +827,44 @@ public actor CouncilStore {
     }
   }
 
+  /// A schema replay leaves the regular cursor intact until the last page. A failed replay can
+  /// start over, and an older local full replacement never gets pushed before its base is checked.
+  func refillExpandedFields(_ records: [Record], finalCursor: String?) throws {
+    try database.write { db in
+      for record in records { try Self.confirm(db, record) }
+      guard let finalCursor else { return }
+      let pending = try Self.operations(db)
+      var review = Set<String>()
+      for op in pending where ["walletEntry", "category", "checklist"].contains(op.entityType) {
+        guard let payload = try Data.fetchOne(db, sql: "SELECT payload FROM shadows WHERE id=?",
+          arguments: [op.entityId]) else { continue }
+        let remote = try Self.decoder.decode(Record.self, from: payload)
+        let command = try Self.decoder.decode(Command.self, from: op.data)
+        let splitsTransfer = op.batchId == nil && remote.type == "walletEntry" &&
+          !remote.text("transferPeerId").isEmpty && !Self.isNotePatch(command.writeAction, command.data)
+        let field = ["category": "showMealTypes", "checklist": "archived"][remote.type]
+        let dropsField = command.writeAction == "put" && field.map {
+          remote.data[$0] != nil && command.data?[$0] == nil
+        } == true
+        if splitsTransfer || dropsField { review.insert(op.batchId ?? op.id) }
+      }
+      for op in pending where review.contains(op.batchId ?? op.id) {
+        if let local = try Self.fetchOne(db, type: op.entityType, id: op.entityId) {
+          try db.execute(sql: "INSERT OR IGNORE INTO recovery_drafts VALUES(?,?)",
+            arguments: [op.entityId, try Self.encoder.encode(local)])
+        }
+        try db.execute(sql: "UPDATE operations SET state='error',server=NULL,error=? WHERE id=?",
+          arguments: [Self.schemaReviewMessage, op.id])
+      }
+      var rebuilt = Set<String>()
+      for op in pending where rebuilt.insert(op.entityId).inserted {
+        try Self.rebuild(db, type: op.entityType, id: op.entityId)
+      }
+      try Self.setMetadata(db, "cursor", finalCursor)
+      try db.execute(sql: "DELETE FROM metadata WHERE key=?", arguments: [Self.schemaRefreshKey])
+    }
+  }
+
   /// Take in a confirmed copy without disturbing unsent edits of the same entity.
   private static func confirm(_ db: Database, _ record: Record) throws {
     guard EntitySchema.byType[record.type] != nil else { throw StoreError.unknownType }
@@ -809,6 +921,20 @@ public actor CouncilStore {
     }
   }
 
+  /// Conflict replies can be older than a shadow already pulled on another sync.
+  private static func adoptConflict(_ db: Database, _ row: Row) throws {
+    guard row["state"] as String == "conflict" else { return }
+    let id: String = row["entity_id"]
+    let existing = try Data.fetchOne(db, sql: "SELECT payload FROM shadows WHERE id=?", arguments: [id])
+      .map { try decoder.decode(Record.self, from: $0) }
+    let incoming = try (row["server"] as Data?).map { try decoder.decode(Record.self, from: $0) }
+    let command = try decoder.decode(Command.self, from: row["payload"])
+    if (existing?.version ?? 0) <= (incoming?.version ?? command.baseVersion) {
+      try db.execute(sql: "INSERT OR REPLACE INTO shadows(id,type,payload) VALUES(?,?,?)",
+        arguments: [id, row["entity_type"] as String, row["server"] as Data?])
+    }
+  }
+
   /// Resolve a conflict or rejected write: adopt the server copy, optionally re-apply the local one on top.
   public func settle(_ entityId: String, keepLocal: Bool) throws {
     try database.write { db in
@@ -819,6 +945,9 @@ public actor CouncilStore {
             "SELECT * FROM operations WHERE entity_id=? AND state IN ('conflict','error') ORDER BY sequence LIMIT 1",
           arguments: [entityId])
       else { return }
+      if keepLocal, row["error"] as String? == Self.schemaReviewMessage {
+        throw StoreError.schemaReview
+      }
       if let batchId = row["batch_id"] as String? {
         try Self.settleBatch(db, id: batchId, keepLocal: keepLocal)
         return
@@ -829,10 +958,7 @@ public actor CouncilStore {
       // An earlier decision must not remove a later, still pending, grouped intent.
       if let nextBatch {
         guard !keepLocal else { throw StoreError.laterEdits }
-        if row["state"] as String == "conflict" {
-          try db.execute(sql: "INSERT OR REPLACE INTO shadows(id,type,payload) VALUES(?,?,?)",
-            arguments: [entityId, row["entity_type"] as String, row["server"] as Data?])
-        }
+        try Self.adoptConflict(db, row)
         try db.execute(sql: "DELETE FROM operations WHERE entity_id=? AND sequence<?",
           arguments: [entityId, nextBatch])
         try Self.rebuild(db, type: row["entity_type"], id: entityId)
@@ -842,18 +968,21 @@ public actor CouncilStore {
       let draft = try Data.fetchOne(db, sql: "SELECT payload FROM recovery_drafts WHERE id=?",
         arguments: [entityId]).map { try Self.decoder.decode(Record.self, from: $0) }
       let local = try draft ?? Self.fetchOne(db, type: type, id: entityId)
-      if row["state"] as String == "conflict" {
-        try db.execute(
-          sql: "INSERT OR REPLACE INTO shadows(id,type,payload) VALUES(?,?,?)",
-          arguments: [entityId, type, row["server"] as Data?])
-      }
+      let edits = keepLocal && draft == nil ? try Data.fetchAll(db,
+        sql: "SELECT payload FROM operations WHERE entity_id=? ORDER BY sequence", arguments: [entityId]
+      ).map { try Self.decoder.decode(Command.self, from: $0) } : []
+      try Self.adoptConflict(db, row)
       try db.execute(sql: "DELETE FROM operations WHERE entity_id=?", arguments: [entityId])
       try db.execute(sql: "DELETE FROM recovery_drafts WHERE id=?", arguments: [entityId])
       try Self.rebuild(db, type: type, id: entityId)
       guard keepLocal, let local else { return }
-      if draft != nil, local.deleted {
-        guard let confirmed = try Self.fetchOne(db, type: type, id: entityId),
-          !confirmed.deleted else { return }
+      let confirmed = try Self.fetchOne(db, type: type, id: entityId)
+      if local.deleted && confirmed?.deleted != false { return }
+      if confirmed?.deleted == false, !edits.isEmpty, edits.allSatisfy({ $0.writeAction == "patch" }) {
+        var patch: [String: JSONValue] = [:]
+        for edit in edits { patch.merge(edit.data ?? [:]) { _, new in new } }
+        try Self.enqueue(db, type: type, id: entityId, action: "patch", data: patch)
+        return
       }
       try Self.enqueue(
         db, type: type, id: entityId, action: local.deleted ? "delete" : "put",
@@ -875,16 +1004,7 @@ public actor CouncilStore {
       let others = try Int.fetchOne(db, sql: "SELECT count(*) FROM operations WHERE entity_id=? AND id<>?",
         arguments: [entityId, member["id"] as String]) ?? 0
       if keepLocal && others != 0 { throw StoreError.laterEdits }
-      if member["state"] as String == "conflict" {
-        let existing = try Data.fetchOne(db, sql: "SELECT payload FROM shadows WHERE id=?", arguments: [entityId])
-          .map { try decoder.decode(Record.self, from: $0) }
-        let incoming = try (member["server"] as Data?).map { try decoder.decode(Record.self, from: $0) }
-        let command = try decoder.decode(Command.self, from: member["payload"])
-        if (existing?.version ?? 0) <= (incoming?.version ?? command.baseVersion) {
-          try db.execute(sql: "INSERT OR REPLACE INTO shadows(id,type,payload) VALUES(?,?,?)",
-            arguments: [entityId, type, member["server"] as Data?])
-        }
-      }
+      try adoptConflict(db, member)
       try db.execute(sql: "DELETE FROM operations WHERE id=?", arguments: [member["id"] as String])
       if others == 0 {
         try db.execute(sql: "DELETE FROM recovery_drafts WHERE id=?", arguments: [entityId])
@@ -904,6 +1024,14 @@ public actor CouncilStore {
   }
 
   // MARK: - Recovery
+
+  private static func isNotePatch(_ action: String, _ data: [String: JSONValue]?) -> Bool {
+    action == "patch" && data?.keys.allSatisfy { $0 == "reason" } == true
+  }
+
+  func needsSchemaRefresh() throws -> Bool {
+    try metadata(Self.schemaRefreshKey) != nil
+  }
 
   func beginSnapshot() throws {
     try database.write { db in try db.execute(sql: "DELETE FROM snapshot_stage") }
@@ -991,7 +1119,9 @@ public actor CouncilStore {
 
   public enum StoreError: LocalizedError, Equatable {
     case unresolvedConflict, alreadySending, laterEdits, unknownType
-    case recordRemoved, editChanged, invalidBatch
+    case transferReset, conflictingTime
+    case recordRemoved, editChanged, invalidBatch, stillReferenced, futureEntry, pairedTransfer
+    case schemaRefresh, schemaReview
     case invalidTransfer, transferTooLong, invalidTrashSelection
     case missingTask, inactiveTask, blockedTask
     case unknownField(String)
@@ -1001,6 +1131,13 @@ public actor CouncilStore {
       case .alreadySending: return "这次操作已经开始同步，结果确认后可再修改或移除。"
       case .laterEdits: return "请先撤销这条记录后续的待发送修改。"
       case .unknownType: return "收到了这个版本还不认识的记录类型，请更新 App。"
+      case .transferReset: return "一侧有后续盘点，请先核对两边流水。"
+      case .conflictingTime: return "同一时刻有盘点和增减，请错开记账时间。"
+      case .pairedTransfer: return "划转只允许改备注。要改金额，请先撤销整笔划转。"
+      case .schemaRefresh: return "升级后请先联网同步，再修改这条记录。"
+      case .schemaReview: return CouncilStore.schemaReviewMessage
+      case .futureEntry: return "流水时间不能晚于现在。"
+      case .stillReferenced: return "还有记录使用此项，请先移走关联记录或更改归属。"
       case .recordRemoved: return "这条记录已被移除，草稿仍保留。"
       case .editChanged: return "另一台设备改过相同字段。请先对照当前版本，草稿仍保留。"
       case .unknownField(let name): return "未知字段：" + name

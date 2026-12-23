@@ -372,25 +372,12 @@ struct TrashScreen: View {
   @State private var confirmingEmpty = false
   @State private var purgeTarget: Record?
 
-  private static let kindLabels: [String: String] = [
-    "department": "文件夹", "workspaceConfig": "工作区配置", "domain": "领域", "activity": "子领域",
-    "problem": "问题", "solution": "方案", "practiceEvent": "推进事件", "session": "计时",
-    "progress": "进展", "taskList": "清单", "task": "任务", "checklist": "准备清单",
-    "checklistRun": "清单勾选", "focus": "当下焦点", "achievement": "成就", "habit": "习惯",
-    "habitRule": "习惯规则", "habitLog": "习惯打卡", "budget": "月度预算", "category": "消费分类",
-    "expense": "消费", "recurringExpense": "固定支出", "wallet": "国库账户", "asset": "资产",
-    "assetPrice": "资产行情", "walletEntry": "国库记录", "document": "文章", "journal": "记录",
-    "idea": "想法", "memoir": "回忆录", "excerpt": "书摘金句", "readingItem": "收藏",
-    "metric": "指标", "metricLog": "指标记录", "importantDay": "重要日子", "calendarEvent": "日程",
-    "storageBox": "储物箱", "storageItem": "储物物品",
-  ]
-
   private var filtered: [Record] {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return records }
     return records.filter { row in
       displayTitle(row).localizedCaseInsensitiveContains(q)
-        || (Self.kindLabels[row.type] ?? row.type).localizedCaseInsensitiveContains(q)
+        || (Studio.recordKindLabels[row.type] ?? row.type).localizedCaseInsensitiveContains(q)
     }
   }
 
@@ -423,12 +410,12 @@ struct TrashScreen: View {
                   .font(Ink.row)
                   .foregroundStyle(Ink.text)
                   .lineLimit(2)
-                Text("\(Self.kindLabels[row.type] ?? row.type) · \(String(row.updatedAt.prefix(10)))")
+                Text("\(Studio.recordKindLabels[row.type] ?? row.type) · \(String(row.updatedAt.prefix(10)))")
                   .font(.system(size: 12))
                   .foregroundStyle(Ink.text3)
               }
               Spacer()
-              Button("恢复") {
+              Button(row.text("transferPeerId").isEmpty ? "恢复" : "恢复划转") {
                 Task { await restore(row) }
               }
               .font(Ink.meta)
@@ -487,7 +474,7 @@ struct TrashScreen: View {
       Button("取消", role: .cancel) {}
     }
     .confirmationDialog(
-      purgeTarget.map { "确定彻底删除「\(displayTitle($0))」吗？删除后无法恢复。" } ?? "",
+      purgeTarget.map { !$0.text("transferPeerId").isEmpty ? "确定彻底删除整笔划转的两条流水吗？删除后无法恢复。" : "确定彻底删除「\(displayTitle($0))」吗？删除后无法恢复。" } ?? "",
       isPresented: Binding(
         get: { purgeTarget != nil },
         set: { if !$0 { purgeTarget = nil } }
@@ -497,7 +484,9 @@ struct TrashScreen: View {
       if let target = purgeTarget {
         Button("彻底删除", role: .destructive) {
           purgeTarget = nil
-          Task { await purge(targets: [(entityType: target.type, entityId: target.id)]) }
+          var targets = [(entityType: target.type, entityId: target.id)]
+          if !target.text("transferPeerId").isEmpty { targets.append(("walletEntry", target.text("transferPeerId"))) }
+          Task { await purge(targets: targets) }
         }
       }
       Button("取消", role: .cancel) { purgeTarget = nil }
@@ -510,7 +499,7 @@ struct TrashScreen: View {
     let text = row.text("text").trimmingCharacters(in: .whitespacesAndNewlines)
     if !text.isEmpty { return String(text.prefix(60)) }
     let day = row.text("day").trimmingCharacters(in: .whitespacesAndNewlines)
-    if !day.isEmpty { return "\(Self.kindLabels[row.type] ?? row.type) · \(day)" }
+    if !day.isEmpty { return "\(Studio.recordKindLabels[row.type] ?? row.type) · \(day)" }
     return String(row.id.prefix(8))
   }
 
@@ -522,7 +511,7 @@ struct TrashScreen: View {
     busy = true
     defer { busy = false }
     notice = ""
-    _ = await studio.save(row.type, row.data, id: row.id)
+    guard await studio.save(row.type, row.data, id: row.id) != nil else { notice = studio.error ?? "请先恢复关联记录。"; return }
     if row.type == "department" {
       await studio.unhideBuiltinDepartmentIfNeeded(row.id)
     }

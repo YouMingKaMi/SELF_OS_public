@@ -109,11 +109,11 @@ test("journal editing, idea statuses, document creation, treasury changes, prepa
   await expect(
     page.locator(".journal-text").getByText(name, { exact: true }).first(),
   ).toBeVisible();
-  await page
+  const ideaRow = page
     .locator(".journal-lines .journal-row")
-    .filter({ hasText: name })
-    .getByRole("button", { name: "完成", exact: true })
-    .click();
+    .filter({ hasText: name });
+  await ideaRow.hover();
+  await ideaRow.getByRole("button", { name: "完成", exact: true }).click();
   await page
     .locator(".segmented")
     .getByRole("button", { name: "已完成", exact: true })
@@ -125,11 +125,11 @@ test("journal editing, idea statuses, document creation, treasury changes, prepa
   await page.getByLabel("记录内容", { exact: true }).fill(name + " 原文");
   await page.getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.locator(".journal-lines")).toContainText(name + " 原文");
-  await page
+  const rawRow = page
     .locator(".journal-lines .journal-row")
-    .filter({ hasText: name })
-    .getByRole("button", { name: "编辑", exact: true })
-    .click();
+    .filter({ hasText: name });
+  await rawRow.hover();
+  await rawRow.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".journal-lines textarea").fill(name + " 修改后");
   await page
     .locator(".journal-lines")
@@ -182,6 +182,7 @@ test("raw text can be edited before upload and survives offline route reload", a
   let row = page
     .locator(".journal-lines .journal-row")
     .filter({ hasText: name });
+  await row.hover();
   await row.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".journal-lines textarea").fill(name + " 修改后");
   await page

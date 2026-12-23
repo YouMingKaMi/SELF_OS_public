@@ -1,6 +1,33 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { daily, usage, round, add, net, monthlyUsage } from "../index.ts";
+import { daily, usage, round, add, net, monthlyUsage, isInMonth, resolveRootCategoryId } from "../index.ts";
+
+test("month matching requires a YYYY-MM key followed by a day separator", () => {
+  assert.equal(isInMonth("2026-11-01", "2026-11"), true);
+  assert.equal(isInMonth("2026-11-01", "2026-10"), false);
+  assert.equal(isInMonth("2026-11-01", ""), false);
+  assert.equal(isInMonth("2026-11-01", "2026-1"), false);
+  assert.equal(isInMonth("2026-110-01", "2026-11"), false);
+});
+
+test("category ancestry requires a live, reachable root", () => {
+  const categories = [
+    { id: "root", deleted: false, data: {} },
+    { id: "child", deleted: false, data: { parentId: "root" } },
+    { id: "leaf", deleted: false, data: { parentId: "child" } },
+    { id: "orphan", deleted: false, data: { parentId: "missing" } },
+    { id: "deleted", deleted: true, data: { parentId: "root" } },
+    { id: "detached", deleted: false, data: { parentId: "deleted" } },
+    { id: "cycle-a", deleted: false, data: { parentId: "cycle-b" } },
+    { id: "cycle-b", deleted: false, data: { parentId: "cycle-a" } },
+  ];
+  assert.equal(resolveRootCategoryId("root", categories), "root");
+  assert.equal(resolveRootCategoryId("leaf", categories), "root");
+  for (const id of ["missing", "orphan", "deleted", "detached", "cycle-a"]) {
+    assert.equal(resolveRootCategoryId(id, categories), null, id);
+  }
+});
+
 const expense = (data: Record<string, unknown>) => ({
   data: {
     day: "2026-11-01",

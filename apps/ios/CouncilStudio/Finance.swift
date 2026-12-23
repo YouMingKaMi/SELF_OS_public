@@ -3,6 +3,7 @@ import CouncilCore
 import SwiftUI
 
 struct FinanceScreen: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
   @Environment(\.scenePhase) private var scenePhase
   @AppStorage("studio-wechat-pay-dismissed-incident") private var dismissedWeChatIncident = ""
@@ -114,7 +115,7 @@ struct FinanceScreen: View {
   func name(_ id: String) -> String { categories.first { $0.id == id }?.title ?? "未分类" }
 
   var body: some View {
-    let asOf = Day.today
+    let asOf = businessDay
     let report = FinanceReport(expenses: expenses, filtered: filtered, month: month, basis: basis, asOf: asOf)
     let budget = studio.all("budget").first { $0.text("month") == month }
     let budgetMinor = budget.flatMap { FinanceRules.minor($0.text("amountMinor")) }
@@ -158,6 +159,27 @@ struct FinanceScreen: View {
               type: "budget", record: budget, defaults: ["month": .string(month)], fields: ["amountMinor"])
           }
           Button("新分类", systemImage: "folder.badge.plus") { form = EntityForm(type: "category") }
+          if studio.isBetaMode {
+            Menu("管理分类") {
+              ForEach(categories) { item in
+                Button(item.title) { form = EntityForm(type: "category", record: item) }
+              }
+              if categories.isEmpty {
+                Button("创建餐饮与正餐") {
+                  let parent = UUID().uuidString.lowercased()
+                  let child = UUID().uuidString.lowercased()
+                  Task {
+                    if await studio.saveTogether([
+                      BatchPut(type: "category", id: parent, data: ["name": .string("餐饮"), "necessary": .bool(true)], version: 0),
+                      BatchPut(type: "category", id: child, data: ["name": .string("正餐"), "parentId": .string(parent), "necessary": .bool(true)], version: 0)
+                    ]), let row = studio.record(parent, in: "category") {
+                      await studio.update(row, ["defaultChildId": .string(child)])
+                    }
+                  }
+                }
+              }
+            }
+          }
           Button("新固定支出", systemImage: "repeat") { form = EntityForm(type: "recurringExpense", defaults: ["active": .bool(true)]) }
         } label: {
           Image(systemName: "ellipsis")
@@ -172,6 +194,9 @@ struct FinanceScreen: View {
       }
     }
     .studioScreen("花销")
+    .onChange(of: businessDay) { previous, current in
+      month = BusinessDate.following(month, from: previous, to: current)
+    }
     .task {
       await studio.refreshWeChatPayStatus()
       wechatStatusChecked = true
@@ -225,7 +250,7 @@ struct FinanceScreen: View {
     let days = Double(report.summary.days.count)
     let monthDays = Double(HabitRules.days(in: month).count)
     let pace = monthDays > 0 ? days / monthDays : 0
-    let isCurrent = month == String(Day.today.prefix(7))
+    let isCurrent = month == String(businessDay.prefix(7))
     let shown = report.summary.total
     let projected = isCurrent && days > 0 ? shown / Decimal(days) * Decimal(monthDays) : shown
     return VStack(alignment: .leading, spacing: 16) {
@@ -386,7 +411,7 @@ struct FinanceScreen: View {
           BarMark(
             x: .value("日", Int(day.day.suffix(2)) ?? 0),
             y: .value("元", NSDecimalNumber(decimal: day.minor / 100).doubleValue), width: 6
-          ).foregroundStyle(day.day == Day.today ? Ink.amber : Ink.text).clipShape(Capsule())
+          ).foregroundStyle(day.day == businessDay ? Ink.amber : Ink.text).clipShape(Capsule())
         }
       }.chartXAxis {
         AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) }
@@ -409,7 +434,7 @@ struct FinanceScreen: View {
   // MARK: Long-term
 
   @ViewBuilder var longTerm: some View {
-    let asOf = Day.today
+    let asOf = businessDay
     let view = FinanceRules.longTerm(expenses, month: month, asOf: asOf)
     let current = month >= String(asOf.prefix(7))
     let inUse = view.shown.filter { !FinanceRules.isHistory($0, asOf: asOf) }
@@ -450,7 +475,7 @@ struct FinanceScreen: View {
     }
   }
   func longRow(_ row: Record) -> some View {
-    let asOf = Day.today
+    let asOf = businessDay
     let start = row.text("startDay")
     let end = FinanceRules.effectiveEnd(row, asOf: asOf)
     let ended = FinanceRules.isHistory(row, asOf: asOf)
@@ -524,9 +549,9 @@ struct ExpenseSheet: View {
   var purposeOnly = false
   @State private var amount = ""
   @State private var title = ""
-  @State private var category = ""
-  @State private var child = ""
-  @State private var necessary: Bool? = true
+  @State private var categoryChoice: String?
+  @State private var childChoice: String?
+  @State private var necessaryChoice: Bool?
   @State private var day = Date()
   @State private var mode = "immediate"
   @State private var start = Date()
@@ -539,7 +564,34 @@ struct ExpenseSheet: View {
   private enum ExpenseField { case amount, title, note }
   @FocusState private var focusedField: ExpenseField?
   var parents: [Record] { studio.all("category").filter { $0.text("parentId").isEmpty } }
-  var children: [Record] { studio.all("category").filter { $0.text("parentId") == category && !category.isEmpty } }
+  private var defaultParent: Record? {
+    parents.first(where: isDining) ?? parents.first(where: { $0.flag("necessary") }) ?? parents.first
+  }
+  private var category: String { categoryChoice ?? record?.text("categoryId") ?? defaultParent?.id ?? "" }
+  private var child: String { childChoice ?? record?.text("subcategoryId") ?? defaultParent.map(defaultChild) ?? "" }
+  private var necessary: Bool? {
+    if record != nil { return necessaryChoice }
+    return necessaryChoice ?? defaultParent?.flag("necessary") ?? true
+  }
+  var children: [Record] {
+    guard let parent = parents.first(where: { $0.id == category }) else { return [] }
+    return captureChildren(of: parent, keeping: child)
+  }
+  private func isDining(_ row: Record) -> Bool {
+    row.title == "餐饮" || row.title == "饮食"
+  }
+  private func captureChildren(of parent: Record, keeping selected: String = "") -> [Record] {
+    studio.all("category").filter { row in
+      row.text("parentId") == parent.id &&
+        (row.id == selected || parent.flag("showMealTypes") || !isDining(parent) || !["早餐", "午餐", "晚餐"].contains(row.title))
+    }
+  }
+  private func defaultChild(of parent: Record) -> String {
+    let choices = captureChildren(of: parent)
+    if let selected = choices.first(where: { $0.id == parent.text("defaultChildId") }) { return selected.id }
+    if isDining(parent), let meal = choices.first(where: { $0.title == "正餐" }) { return meal.id }
+    return ""
+  }
   private var savedMerchant: String {
     guard let record else { return "" }
     let source = record.text("wechatMerchant")
@@ -587,30 +639,30 @@ struct ExpenseSheet: View {
           VStack(alignment: .leading, spacing: 10) {
             Text("用途").font(Ink.micro).foregroundStyle(Ink.text3)
             FlowChips(items: parents.map { ($0.id, $0.title) }, selection: category) { id in
-              category = category == id ? "" : id
+              categoryChoice = category == id ? "" : id
               if let row = parents.first(where: { $0.id == category }) {
-                necessary = row.data["necessary"]?.boolValue ?? necessary
-                child = row.text("defaultChildId")
+                necessaryChoice = row.data["necessary"]?.boolValue ?? necessary
+                childChoice = defaultChild(of: row)
               } else {
-                child = ""
+                childChoice = ""
               }
             }
             if !children.isEmpty {
               FlowChips(items: children.map { ($0.id, $0.title) }, selection: child, small: true) { id in
-                child = child == id ? "" : id
+                childChoice = child == id ? "" : id
               }
             }
           }
           if !purposeOnly {
             VStack(spacing: 0) {
               if let record, record.data["necessary"]?.boolValue == nil {
-                Picker("必要性", selection: $necessary) {
+                Picker("必要性", selection: $necessaryChoice) {
                   Text("待确认").tag(nil as Bool?)
                   Text("必要").tag(true as Bool?)
                   Text("非必要").tag(false as Bool?)
                 }.padding(.vertical, 10)
               } else {
-                Toggle("必要支出", isOn: Binding(get: { necessary == true }, set: { necessary = $0 }))
+                Toggle("必要支出", isOn: Binding(get: { necessary == true }, set: { necessaryChoice = $0 }))
                   .padding(.vertical, 10)
               }
               Hairline()
@@ -684,18 +736,11 @@ struct ExpenseSheet: View {
   func load() {
     guard let record else {
       focusedField = .amount
-      if let first = parents.first(where: { $0.flag("necessary") }) ?? parents.first {
-        category = first.id
-        necessary = first.flag("necessary")
-        child = first.text("defaultChildId")
-      }
       return
     }
     amount = Money.yuan(record.text("amountMinor"))
     title = record.title
-    category = record.text("categoryId")
-    child = record.text("subcategoryId")
-    necessary = record.data["necessary"]?.boolValue
+    necessaryChoice = record.data["necessary"]?.boolValue
     day = CalendarDays.date(record.text("day")) ?? Date()
     mode = record.text("mode", "immediate")
     start = CalendarDays.date(record.text("startDay")) ?? day

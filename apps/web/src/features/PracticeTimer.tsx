@@ -1,4 +1,4 @@
-import { isPomodoro, pomodoroSeconds, sessionElapsedSeconds, timeSummary } from "../../../../modules/practice/index.ts";
+import { isPomodoro, pomodoroPauseDeadline, pomodoroSeconds, sessionElapsedSeconds, timeSummary } from "../../../../modules/practice/index.ts";
 import React, { useState, useEffect, useSyncExternalStore } from "react";
 import {
   useEntities,
@@ -35,12 +35,14 @@ export function PracticeTimerModePicker() {
 
 export const pomodoroNoticeText = "番茄钟完成 · 已记录 25 分钟";
 
-export function PomodoroNotice({ onDismiss }: { onDismiss: () => void }) {
+export function PomodoroNotice({ kind, onDismiss }: { kind: "completed" | "pauseExpired"; onDismiss: () => void }) {
+  const title = kind === "completed" ? "番茄钟完成" : "番茄钟暂停超时";
+  const detail = kind === "completed" ? "已记录 25 分钟" : "本次已作废，专注时间已保留";
   return (
     <div className="pomodoro-notice" role="status">
-      <button type="button" onClick={onDismiss} aria-label={pomodoroNoticeText + "，点击关闭"}>
-        <strong>番茄钟完成</strong>
-        <span>已记录 25 分钟</span>
+      <button type="button" onClick={onDismiss} aria-label={title + " · " + detail + "，点击关闭"}>
+        <strong>{title}</strong>
+        <span>{detail}</span>
       </button>
     </div>
   );
@@ -61,18 +63,26 @@ export function sessionSeconds(e: Entity, now = Date.now()) {
 export function Timer({ session }: { session: Entity }) {
   const [now, setNow] = useState(Date.now());
   const running = session.data.status === "running";
+  const pauseDeadline = pomodoroPauseDeadline(session);
   useEffect(() => {
-    if (!running) return;
+    if (!running && pauseDeadline === undefined) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [running]);
+  }, [running, pauseDeadline]);
   const elapsed = sessionSeconds(session, now);
   const countdown = isPomodoro(session);
   return (
-    <span className="timer-digits" aria-label={countdown ? "番茄钟剩余时间" : undefined}>
-      {countdown ? duration(Math.ceil(pomodoroSeconds - elapsed)).slice(3) : duration(elapsed)}
-    </span>
+    <>
+      <span className="timer-digits" aria-label={countdown ? "番茄钟剩余时间" : undefined}>
+        {countdown ? duration(Math.ceil(pomodoroSeconds - elapsed)).slice(3) : duration(elapsed)}
+      </span>
+      {pauseDeadline !== undefined && (
+        <span className="pomodoro-pause-remaining">
+          可暂停 {duration(Math.ceil((pauseDeadline - 1 - now) / 1000)).slice(3)}
+        </span>
+      )}
+    </>
   );
 }
 export function FloatingTimer() {

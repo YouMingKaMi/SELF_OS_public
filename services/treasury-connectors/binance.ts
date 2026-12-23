@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { Balances, filterHoldingsByMinUsd, isPositiveDecimal, record, records } from "./balances.ts";
+import { type ExchangeHolding, Balances, filterHoldingsByMinUsd, isPositiveDecimal, record, records } from "./balances.ts";
 import { endpointOrigin, environmentProxy, httpJson, HttpStatusError } from "./http.ts";
 
 export type BinanceOptions = {
@@ -8,13 +8,14 @@ export type BinanceOptions = {
   baseUrl?: string;
   proxy?: string;
   minValueUsd?: string;
+  onFiltered?: (symbols: string[], balances: ExchangeHolding[]) => void;
   onFundingUnavailable?: () => void;
 };
 
 const usdQuotes = ["USDT", "USDC", "FDUSD", "USD"];
 const unsupportedUsdSuffixes = ["BUSD", "TUSD", "PYUSD"];
 
-export async function fetchBinanceBalances(options: BinanceOptions, request = httpJson) {
+export function binanceClient(options: BinanceOptions, request = httpJson) {
   const origin = endpointOrigin(options.baseUrl ?? "https://api.binance.com");
   const proxy = options.proxy ?? environmentProxy();
 
@@ -43,6 +44,11 @@ export async function fetchBinanceBalances(options: BinanceOptions, request = ht
     }
   }
 
+  return {query, spotTickers};
+}
+
+export async function fetchBinanceBalances(options: BinanceOptions, request = httpJson) {
+  const {query, spotTickers} = binanceClient(options, request);
   async function positions(kind: "flexible" | "locked") {
     const result: Record<string, unknown>[] = [];
     let expected: number | undefined;
@@ -70,10 +76,11 @@ export async function fetchBinanceBalances(options: BinanceOptions, request = ht
     positions("locked"),
   ]);
 
+  const receipts = new Set(flexible.map(row => "LD" + String(row.asset).trim().toUpperCase()));
   const amounts = new Balances();
   for (const row of records(record(spot).balances)) {
     // The underlying asset of a flexible Earn receipt is already in the position list.
-    if (typeof row.asset === "string" && row.asset.trim().toUpperCase().startsWith("LD")) continue;
+    if (typeof row.asset === "string" && receipts.has(row.asset.trim().toUpperCase())) continue;
     amounts.add(row.asset, row.free, row.locked);
   }
   if (funding === null) options.onFundingUnavailable?.();
@@ -99,5 +106,9 @@ export async function fetchBinanceBalances(options: BinanceOptions, request = ht
   }
   const usdPrices = new Map([...prices].map(([symbol, { price }]) => [symbol, price]));
   if (![...usdPrices.values()].some(isPositiveDecimal)) throw new Error(tickerError);
-  return filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd);
+  const keep = filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd);
+  const retained = new Set(keep.map(row => row.symbol));
+  const hidden = holdings.filter(row => !retained.has(row.symbol));
+  options.onFiltered?.(hidden.map(row => row.symbol), hidden);
+  return keep;
 }

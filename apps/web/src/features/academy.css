@@ -1,0 +1,830 @@
+.academy-directory,
+.academy-time,
+.academy-bar,
+.ac-overview {
+  min-width: 0;
+  flex: none;
+  container-type: inline-size;
+}
+.academy-bar[hidden] {
+  display: none;
+}
+.academy-directory,
+.academy-time,
+.ac-overview,
+.ac-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.academy-directory,
+.ac-overview,
+.academy-time {
+  padding-bottom: 84px;
+}
+
+/* ───────────── shared toolbars & typography ───────────── */
+.ac-tools,
+.ac-tools-left,
+.ac-tools-right,
+.ac-create,
+.ac-head,
+.ac-head-identity,
+.ac-head-actions,
+.academy-actions,
+.ac-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ac-tools,
+.ac-create,
+.academy-actions {
+  flex-wrap: wrap;
+  flex: none;
+}
+.ac-tools {
+  justify-content: space-between;
+  gap: 10px;
+}
+.ac-tools-left {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ac-tools-right {
+  gap: 8px;
+  margin-left: auto;
+}
+.ac-tools h2 {
+  font-size: var(--fs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ac-tools h2 small {
+  margin-left: 4px;
+  font-family: var(--mono);
+  font-weight: 400;
+}
+.academy-directory small,
+.ac-overview small,
+.academy-time small,
+.academy-today {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-3);
+}
+.ac-filter button {
+  font-size: var(--fs-xs);
+}
+
+/* Create form */
+.ac-create {
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+}
+.ac-create input {
+  width: min(260px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+}
+
+/* ───────────── Academy Directory (Tech-Tree Cards) ───────────── */
+.academy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+  gap: var(--gap);
+}
+.academy-grid button.ac-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 13px;
+  min-width: 0;
+  height: auto;
+  padding: 15px 16px 13px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  text-align: left;
+  white-space: normal;
+  transition: background 0.14s, border-color 0.14s;
+}
+.academy-grid button.ac-card:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--line-3);
+}
+.ac-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.ac-card-head > svg {
+  margin-left: auto;
+  margin-top: 2px;
+  color: var(--text-4);
+  flex: none;
+  transition: color 0.14s, transform 0.14s;
+}
+.academy-grid button.ac-card:hover .ac-card-head > svg {
+  color: var(--text);
+  transform: translate(1.5px, -1.5px);
+}
+.ac-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: var(--text-2);
+  background: var(--surface-3);
+  border: 1px solid var(--line-2);
+}
+.ac-mark.sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.ac-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.ac-card-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ac-card-name strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-card-sub {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex: none;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+/* Tech-tree branch micro-chips on directory card (strict single row so all card heatmaps align) */
+.ac-branches {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  overflow: hidden;
+}
+.ac-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.academy-grid button.ac-card:hover .ac-branch-chip {
+  background: var(--surface-3);
+  border-color: var(--line-2);
+}
+.ac-branch-chip.more {
+  flex: none;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+.ac-branch-empty {
+  font-size: var(--fs-xs);
+  color: var(--text-4);
+}
+
+/* 24-week OLED Ink mini heatmap inside each card */
+.ac-mini-heat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding: 9px 10px 10px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface-2));
+  border: 1px solid var(--line);
+}
+.ac-mini-heat-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+.ac-mini-heat-head b {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-2);
+  letter-spacing: -0.02em;
+  word-spacing: -0.15em;
+}
+.ac-mini-heat-grid {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--weeks, 24), minmax(0, 1fr));
+  grid-auto-flow: column;
+  gap: 2px;
+}
+.ac-mini-heat-grid i {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 2px;
+}
+.ac-mini-heat-grid i[data-level="0"] {
+  background: color-mix(in srgb, var(--surface-3) 76%, var(--surface));
+}
+.ac-mini-heat-grid i[data-level="1"] {
+  background: color-mix(in srgb, var(--text) 28%, var(--surface-3));
+}
+.ac-mini-heat-grid i[data-level="2"] {
+  background: color-mix(in srgb, var(--text) 52%, var(--surface-3));
+}
+.ac-mini-heat-grid i[data-level="3"] {
+  background: color-mix(in srgb, var(--text) 76%, var(--surface-3));
+}
+.ac-mini-heat-grid i[data-level="4"] {
+  background: var(--text);
+}
+.ac-mini-heat-grid i.future {
+  background: transparent;
+}
+.ac-mini-heat-grid i.today {
+  box-shadow: inset 0 0 0 1px var(--text-2);
+}
+
+/* Card footer */
+.ac-card-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ac-card-foot b {
+  margin-left: 3px;
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  word-spacing: -0.15em;
+}
+
+/* ───────────── Center Header Shell (.academy-bar) ───────────── */
+.academy-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ac-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ac-head-identity {
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ac-head-identity h1 {
+  font-size: var(--fs-lg);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.ac-back {
+  padding-left: 0;
+  padding-right: 4px;
+  color: var(--text-3);
+}
+.ac-back:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+.ac-divider {
+  color: var(--text-4);
+  font-size: var(--fs-sm);
+}
+.ac-focus-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line-3);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  flex: none;
+}
+.ac-head-actions {
+  margin-left: auto;
+  gap: 10px;
+  flex: none;
+}
+.ac-head-today {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ac-head-today b {
+  color: var(--text);
+  font-weight: 550;
+}
+.ac-head-today.live b {
+  color: var(--warn);
+}
+.ac-practice-btn {
+  color: var(--text-2);
+}
+.ac-goal {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  line-height: 1.5;
+  margin-top: 2px;
+}
+.ac-mobile-goal {
+  display: none;
+}
+
+/* Tab bar: crisp underline only, never filled grey box on hover/press */
+.academy-bar nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--line-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.academy-bar nav::-webkit-scrollbar {
+  display: none;
+}
+.academy-bar nav button {
+  position: relative;
+  color: var(--text-3);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  height: 36px;
+  padding: 0 2px;
+  gap: 7px;
+  flex: none;
+  font-size: var(--fs);
+  font-weight: 450;
+}
+.academy-bar nav button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+.academy-bar nav button[aria-pressed="true"] {
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--text);
+}
+.ac-tab-count {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  line-height: 1.3;
+}
+.academy-bar nav button[aria-pressed="true"] .ac-tab-count {
+  color: var(--text-2);
+}
+.ac-nav-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line-3);
+  flex: none;
+}
+
+.academy-today {
+  margin-right: auto;
+}
+.academy-today b {
+  margin-left: 4px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* ───────────── Two-Column Workbench Layout ───────────── */
+.ac-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(260px, 1fr);
+  gap: var(--gap);
+  align-items: start;
+  min-width: 0;
+}
+.ac-stack {
+  min-width: 0;
+}
+
+/* Overview Chart Foot */
+.ac-chart-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ac-chart-foot b {
+  color: var(--text);
+  font-weight: 550;
+}
+
+/* Interactive Tech-Tree Branch Rows (Overview & Time Breakdown) */
+.ac-branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ac-branch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(56px, 96px) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: var(--r);
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+}
+.ac-branch-list.compact .ac-branch-row {
+  grid-template-columns: minmax(0, 1fr) 52px auto;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 6px;
+}
+.ac-branch-list.compact .ac-branch-row b {
+  min-width: 44px;
+}
+.ac-branch-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.ac-branch-row.selected {
+  background: var(--fill);
+}
+.ac-branch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ac-branch-info strong {
+  font-size: var(--fs);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-branch-info small {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ac-share-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+.ac-share-track i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--text-2);
+}
+.ac-branch-row.selected .ac-share-track i,
+.ac-branch-row:hover .ac-share-track i {
+  background: var(--text);
+}
+.ac-branch-row b {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+  text-align: right;
+  min-width: 50px;
+}
+.ac-branch-row.selected b,
+.ac-branch-row:hover b {
+  color: var(--text);
+}
+.ac-branch-row > svg {
+  color: var(--text-4);
+}
+.ac-branch-row:hover > svg {
+  color: var(--text-2);
+}
+
+/* Note rows & Progress timeline */
+.ac-layout .ac-row {
+  width: 100%;
+  padding: 8px 6px;
+  height: auto;
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--text-2);
+  font-weight: 450;
+  background: transparent;
+  border-radius: var(--r-sm);
+}
+.ac-layout .ac-row + .ac-row {
+  border-top: 1px solid var(--line);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.ac-layout button.ac-row:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.ac-row > svg {
+  color: var(--text-3);
+}
+.ac-row span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ac-row b,
+.academy-day b {
+  font: 500 var(--fs-sm) var(--mono);
+  color: var(--text);
+}
+.ac-row-empty {
+  color: var(--text-3);
+}
+
+.ac-layout time {
+  color: var(--text-3);
+  font: var(--fs-xs) var(--mono);
+  flex: none;
+}
+
+/* Progress timeline matching Practice.tsx */
+.ac-progress {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 0;
+}
+.ac-progress + .ac-progress {
+  border-top: 1px solid var(--line);
+}
+.ac-progress time {
+  padding-top: 2px;
+}
+.ac-progress-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ac-copy {
+  line-height: 1.65;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ac-progress p {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ac-progress-tag {
+  align-self: flex-start;
+  font-size: var(--fs-micro);
+  color: var(--text-4);
+}
+
+/* ───────────── Time Statistics (.academy-time) ───────────── */
+/* Mirrors Month stepper pattern: custom label + transparent native select overlay, zero duplicate arrows */
+.ac-scope-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control);
+  padding: 0 9px 0 11px;
+  border-radius: var(--r);
+  background: var(--fill);
+  border: 1px solid transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  flex: 0 1 auto;
+  max-width: 190px;
+  transition: background 0.12s, border-color 0.12s;
+}
+.ac-scope-select:hover {
+  background: var(--fill-hover);
+}
+.ac-scope-select:focus-within {
+  border-color: var(--line-3);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.ac-scope-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-scope-select > svg {
+  flex: none;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.ac-scope-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.academy-time .rhythm {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  gap: 14px;
+}
+.academy-time .rhythm > header {
+  display: none;
+}
+/* Keep 4-metric strip in a single crisp row inside the left 2-column panel */
+.academy-time .rhythm .stats-strip {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.academy-time .rhythm .stats-strip > div {
+  padding: 10px 10px;
+}
+.academy-time .rhythm .stats-strip strong {
+  font-size: var(--fs-md);
+}
+.academy-time .pomo-metric {
+  padding: 9px 9px;
+}
+.academy-time .pomo-metric-val strong {
+  font-size: 17px;
+}
+.ac-day + .ac-day {
+  border-top: 1px solid var(--line);
+}
+.academy-day {
+  display: grid;
+  grid-template-columns: 40px 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  cursor: pointer;
+  list-style: none;
+}
+.academy-day::-webkit-details-marker {
+  display: none;
+}
+.academy-day span,
+.academy-day i {
+  display: block;
+  height: 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+}
+.academy-day i {
+  background: var(--text-2);
+}
+.academy-day > svg {
+  color: var(--text-4);
+  transition: transform 0.14s;
+}
+.ac-day[open] .academy-day > svg {
+  transform: rotate(90deg);
+  color: var(--text-2);
+}
+.ac-day .ac-row {
+  padding: 6px 4px 6px 12px;
+  font-size: var(--fs-sm);
+}
+.ac-day-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-4);
+}
+
+/* ───────────── Mobile Studio Overrides ───────────── */
+.ms-shell .academy-bar button,
+.ms-shell .academy-day,
+.ms-shell .ac-tools button {
+  min-height: 44px;
+}
+.ms-shell .academy-today {
+  display: block;
+  padding-bottom: 6px;
+}
+.ms-shell .ac-mobile-goal {
+  display: block;
+  margin-bottom: 6px;
+}
+
+/* ───────────── Responsive Container Queries ───────────── */
+@container (max-width: 680px) {
+  .ac-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 520px) {
+  .academy-directory > .stats-strip,
+  .ac-overview > .stats-strip,
+  .ac-layout .stats-strip,
+  .academy-time .rhythm .stats-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ac-layout .stats-strip strong {
+    font-size: var(--fs-md);
+  }
+  .ac-layout .stats-strip > div {
+    padding: 10px 8px;
+  }
+  .ac-head-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .academy-bar nav {
+    gap: 14px;
+  }
+  .ac-tools-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .ac-scope-select {
+    max-width: 140px;
+  }
+}
+@container (max-width: 435px) {
+  .ac-layout .heat-months span:nth-child(even) {
+    visibility: hidden;
+  }
+  .ac-layout .heat-months span:last-child {
+    visibility: visible;
+  }
+  .ac-layout .heat-months span:nth-last-child(2) {
+    visibility: hidden;
+  }
+}

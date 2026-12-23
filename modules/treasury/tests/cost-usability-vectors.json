@@ -1,0 +1,100 @@
+[
+  {
+    "name": "a same-time buy precedes the sale even if the sale ID sorts first, neither changes balances",
+    "asset": {"kind": "crypto", "currency": "USD"},
+    "actual": {"a": "1"},
+    "entries": [
+      {"id": "a", "at": "2026-11-01T00:00:00Z", "walletId": "a", "quantity": "0", "costKind": "sell", "costQuantity": "1", "costAmount": "180"},
+      {"id": "z", "at": "2026-11-01T00:00:00Z", "walletId": "a", "quantity": "0", "costKind": "buy", "costQuantity": "2", "costAmount": "300"}
+    ],
+    "expected": {
+      "currency": "USD", "hasCost": true, "coveredQuantity": "1", "totalCost": "150", "averageCost": "150",
+      "actualQuantity": "1", "unreconciledDelta": "0", "status": "reconciled", "unrealizedPnl": null, "unrealizedReturnPct": null,
+      "realizedPnl": "30",
+      "points": [
+        {"id": "z", "at": "2026-11-01T00:00:00Z", "kind": "buy", "averageCost": "150"},
+        {"id": "a", "at": "2026-11-01T00:00:00Z", "kind": "sell", "averageCost": "150"}
+      ]
+    }
+  },
+  {
+    "name": "manual zero-cost yield dilutes the average and uses the CNY manual price",
+    "asset": {"kind": "stock", "manualPrice": "35"},
+    "actual": {"a": "4"},
+    "entries": [
+      {"id": "buy", "at": "2026-11-01T00:00:00Z", "walletId": "a", "quantity": "2", "costKind": "buy", "costAmount": "100"},
+      {"id": "yield", "at": "2026-11-02T00:00:00Z", "walletId": "a", "quantity": "2", "costKind": "yield", "costAmount": "0"}
+    ],
+    "expected": {
+      "currency": "CNY", "hasCost": true, "coveredQuantity": "4", "totalCost": "100", "averageCost": "25",
+      "actualQuantity": "4", "unreconciledDelta": "0", "status": "reconciled", "unrealizedPnl": "40", "unrealizedReturnPct": "40",
+      "points": [
+        {"id": "buy", "at": "2026-11-01T00:00:00Z", "kind": "buy", "averageCost": "50"},
+        {"id": "yield", "at": "2026-11-02T00:00:00Z", "kind": "yield", "averageCost": "25"}
+      ]
+    }
+  },
+  {
+    "name": "a foreign cost currency cannot use the CNY manual price",
+    "asset": {"kind": "stock", "currency": "USD", "manualPrice": "70", "costBasisAt": "2026-11-01T00:00:00Z", "costBasisQuantity": "1", "costBasisAmount": "9"},
+    "actual": {"a": "1"},
+    "entries": [],
+    "expected": {
+      "currency": "USD", "hasCost": true, "coveredQuantity": "1", "totalCost": "9", "averageCost": "9",
+      "actualQuantity": "1", "unreconciledDelta": "0", "status": "reconciled", "unrealizedPnl": null, "unrealizedReturnPct": null,
+      "points": [{"id": "asset", "at": "2026-11-01T00:00:00Z", "kind": "basis", "averageCost": "9"}]
+    }
+  },
+  {
+    "name": "priced sales accumulate the exact removed cost after a mixed-price close",
+    "asset": {"kind": "stock", "currency": "HKD", "costBasisAt": "2026-11-01T00:00:00Z", "costBasisQuantity": "3", "costBasisAmount": "1"},
+    "actual": {"a": "0"},
+    "entries": [
+      {"id": "first", "at": "2026-11-02T00:00:00Z", "walletId": "a", "quantity": "-1", "costKind": "sell", "costAmount": "1.2"},
+      {"id": "unpriced", "at": "2026-11-03T00:00:00Z", "walletId": "a", "quantity": "-1", "costKind": "sell"},
+      {"id": "close", "at": "2026-11-04T00:00:00Z", "walletId": "a", "quantity": "-1", "costKind": "sell", "costAmount": "0"}
+    ],
+    "expected": {
+      "currency": "HKD", "hasCost": true, "coveredQuantity": "0", "totalCost": "0", "averageCost": null,
+      "actualQuantity": "0", "unreconciledDelta": "0", "status": "reconciled", "realizedPnl": "0.533333333333",
+      "unrealizedPnl": null, "unrealizedReturnPct": null,
+      "points": [
+        {"id": "asset", "at": "2026-11-01T00:00:00Z", "kind": "basis", "averageCost": "0.333333333333"},
+        {"id": "first", "at": "2026-11-02T00:00:00Z", "kind": "sell", "averageCost": "0.333333333333"},
+        {"id": "unpriced", "at": "2026-11-03T00:00:00Z", "kind": "sell", "averageCost": "0.333333333333"},
+        {"id": "close", "at": "2026-11-04T00:00:00Z", "kind": "sell", "averageCost": null}
+      ]
+    }
+  },
+  {
+    "name": "overselling invalidates previously accumulated realized gain",
+    "asset": {"kind": "stock", "costBasisAt": "2026-11-01T00:00:00Z", "costBasisQuantity": "2", "costBasisAmount": "20"},
+    "actual": {"a": "0"},
+    "entries": [
+      {"id": "first", "at": "2026-11-02T00:00:00Z", "walletId": "a", "quantity": "-1", "costKind": "sell", "costAmount": "15"},
+      {"id": "oversell", "at": "2026-11-03T00:00:00Z", "walletId": "a", "quantity": "-2", "costKind": "sell", "costAmount": "24"}
+    ],
+    "expected": {
+      "currency": "CNY", "hasCost": true, "coveredQuantity": "0", "totalCost": "0", "averageCost": null,
+      "actualQuantity": "0", "unreconciledDelta": "0", "status": "unreconciled", "unrealizedPnl": null, "unrealizedReturnPct": null,
+      "points": [
+        {"id": "asset", "at": "2026-11-01T00:00:00Z", "kind": "basis", "averageCost": "10"},
+        {"id": "first", "at": "2026-11-02T00:00:00Z", "kind": "sell", "averageCost": "10"},
+        {"id": "oversell", "at": "2026-11-03T00:00:00Z", "kind": "sell", "averageCost": null}
+      ]
+    }
+  },
+  {
+    "name": "fiat cash ignores cost basis and priced sales",
+    "asset": {"kind": "fiat", "currency": "USD", "costBasisAt": "2026-11-01T00:00:00Z", "costBasisQuantity": "2", "costBasisAmount": "20"},
+    "actual": {"a": "1"},
+    "entries": [
+      {"id": "sell", "at": "2026-11-02T00:00:00Z", "walletId": "a", "quantity": "-1", "costKind": "sell", "costAmount": "15"}
+    ],
+    "expected": {
+      "currency": "USD", "hasCost": false, "coveredQuantity": "0", "totalCost": "0", "averageCost": null,
+      "actualQuantity": "1", "unreconciledDelta": "1", "status": "none", "unrealizedPnl": null,
+      "unrealizedReturnPct": null, "points": []
+    }
+  }
+]

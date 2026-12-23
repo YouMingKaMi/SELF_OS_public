@@ -138,12 +138,8 @@ test("offline edits survive reload, reconnect, conflict resolution, responsive l
   });
   await page.getByRole("button", { name: "深色外观", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".studio-sidebar")).not.toHaveClass(/mobile-open/);
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".studio-sidebar")!.getBoundingClientRect()
-        .right <= 0,
-  );
+  await expect(page.locator(".ms-shell")).toBeVisible();
+  await expect(page.locator(".ms-nav-title")).toHaveText("任务");
   await page.screenshot({
     path: testInfo.outputPath("tasks-mobile-dark.png"),
     fullPage: true,
@@ -153,6 +149,8 @@ test("offline edits survive reload, reconnect, conflict resolution, responsive l
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  await page.locator(".ms-nav-back").click();
+  await expect(page.locator(".ms-tabbar-wrap")).toBeVisible();
   expect(errors).toEqual([]);
   await a.close();
   await b.close();

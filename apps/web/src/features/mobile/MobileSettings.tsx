@@ -1,6 +1,8 @@
+import { restoreRecord, missingParents, purgeTargets, lastSyncLabel } from "../../data/entities.ts";
+import { BackupReview, importSummary } from "../BackupReview.tsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  importWorkspaceBackup,
+  importWorkspaceBackup, reviewImport, type ImportReview,
   isLocalMode,
   parseWorkspaceImport,
   purgeTrash,
@@ -8,6 +10,7 @@ import {
   settle,
   synchronize,
   undoPending,
+  useEntities,
   useEverything,
   usePending,
   useSyncStatus,
@@ -31,6 +34,7 @@ import {
 import { downloadFile } from "../../ui/download.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { perform, str, today } from "../../ui/shared.tsx";
+import { KIND_LABELS, pendingSummary } from "../pending-summary.ts";
 import {
   useDepartmentFolders,
   useReleaseChannel,
@@ -51,47 +55,6 @@ import {
 import "./mobile-screens.css";
 
 type SubPage = null | "conflicts" | "trash";
-
-const KIND_LABELS: Record<string, string> = {
-  department: "部门",
-  workspaceConfig: "工作区配置",
-  domain: "领域",
-  activity: "子领域",
-  problem: "问题",
-  solution: "方案",
-  practiceEvent: "推进事件",
-  session: "计时记录",
-  progress: "进展",
-  taskList: "任务清单",
-  task: "任务",
-  checklist: "准备清单",
-  checklistRun: "清单勾选",
-  focus: "当下焦点",
-  achievement: "成就",
-  habit: "习惯",
-  habitRule: "习惯规则",
-  habitLog: "习惯打卡",
-  budget: "月度预算",
-  category: "消费分类",
-  expense: "消费",
-  recurringExpense: "固定支出",
-  wallet: "国库账户",
-  asset: "资产",
-  assetPrice: "资产行情",
-  walletEntry: "国库记录",
-  document: "文章",
-  journal: "每日记录",
-  idea: "想法",
-  memoir: "回忆录",
-  excerpt: "书摘金句",
-  readingItem: "收藏",
-  metric: "指标",
-  metricLog: "指标记录",
-  importantDay: "重要日子",
-  calendarEvent: "日程",
-  storageBox: "储物箱",
-  storageItem: "储物物品",
-};
 
 function syncPresentation(state: WorkspaceSyncState, message: string): {
   label: string;
@@ -129,21 +92,6 @@ function entityTitle(e: Entity): string {
   return e.id;
 }
 
-function pendingTitle(op: Pending): string {
-  const raw =
-    op.data?.title ??
-    op.data?.name ??
-    op.data?.body ??
-    op.recoveryDraft?.data.title ??
-    op.recoveryDraft?.data.name ??
-    op.recoveryDraft?.data.body ??
-    op.server?.data.title ??
-    op.server?.data.name ??
-    op.server?.data.body;
-  if (typeof raw === "string" && raw.trim()) return raw.trim().slice(0, 80);
-  return KIND_LABELS[op.entityType] ?? op.entityType;
-}
-
 export function MobileSettings({
   theme,
   setTheme,
@@ -164,6 +112,7 @@ export function MobileSettings({
   const [importError, setImportError] = useState("");
   const [importCandidate, setImportCandidate] =
     useState<ParsedWorkspaceBackup | null>(null);
+  const [review, setReview] = useState<ImportReview | null>(null);
   const [importStrategy, setImportStrategy] =
     useState<ImportStrategy>("merge");
   const [importingNow, setImportingNow] = useState(false);
@@ -235,12 +184,16 @@ export function MobileSettings({
     setExporting(true);
     setExportNote("");
     try {
-      await downloadFile(
+      const outcome = await downloadFile(
         `SELF-OS-${today()}.json`,
         "application/json",
         writeWorkspaceExport,
       );
-      setExportNote("已导出 JSON 备份");
+      if (outcome === "android") {
+        setExportNote("请在系统窗口选择保存位置");
+      } else if (outcome === "saved") {
+        setExportNote("已导出 JSON 备份");
+      }
     } catch (error) {
       setExportNote(
         error instanceof Error ? error.message : "导出失败，请稍后重试",
@@ -261,6 +214,7 @@ export function MobileSettings({
     try {
       const text = await file.text();
       const parsed = parseWorkspaceImport(text);
+      setReview(await reviewImport(parsed));
       setImportCandidate(parsed);
       setImportStrategy("merge");
     } catch (error) {
@@ -276,13 +230,9 @@ export function MobileSettings({
     setImportError("");
     try {
       const strategy: ImportStrategy = localMode ? importStrategy : "merge";
-      const res = await importWorkspaceBackup(importCandidate, strategy);
+      const res = await importWorkspaceBackup(importCandidate, strategy, review ?? undefined, () => setImportNote("已入队，正在核对同步结果…"));
       setImportCandidate(null);
-      setImportNote(
-        res.mode === "local"
-          ? `恢复完成：新增 ${res.imported} 条，更新 ${res.updated} 条${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ""}`
-          : `已加入同步队列：新增 ${res.imported} 条，更新 ${res.updated} 条${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ""}`,
-      );
+      setImportNote(importSummary(res));
     } catch (error) {
       setImportError(
         error instanceof Error ? error.message : "导入失败，请稍后重试",
@@ -320,8 +270,8 @@ export function MobileSettings({
               </div>
               <div className="mk-row-sub">
                 {isBeta
-                  ? "已开放实验功能：当下焦点、日程与时间线"
-                  : "仅展示稳定模块 · 切至测试版可体验当下焦点、日程、书摘金句"}
+                  ? "已开放实验功能：当下焦点、书摘金句等"
+                  : "仅展示稳定模块 · 切至测试版可体验当下焦点、书摘金句"}
               </div>
             </div>
           </div>
@@ -364,7 +314,7 @@ export function MobileSettings({
               <div className="mk-row-sub">
                 {pending.length > 0
                   ? `${syncStatus.message} · 待同步 ${pending.length} 条`
-                  : "轻触立即与服务器同步"}
+                  : "轻触立即同步 · 配对码仅供本人设备使用"}
               </div>
             </div>
             <div className="mk-row-right">
@@ -478,10 +428,10 @@ export function MobileSettings({
         >
           <div className="mk-row-main">
             <div className="mk-row-title">
-              {exporting ? "正在导出备份…" : "导出全部备份 (JSON)"}
+              {exporting ? "正在导出备份…" : "导出本机备份 (JSON)"}
             </div>
             <div className="mk-row-sub">
-              {exportNote || `当前本机已保存 ${overview.live} 条记录`}
+              {exportNote || `本机 ${overview.live} 条，回收站 ${overview.deleted} 条${localMode ? "" : " · 上次成功同步 " + lastSyncLabel()} · 统计按上海时间`}
             </div>
           </div>
           <div className="mk-row-right">
@@ -614,6 +564,7 @@ export function MobileSettings({
               </div>
             )}
 
+            {review && importStrategy === "merge" && <BackupReview review={review} onChange={setReview} />}
             {localMode ? (
               <>
                 <div className="mk-section-label">导入方式</div>
@@ -628,13 +579,13 @@ export function MobileSettings({
                 />
                 <p className="mfx-footnote" style={{ marginTop: 0 }}>
                   {importStrategy === "merge"
-                    ? "保留本机已有记录，补齐缺失条目，并按更新时间保留较新版本。"
+                    ? "仅补齐本机缺失的有效记录。"
                     : "清空本机当前全部记录，完全还原为这份备份文件里的状态（建议先导出当前数据）。"}
                 </p>
               </>
             ) : (
               <p className="mfx-footnote" style={{ marginTop: 0 }}>
-                当前已连接服务器，将自动以「合并导入」方式按依赖顺序写入并同步到其他设备，不会清空服务器已有数据。
+                已勾选的变更将同步至其他设备，请确认后导入并核对同步结果。
               </p>
             )}
 
@@ -676,6 +627,7 @@ function ConflictsSubPage({
   queued: Pending[];
   onBack: () => void;
 }) {
+  const { entities: pendingRecords } = useEntities(...new Set(pending.map((op) => op.entityType)));
   return (
     <MobileSubPage
       title={conflicts.length > 0 ? "待处理冲突" : "本机待发送"}
@@ -705,46 +657,25 @@ function ConflictsSubPage({
                     ? `无法提交：${op.error ?? "内容需要检查"}`
                     : "另一端已经修改这条记录，本机版本仍被保留。";
 
-              const localPreview = op.recoveryDraft
-                ? op.recoveryDraft.deleted
-                  ? "删除记录"
-                  : String(
-                      op.recoveryDraft.data.body ??
-                        op.recoveryDraft.data.title ??
-                        op.recoveryDraft.data.name ??
-                        op.recoveryDraft.type,
-                    )
-                : null;
-
-              const serverPreview = op.server
-                ? String(
-                    op.server.data.body ??
-                      op.server.data.title ??
-                      op.server.data.name ??
-                      "",
-                  )
-                : null;
+              const summary = pendingSummary(op, pendingRecords.find((row) => row.id === op.entityId)?.data);
 
               return (
                 <InkCard key={op.operationId} variant="tight">
                   <div className="mk-row-main">
-                    <div className="mk-row-title">{pendingTitle(op)}</div>
-                    <div className="mk-row-sub warn">
-                      {KIND_LABELS[op.entityType] ?? op.entityType} · {reason}
-                    </div>
+                    <div className="mk-row-title">{summary.title}</div>
+                    <div className="mk-row-sub">{summary.metadata}</div>
+                    <div className="mk-row-sub warn">{reason}</div>
                   </div>
 
-                  {localPreview && (
-                    <blockquote className="mfx-quote">
-                      <span className="mfx-quote-label">本机草稿</span>
-                      {localPreview.slice(0, 300)}
-                    </blockquote>
-                  )}
+                  <blockquote className="mfx-quote">
+                    <span className="mfx-quote-label">本机改动</span>
+                    {summary.local.map((line, index) => <div key={index}>{line}</div>)}
+                  </blockquote>
 
-                  {serverPreview && (
+                  {summary.server && (
                     <blockquote className="mfx-quote">
-                      <span className="mfx-quote-label">服务器版本</span>
-                      {serverPreview.slice(0, 300)}
+                      <span className="mfx-quote-label">服务器当前 · {summary.server.metadata}</span>
+                      {summary.server.lines.map((line, index) => <div key={index}>{line}</div>)}
                     </blockquote>
                   )}
 
@@ -781,31 +712,35 @@ function ConflictsSubPage({
               aside={`${queued.length} 条`}
             />
             <InkCard variant="compact">
-              {queued.map((op, index) => (
-                <React.Fragment key={op.operationId}>
-                  {index > 0 && <InkHairline />}
-                  <div className="mk-row">
-                    <div className="mk-row-main">
-                      <div className="mk-row-title clamp-1">
-                        {pendingTitle(op)}
+              {queued.map((op, index) => {
+                const summary = pendingSummary(op, pendingRecords.find((row) => row.id === op.entityId)?.data);
+                return (
+                  <React.Fragment key={op.operationId}>
+                    {index > 0 && <InkHairline />}
+                    <div className="mk-row">
+                      <div className="mk-row-main">
+                        <div className="mk-row-title clamp-1">{summary.title}</div>
+                        <div className="mk-row-sub">
+                          {summary.metadata} · {op.state === "sending" ? "正在发送" : "等待同步"}
+                        </div>
+                        <blockquote className="mfx-quote">
+                          <span className="mfx-quote-label">本机改动</span>
+                          {summary.local.map((line, index) => <div key={index}>{line}</div>)}
+                        </blockquote>
                       </div>
-                      <div className="mk-row-sub">
-                        {KIND_LABELS[op.entityType] ?? op.entityType} ·{" "}
-                        {op.state === "sending" ? "正在发送" : "等待同步"}
-                      </div>
+                      {op.state === "queued" && (
+                        <button
+                          type="button"
+                          className="mk-pill sm"
+                          onClick={() => perform(undoPending(op.entityId))}
+                        >
+                          撤销
+                        </button>
+                      )}
                     </div>
-                    {op.state === "queued" && (
-                      <button
-                        type="button"
-                        className="mk-pill sm"
-                        onClick={() => perform(undoPending(op.entityId))}
-                      >
-                        撤销
-                      </button>
-                    )}
-                  </div>
-                </React.Fragment>
-              ))}
+                  </React.Fragment>
+                );
+              })}
             </InkCard>
           </>
         )}
@@ -867,7 +802,7 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
 
   async function restoreOne(e: Entity) {
     setNotice("");
-    await perform(put(e.type, e.data, e));
+    await perform(restoreRecord(e));
     if (e.type === "department") {
       await perform(unhideBuiltinIfNeeded(e.id));
     }
@@ -876,7 +811,7 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
   async function purgeOne(e: Entity) {
     if (
       !window.confirm(
-        `确定彻底删除「${entityTitle(e)}」吗？\n删除后无法恢复，并会同步从所有设备移除。`,
+        `确定彻底删除${purgeTargets(e).length === 2 ? "整笔划转（两条流水）" : ""}「${entityTitle(e)}」吗？\n删除后无法恢复，并会同步从所有设备移除。`,
       )
     ) {
       return;
@@ -884,7 +819,7 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
     setBusyId(e.id);
     setNotice("");
     try {
-      const res = await purgeTrash([{ entityType: e.type, entityId: e.id }]);
+      const res = await purgeTrash(purgeTargets(e));
       setNotice(formatMobilePurge(res));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "彻底删除失败，请稍后重试");
@@ -939,6 +874,10 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
                   <div className="mk-row-title clamp-1">{entityTitle(e)}</div>
                   <div className="mk-row-sub">
                     {KIND_LABELS[e.type] ?? e.type} · {e.updatedAt.slice(0, 10)}
+                    {missingParents(e, all).map(parent =>
+                      <button className="mk-pill sm" key={parent.id} disabled={busyId !== null} onClick={() => void restoreOne(parent)}>
+                        先恢复 · {entityTitle(parent)}
+                      </button>)}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flex: "none" }}>

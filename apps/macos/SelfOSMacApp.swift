@@ -88,6 +88,8 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
               OriginKey(url: url) == appOrigin else { return }
         self.webView.evaluateJavaScript("window.dispatchEvent(new Event('selfos-pomodoro-deadline'));")
     }) { [weak self] in self?.togglePracticeTimer() }
+    private let appLock = AppLockBridge()
+    private lazy var treasuryManager = TreasuryManager(self)
     private var isInvokingPracticeShortcut = false
 
     init(
@@ -144,8 +146,10 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
 
         let shellMarkerJS = """
         document.documentElement.setAttribute('data-shell', 'macos');
+        document.documentElement.setAttribute('data-treasury', 'native');
         document.documentElement.setAttribute('data-pomodoro-alarm', 'native');
         document.documentElement.setAttribute('data-pomodoro-scheduler', 'native');
+        document.documentElement.setAttribute('data-pomodoro-pause-scheduler', 'native');
         """
         config.userContentController.addUserScript(
             WKUserScript(source: shellMarkerJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -181,6 +185,8 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
         config.userContentController.add(weakSelf, name: "selfOSTheme")
         config.userContentController.add(weakSelf, name: "selfOSShell")
         config.userContentController.add(weakSelf, name: "selfOSPractice")
+        appLock.controller = self
+        config.userContentController.addScriptMessageHandler(appLock, contentWorld: .page, name: "selfOSAppLock")
         config.userContentController.addUserScript(
             WKUserScript(source: shellBridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
@@ -313,7 +319,9 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
                 self.practiceControls.show(kind: "blocked", text: "推进快捷键尚未就绪，请重新载入 SELF OS")
                 return
             }
-            if kind != "completed" { self.practiceControls.show(kind: kind, text: text) }
+            if kind != "completed" && kind != "pauseLimitExpired" {
+                self.practiceControls.show(kind: kind, text: text)
+            }
         }
     }
 
@@ -413,6 +421,8 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
                     }
                 case "completed":
                     if let sound = feedback["sound"] as? Bool { practiceControls.showCompletion(sound: sound) }
+                case "pauseLimitExpired":
+                    practiceControls.show(kind: "pauseLimitExpired", text: "番茄钟暂停超时 · 专注时间已保留")
                 case "pomodoroSchedule":
                     if feedback["alarm"] is NSNull {
                         practiceControls.setPomodoroAlarm(nil)
@@ -421,7 +431,7 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
                         practiceControls.setPomodoroAlarm(deadline)
                     }
                 case "pomodoroExpired":
-                    if let deadline = MacPracticeControls.PomodoroAlarm(message: feedback) {
+                    if let deadline = MacPracticeControls.PomodoroAlarm(message: feedback), !deadline.pauseLimit {
                         practiceControls.completePomodoro(deadline)
                     }
                 case "dismissCompleted":
@@ -430,6 +440,13 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
                     break
                 }
             }
+            return
+        }
+        if message.name == "selfOSShell", let body = message.body as? [String: Any],
+           body["action"] as? String == "treasuryConnections",
+           let wallets = body["wallets"] as? [[String: String]] {
+            let selectedWalletId = body["selectedWalletId"] as? String
+            treasuryManager.show(wallets, selectedWalletId: selectedWalletId)
             return
         }
         guard let action = message.body as? String else { return }
@@ -570,6 +587,7 @@ final class SelfOSWindowController: NSObject, NSWindowDelegate, NSMenuItemValida
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         hideError()
+        treasuryManager.start()
         syncFullScreenState(window.styleMask.contains(.fullScreen))
     }
 

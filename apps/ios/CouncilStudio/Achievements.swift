@@ -1,6 +1,13 @@
 import CouncilCore
 import SwiftUI
 
+private var currentAchievementYear: String { String(Day.today.prefix(4)) }
+
+private func achievementYear(_ record: Record) -> String {
+  let year = record.text("year").trimmingCharacters(in: .whitespacesAndNewlines)
+  return year.isEmpty ? currentAchievementYear : year
+}
+
 enum AchievementIcons {
   static let all: [(key: String, label: String, symbol: String)] = [
     ("check", "达成", "checkmark.seal"),
@@ -101,6 +108,7 @@ struct AchievementsScreen: View {
     let totalCount = filtered.count
     let ratio = totalCount > 0 ? Double(doneCount) / Double(totalCount) : 0
     let lifetimeAll = allRecords.filter { $0.text("scope", "lifetime") == "lifetime" }
+    let annualByYear = Dictionary(grouping: annualFiltered, by: achievementYear)
     let annualAll = allRecords.filter { $0.text("scope", "lifetime") == "annual" }
 
     Page {
@@ -159,13 +167,14 @@ struct AchievementsScreen: View {
       }
 
       // 3. Annual Achievements List
-      if !annualFiltered.isEmpty {
+      ForEach(annualByYear.keys.sorted(by: >), id: \.self) { year in
+        let group = annualByYear[year] ?? []
         SectionLabel(
-          text: "2026 年度成就",
-          trailing: "\(annualFiltered.filter { $0.flag("completed") }.count)/\(annualFiltered.count) 已点亮"
+          text: "\(year) 年度成就",
+          trailing: "\(group.filter { $0.flag("completed") }.count)/\(group.count) 已点亮"
         )
         VStack(spacing: 10) {
-          ForEach(annualFiltered) { item in
+          ForEach(group) { item in
             MobileAchievementCard(
               record: item,
               allRecords: allRecords,
@@ -199,7 +208,7 @@ struct AchievementsScreen: View {
               "title": .string(title),
               "description": .string(""),
               "scope": .string(targetScope),
-              "year": .string("2026"),
+              "year": .string(currentAchievementYear),
               "category": .string(targetCat),
               "icon": .string("check"),
               "prevIds": .array([]),
@@ -369,16 +378,14 @@ struct AchievementEmblemBox: View {
 
 enum AchievementFormat {
   static func number(_ value: Double) -> String {
-    if value.truncatingRemainder(dividingBy: 1) == 0 {
-      return NumberFormatter.localizedString(from: NSNumber(value: Int(value)), number: .decimal)
+    if let integer = Int(exactly: value) {
+      return NumberFormatter.localizedString(from: NSNumber(value: integer), number: .decimal)
     }
     return String(format: "%.1f", value)
   }
   static func plainNumber(_ value: Double) -> String {
-    if value.truncatingRemainder(dividingBy: 1) == 0 {
-      return String(Int(value))
-    }
-    return String(format: "%.2f", value).replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+    if let integer = Int(exactly: value) { return String(integer) }
+    return String(value)
   }
   static func date(from day: String) -> Date {
     let f = DateFormatter()
@@ -412,7 +419,7 @@ struct MobileAchievementCard: View {
     let ratio = prog.ratio
     let ready = prog.readyToClaim
     let tag = record.text("scope", "lifetime") == "annual"
-      ? "\(record.text("year", "2026")) 年度"
+      ? "\(achievementYear(record)) 年度"
       : record.text("category", "人生成就")
     let desc = record.text("description")
     let note = record.text("note").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -587,7 +594,7 @@ struct AchievementDetailSheet: View {
             AchievementEmblemBox(iconKey: record.text("icon", "check"), done: done, size: 52)
             VStack(alignment: .leading, spacing: 5) {
               HStack(spacing: 6) {
-                Text(record.text("scope") == "annual" ? "\(record.text("year", "2026")) 年度成就" : "人生成就")
+                Text(record.text("scope") == "annual" ? "\(achievementYear(record)) 年度成就" : "人生成就")
                   .font(Ink.micro).foregroundStyle(Ink.text2)
                   .padding(.horizontal, 7).padding(.vertical, 2)
                   .background(Ink.raised, in: Capsule())
@@ -838,13 +845,18 @@ struct AchievementEditorSheet: View {
   @State private var title = ""
   @State private var description = ""
   @State private var scope = "lifetime"
-  @State private var year = "2026"
+  @State private var year = currentAchievementYear
   @State private var category = ""
   @State private var icon = "check"
   @State private var hasTarget = false
   @State private var currentText = "0"
   @State private var targetText = "10"
   @State private var unit = "次"
+  private var missingSource: Bool {
+    (autoSource.hasPrefix("habit_") && sourceHabitId.isEmpty)
+      || (autoSource.hasPrefix("focus_") && sourceFocusId.isEmpty)
+  }
+
   @State private var prevId = ""
   @State private var note = ""
   @State private var autoSource = "manual"
@@ -971,7 +983,7 @@ struct AchievementEditorSheet: View {
             save()
           }
           .fontWeight(.semibold)
-          .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || missingSource)
         }
       }
       .onAppear {
@@ -979,13 +991,13 @@ struct AchievementEditorSheet: View {
           title = rec.title
           description = rec.text("description")
           scope = rec.text("scope", "lifetime")
-          year = rec.text("year", "2026")
+          year = achievementYear(rec)
           category = rec.text("category")
           icon = rec.text("icon", "check")
           let t = max(1, rec.number("target"))
-          hasTarget = t > 1
+          hasTarget = t > 1 || (rec.text("autoSource", "manual") != "manual" && rec.text("autoSource") != "focus_done")
           currentText = AchievementFormat.plainNumber(rec.number("current"))
-          targetText = AchievementFormat.plainNumber(t > 1 ? t : 10)
+          targetText = AchievementFormat.plainNumber(hasTarget ? t : 10)
           unit = rec.text("unit", "次")
           prevId = (rec.data["prevIds"]?.strings ?? []).first ?? ""
           note = rec.text("note")
@@ -1003,11 +1015,15 @@ struct AchievementEditorSheet: View {
 
   private func save() {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedTitle.isEmpty else { return }
-    let targetVal = hasTarget ? max(2, Double(targetText.replacingOccurrences(of: ",", with: "")) ?? 10) : 1
-    let currentVal = hasTarget
-      ? max(0, Double(currentText.replacingOccurrences(of: ",", with: "")) ?? 0)
-      : (config.record?.flag("completed") == true ? 1 : 0)
+    guard !trimmedTitle.isEmpty, !missingSource else { return }
+    let target = Double(targetText.replacingOccurrences(of: ",", with: "")) ?? 10
+    let current = Double(currentText.replacingOccurrences(of: ",", with: "")) ?? 0
+    guard target.isFinite, current.isFinite else { return }
+    let targetVal = autoSource == "focus_done" || !hasTarget ? 1 : max(1, target)
+    let currentVal = autoSource != "manual" ? config.record?.number("current") ?? 0
+      : (hasTarget ? max(0, current) : (config.record?.flag("completed") == true ? 1 : 0))
+    let predecessors = FocusRules.achievementPredecessors(
+      existing: config.record?.data["prevIds"]?.strings ?? [], selected: prevId)
 
     let trimmedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmedCategory.isEmpty {
@@ -1020,7 +1036,7 @@ struct AchievementEditorSheet: View {
       "scope": .string(scope),
       "category": .string(trimmedCategory),
       "icon": .string(icon),
-      "prevIds": .array(prevId.isEmpty ? [] : [.string(prevId)]),
+      "prevIds": .array(predecessors.map { .string($0) }),
       "current": .number(currentVal),
       "target": .number(targetVal),
       "unit": .string(unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "次" : unit),
@@ -1028,7 +1044,7 @@ struct AchievementEditorSheet: View {
       "note": .string(note.trimmingCharacters(in: .whitespacesAndNewlines)),
     ]
     if scope == "annual" {
-      data["year"] = .string(year.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "2026" : year)
+      data["year"] = .string(year.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentAchievementYear : year.trimmingCharacters(in: .whitespacesAndNewlines))
     }
     if let completedAt = config.record?.text("completedAt"), !completedAt.isEmpty {
       data["completedAt"] = .string(completedAt)

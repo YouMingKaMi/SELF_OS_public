@@ -1,12 +1,17 @@
 import type { Data, Value } from "./entities.ts";
 
+export const treasurySyncFields = ["syncObservedAt", "syncName", "syncAccount", "syncIdentity", "syncCollector", "syncGrant", "syncSuffix", "syncMinutes", "syncAttemptAt", "syncSuccessAt", "syncHealth", "syncScope", "syncUnverified", "syncEarnFrom", "syncGapAt"] as const;
+
 const legacyOptionalFields: Readonly<Record<string, readonly string[]>> = {
-  asset: ["costBasisAt", "costBasisQuantity", "costBasisAmount"],
-  walletEntry: ["costKind", "costQuantity", "costAmount", "costSourceId"],
+  wallet: [...treasurySyncFields, "syncPaused"],
+  checklist: ["archived"],
+  category: ["showMealTypes"],
+  asset: ["symbol", "currency", "quoteId", "costBasisAt", "costBasisQuantity", "costBasisAmount"],
+  walletEntry: ["costKind", "costQuantity", "costAmount", "costSourceId", "transferPeerId"],
   domain: ["goal"],
   problem: ["note"],
   document: ["tags"],
-  session: ["eventId", "focusId", "timerMode"],
+  session: ["eventId", "focusId", "timerMode", "pomodoroPauseLimit"],
   progress: ["eventId", "focusId"],
   task: ["focusId", "scheduleDuration"],
   achievement: ["autoSource", "sourceHabitId", "sourceFocusId"],

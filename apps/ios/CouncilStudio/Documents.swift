@@ -1,11 +1,16 @@
 import CouncilCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DocumentsScreen: View {
   @Environment(Studio.self) private var studio
   let kind: String
   @State private var query = ""
   @State private var creating = false
+  @State private var pickingMarkdown = false
+  @State private var importingMarkdown = false
+  @State private var importMessage = ""
+  @State private var importedId: String?
   @State private var searchIndex = DocumentSearchIndex()
   @State private var searchResult: SearchResult?
   var title: String { ["thought": "个人思考", "monthly": "月报", "note": "资料笔记"][kind] ?? "文章" }
@@ -28,6 +33,9 @@ struct DocumentsScreen: View {
     let searching = searchResult?.request != request
     let docs = searching ? [] : searchResult?.documents ?? []
     return List {
+      if kind == "note", !importMessage.isEmpty {
+        Text(importMessage).font(Ink.meta).foregroundStyle(Ink.text2).cardRow()
+      }
       ForEach(docs) { doc in
         NavigationLink {
           ReaderScreen(id: doc.id)
@@ -67,6 +75,15 @@ struct DocumentsScreen: View {
     }
     .studioScreen(title)
     .toolbar {
+      if kind == "note" {
+        Button {
+          pickingMarkdown = true
+        } label: {
+          Image(systemName: "square.and.arrow.down")
+        }
+        .accessibilityLabel("导入 Markdown")
+        .disabled(importingMarkdown)
+      }
       Button {
         creating = true
       } label: {
@@ -74,9 +91,109 @@ struct DocumentsScreen: View {
       }.accessibilityLabel("新建文章")
     }
     .sheet(isPresented: $creating) { DocumentEditor(kind: kind, record: nil) }
+    .fileImporter(
+      isPresented: $pickingMarkdown,
+      allowedContentTypes: ["md", "markdown"].compactMap { UTType(filenameExtension: $0, conformingTo: .text) } + [.plainText],
+      allowsMultipleSelection: true
+    ) { result in
+      switch result {
+      case .success(let urls): Task { await importMarkdown(urls) }
+      case .failure: importMessage = "无法打开所选文件"
+      }
+    }
+    .navigationDestination(item: $importedId) { id in
+      ReaderScreen(id: id)
+    }
   }
+
+  private func importMarkdown(_ urls: [URL]) async {
+    guard kind == "note", !importingMarkdown, !urls.isEmpty else { return }
+    importingMarkdown = true
+    importMessage = ""
+    defer { importingMarkdown = false }
+    let outcome = await Self.importMarkdownFiles(urls, studio: studio, domainId: nil)
+    if !outcome.ids.isEmpty { query = "" }
+    importMessage = outcome.message
+    if outcome.failedCount == 0, outcome.ids.count == 1 {
+      importedId = outcome.ids.first
+    }
+  }
+
+  static func importMarkdownFiles(
+    _ urls: [URL],
+    studio: Studio,
+    domainId: String?
+  ) async -> (ids: [String], failedCount: Int, message: String) {
+    let day = Day.today
+    var ids: [String] = []
+    var failed: [String] = []
+    for url in urls {
+      if let domainId, studio.record(domainId, in: "domain") == nil {
+        failed.append(url.lastPathComponent + "（所属领域已移除）")
+        continue
+      }
+      do {
+        let note = try await Task.detached { try Self.readMarkdown(url) }.value
+        if let domainId, studio.record(domainId, in: "domain") == nil {
+          failed.append(url.lastPathComponent + "（所属领域已移除）")
+          continue
+        }
+        var data: [String: JSONValue] = [
+          "title": .string(note.title), "body": .string(note.body),
+          "kind": .string("note"), "day": .string(day),
+        ]
+        if let domainId {
+          data["domainId"] = .string(domainId)
+          data["source"] = .string("unknown")
+        }
+        if let id = await studio.save("document", data) {
+          ids.append(id)
+        } else {
+          failed.append(url.lastPathComponent + "（保存失败）")
+        }
+      } catch {
+        failed.append(url.lastPathComponent + "（" + error.localizedDescription + "）")
+      }
+    }
+    var message = "已导入 \(ids.count) 篇"
+    if let first = failed.first {
+      message += "，\(failed.count) 个文件未导入：\(first)"
+    }
+    return (ids, failed.count, message)
+  }
+
+  nonisolated private static func readMarkdown(_ url: URL) throws -> (title: String, body: String) {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    guard ["md", "markdown"].contains(url.pathExtension.lowercased()) else {
+      throw MarkdownImportError("请选择 .md 或 .markdown 文件")
+    }
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    let bodyLimit = 1_000_000
+    let bytes = try handle.read(upToCount: 4 * bodyLimit + 1) ?? Data()
+    guard bytes.count <= 4 * bodyLimit else { throw MarkdownImportError("文件太大") }
+    guard var body = String(data: bytes, encoding: .utf8) else {
+      throw MarkdownImportError("无法读取 UTF-8 文本")
+    }
+    if body.first == "\u{FEFF}" { body.removeFirst() }
+    guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw MarkdownImportError("文件没有正文")
+    }
+    guard body.utf16.count <= bodyLimit else { throw MarkdownImportError("正文超出笔记长度限制") }
+    guard !body.contains("\0") else { throw MarkdownImportError("文件包含无效文本") }
+    let title = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (title.isEmpty ? "未命名笔记" : title, body)
+  }
+
+  private struct MarkdownImportError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+  }
+
   static func excerpt(_ body: String) -> String {
-    body.replacingOccurrences(of: #"[#*`>\-]"#, with: "", options: .regularExpression)
+    String(body.prefix(240))
+      .replacingOccurrences(of: #"[#*`>\-]"#, with: "", options: .regularExpression)
       .replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
   }
 }
@@ -133,7 +250,7 @@ struct ReaderScreen: View {
     let bodyText = doc?.text("body") ?? ""
     let charCount = bodyText.filter { !$0.isWhitespace }.count
     let readMinutes = max(1, Int(ceil(Double(charCount) / 400.0)))
-    let isEditorial = doc.map { ["thought", "monthly"].contains($0.text("kind")) } ?? false
+    let isEditorial = doc.map { ["thought", "monthly", "note"].contains($0.text("kind")) } ?? false
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         if let doc {
@@ -277,6 +394,9 @@ struct DocumentEditor: View {
   @Environment(\.dismiss) private var dismiss
   let kind: String
   let record: Record?
+  var lockedDomainId: String? = nil
+  var initialTitle: String? = nil
+  var initialSource: String? = nil
   @AppStorage("studio-doc-read-scale") private var scaleRaw = EditorialScale.comfort.rawValue
   @State private var title = ""
   @State private var text = ""
@@ -289,7 +409,7 @@ struct DocumentEditor: View {
   @State private var saveError: String?
   @FocusState private var titleFocused: Bool
   private var scale: EditorialScale { EditorialScale(rawValue: scaleRaw) ?? .comfort }
-  private var isEditorial: Bool { ["thought", "monthly"].contains(kind) }
+  private var isEditorial: Bool { ["thought", "monthly", "note"].contains(kind) }
 
   var body: some View {
     NavigationStack {
@@ -314,9 +434,14 @@ struct DocumentEditor: View {
           HStack(spacing: 10) {
             DatePicker("", selection: $day, displayedComponents: .date).labelsHidden()
             if kind == "note" {
-              Picker("领域", selection: $domainId) {
-                Text("不属于领域").tag("")
-                ForEach(studio.all("domain")) { Text($0.title).tag($0.id) }
+              if let lockedDomainId {
+                Text(studio.record(lockedDomainId, in: "domain")?.title ?? "已移除领域")
+                  .foregroundStyle(Ink.text2)
+              } else {
+                Picker("领域", selection: $domainId) {
+                  Text("不属于领域").tag("")
+                  ForEach(studio.all("domain")) { Text($0.title).tag($0.id) }
+                }
               }
               if !domainId.isEmpty {
                 Picker("来源", selection: $source) {
@@ -388,7 +513,14 @@ struct DocumentEditor: View {
         guard !loaded else { return }
         loaded = true
         guard let record else {
-          if kind == "monthly" { title = Day.monthTitle(String(Day.today.prefix(7))) + " · 月报" }
+          day = CalendarDays.date(Day.today) ?? Date()
+          if kind == "monthly" {
+            title = Day.monthTitle(String(Day.today.prefix(7))) + " · 月报"
+          } else if let initialTitle {
+            title = initialTitle
+          }
+          if let lockedDomainId { domainId = lockedDomainId }
+          if let initialSource { source = initialSource }
           return
         }
         title = record.title
@@ -414,14 +546,22 @@ struct DocumentEditor: View {
   }
 
   func save() {
+    let effectiveDomainId = lockedDomainId ?? domainId
+    if let lockedDomainId, studio.record(lockedDomainId, in: "domain") == nil {
+      saveError = "所属领域已被移除，无法保存。请先复制正文内容。"
+      return
+    }
     var data: [String: JSONValue] = record?.data ?? [:]
     data["title"] = .string(title)
     data["body"] = .string(text)
     data["kind"] = .string(kind)
     data["day"] = .string(CalendarDays.string(day))
     if kind == "monthly" { data["month"] = .string(String(CalendarDays.string(day).prefix(7))) }
-    data["domainId"] = kind == "note" && !domainId.isEmpty ? .string(domainId) : nil
-    data["source"] = kind == "note" && !domainId.isEmpty ? .string(source) : nil
+    data["domainId"] = kind == "note" && !effectiveDomainId.isEmpty ? .string(effectiveDomainId) : nil
+    data["source"] = kind == "note" && !effectiveDomainId.isEmpty ? .string(source) : nil
+    if kind == "note", let record, record.text("domainId") != effectiveDomainId {
+      data["activityId"] = nil
+    }
     guard !saving else { return }
     saving = true
     saveError = nil

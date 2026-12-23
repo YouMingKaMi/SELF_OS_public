@@ -113,7 +113,8 @@
   color: var(--danger);
 }
 .flow .when {
-  width: 86px;
+  width: auto;
+  min-width: 86px;
   font-size: var(--fs-micro);
   color: var(--text-3);
 }
@@ -229,9 +230,13 @@
   line-height: 1.5;
   color: var(--text-2);
 }
+.linked-transfer-alert {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
 .cost-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
   gap: 10px;
   padding-bottom: 12px;
   margin-bottom: 12px;
@@ -298,7 +303,147 @@
   margin-bottom: 4px;
 }
 .cost-history .dense-list > div {
-  grid-template-columns: 86px 1fr auto;
+  grid-template-columns: minmax(92px, auto) 1fr auto;
+}
+.cost-panel-tools {
+  gap: 6px;
+}
+button.cost-help-btn,
+.row-tools button.cost-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text-2);
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+button.cost-help-btn.heading-help-btn {
+  width: 28px;
+  height: 28px;
+}
+button.cost-help-btn:hover:not(:disabled),
+.row-tools button.cost-help-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-3);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.cost-basis-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font: var(--fs-xs) var(--mono);
+  color: var(--text-3);
+}
+.asset-flow-tabs {
+  display: flex;
+  align-items: center;
+  padding-bottom: 2px;
+}
+.segmented.compact button {
+  height: 24px;
+  padding: 0 9px;
+  font-size: var(--fs-micro);
+}
+.flow-micro-toggle {
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.earn-empty-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 14px;
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--line-2);
+  text-align: center;
+}
+.earn-empty-box strong {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+}
+.earn-empty-box small {
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-3);
+}
+.cost-basis-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cost-basis-form .segmented {
+  align-self: flex-start;
+}
+.cost-zero-hint {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2, transparent);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.earn-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.earn-summary-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.earn-summary-grid small {
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+.earn-summary-grid strong {
+  font: 500 var(--fs-sm) var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.earn-summary-grid strong.up,
+.earn-history strong.up {
+  color: var(--live);
+}
+.earn-summary-note {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.cost-guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cost-guide-section h3 {
+  margin: 0 0 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.cost-guide-section ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-2);
 }
 .cost-tag {
   display: inline-flex;
@@ -336,4 +481,18 @@
   .cost-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .earn-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The action switch only exists in the Beta account editor. */
+.entry-action { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.entry-action > span { font-size: var(--fs-xs); color: var(--text-3); }
+.entry-action .segmented { height: var(--control); padding: 2px; }
+.entry-action .segmented button { flex: 1 0 auto; height: 100%; padding: 0 5px; }
+.entry-action .segmented button.active {
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line-3);
 }

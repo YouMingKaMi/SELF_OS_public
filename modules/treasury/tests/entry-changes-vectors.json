@@ -1,5 +1,6 @@
 {
   "wallets": [
+    {"id": "bank", "data": {"category": "bank", "currency": "CNY"}},
     {
       "id": "cash",
       "data": {
@@ -50,6 +51,8 @@
     }
   ],
   "assets": [
+    {"id": "yuan", "data": {"kind": "fiat", "currency": "CNY", "quoteId": "fx:CNY"}},
+    {"id": "dollar", "data": {"kind": "fiat", "currency": "USD", "quoteId": "fx:USD"}},
     {
       "id": "btc",
       "data": {},
@@ -67,6 +70,26 @@
     }
   ],
   "cases": [
+    {
+      "name": "a bank and a brokerage hold fiat alongside a legacy CNY wallet",
+      "entries": [
+        {"id": "cash-balance", "data": {"walletId": "cash", "at": "2026-01-01T00:00:00Z", "mode": "set", "quantity": "50"}},
+        {"id": "bank-cny", "data": {"walletId": "bank", "assetId": "yuan", "at": "2026-01-02T00:00:00Z", "mode": "set", "quantity": "100"}},
+        {"id": "bank-usd", "data": {"walletId": "bank", "assetId": "dollar", "at": "2026-01-03T00:00:00Z", "mode": "set", "quantity": "10"}},
+        {"id": "stock-usd", "data": {"walletId": "foreign", "assetId": "dollar", "at": "2026-01-04T00:00:00Z", "mode": "set", "quantity": "5"}}
+      ],
+      "prices": [{"id": "usd-fx", "data": {"assetId": "dollar", "at": "2026-01-05T00:00:00Z", "price": "7"}}],
+      "historyOf": {"wallets": ["cash"], "assets": ["yuan", "dollar"]},
+      "expected": {"cash-balance": [null, null, "50"], "bank-cny": [null, null, "100"], "bank-usd": [null, null, "10"], "stock-usd": [null, null, "5"]},
+      "holdings": {"yuan": {"bank": "100"}, "dollar": {"bank": "10", "foreign": "5"}},
+      "history": [
+        {"at": "2026-01-01T00:00:00Z", "valueMinor": "5000"},
+        {"at": "2026-01-02T00:00:00Z", "valueMinor": "15000"},
+        {"at": "2026-01-03T00:00:00Z", "valueMinor": null},
+        {"at": "2026-01-04T00:00:00Z", "valueMinor": null},
+        {"at": "2026-01-05T00:00:00Z", "valueMinor": "25500"}
+      ]
+    },
     {
       "name": "consecutive sets: exact increase, decrease, unchanged, zero and negative",
       "entries": [

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./mobile-studio.css";
+import { AcademyDirectory, AcademyWorkspace } from "./Academy.tsx";
 import { isPomodoro, timeSummary } from "../../../../modules/practice/index.ts";
 import {
   longFocusProgress,
@@ -34,12 +35,17 @@ import {
 } from "../data/entities.ts";
 import { useTasks, enqueue, taskBlockers, type Task } from "../data/tasks.ts";
 import { feature, features, type FeatureKey, type Navigate } from "../navigation.ts";
-import { scheduleLabel } from "../scheduling.ts";
+import {
+  deadlineCountdown,
+  hasTodayDeadline,
+  scheduleLabel,
+} from "../scheduling.ts";
 import { MobileHabitLine, MobileHabits } from "./mobile/MobileHabits.tsx";
 import {
   InkNavIcon,
   MobileNavProvider,
   MobileToolbar,
+  useBackDismiss,
   useMobileNavState,
 } from "./mobile/MobileKit.tsx";
 import {
@@ -49,9 +55,14 @@ import {
   latestHabitLogs,
   habitDone,
 } from "./habit-model.ts";
-import { money, net, minor } from "./finance-model.ts";
+import { captureChildren, defaultCaptureCategory, defaultCaptureChild, money, net, minor } from "./finance-model.ts";
 import { nextOccurrence } from "./calendar-model.ts";
-import { Timer, controlSession } from "./PracticeTimer.tsx";
+import {
+  readHomePracticeTarget,
+  rememberHomePracticeTarget,
+  subscribeHomePracticeTarget,
+} from "../data/practice-sessions.ts";
+import { Timer, controlSession, startPracticeSession } from "./PracticeTimer.tsx";
 import {
   FOLDER_FEATURE_KEYS,
   FOLDER_ICON_OPTIONS,
@@ -61,12 +72,14 @@ import {
   useReleaseChannel,
 } from "./workspace-config.ts";
 import {
+  useCurrentPeriod,
   monthNow,
   num,
   perform,
   str,
   arr,
   today,
+  useHourlyRefresh,
   usePreference,
 } from "../ui/shared.tsx";
 
@@ -137,10 +150,18 @@ const MobileSettings = React.lazy(() =>
   })),
 );
 
+type RouteTarget = {
+  entityType: string;
+  recordId: string;
+  day?: string;
+  taskFilter?: "today";
+  nonce: number;
+};
 type MobileTab = "today" | "shortcuts" | "departments" | "review" | "search";
 type MobileRoute =
   | { kind: "dept"; id: string }
-  | { kind: "feature"; key: FeatureKey }
+  | { kind: "academy"; id: string; name: string }
+  | { kind: "feature"; key: FeatureKey; target?: RouteTarget }
   | { kind: "settings" };
 type TodayCardKey =
   | "focus"
@@ -184,16 +205,20 @@ const KIND_LABELS: Record<string, string> = {
   storageItem: "物品",
   idea: "想法",
   readingItem: "收藏",
+  task: "任务",
+  taskList: "任务清单",
   expense: "消费",
   problem: "问题",
   solution: "方案",
   progress: "进展",
+  practiceEvent: "事件",
   domain: "领域",
   activity: "子领域",
   session: "计时",
   habit: "习惯",
   metric: "指标",
   wallet: "账户",
+  asset: "标的",
   importantDay: "日子",
   calendarEvent: "日程",
   checklist: "清单",
@@ -201,7 +226,7 @@ const KIND_LABELS: Record<string, string> = {
   focus: "焦点",
 };
 
-function entityFeature(e: Entity): FeatureKey {
+function entityFeature(e: Entity): FeatureKey | null {
   switch (e.type) {
     case "document":
       return e.data.kind === "monthly"
@@ -222,6 +247,9 @@ function entityFeature(e: Entity): FeatureKey {
       return "ideas";
     case "readingItem":
       return "reading";
+    case "task":
+    case "taskList":
+      return "tasks";
     case "expense":
     case "category":
     case "budget":
@@ -229,8 +257,10 @@ function entityFeature(e: Entity): FeatureKey {
       return "expenses";
     case "wallet":
     case "walletEntry":
+    case "asset":
       return "treasury";
     case "habit":
+    case "habitRule":
     case "habitLog":
       return "habits";
     case "metric":
@@ -241,13 +271,22 @@ function entityFeature(e: Entity): FeatureKey {
     case "calendarEvent":
       return "schedule";
     case "checklist":
+    case "checklistRun":
       return "checklists";
     case "achievement":
       return "achievements";
     case "focus":
       return "focus";
-    default:
+    case "domain":
+    case "activity":
+    case "problem":
+    case "solution":
+    case "progress":
+    case "practiceEvent":
+    case "session":
       return "practice";
+    default:
+      return null;
   }
 }
 
@@ -328,6 +367,7 @@ function MobileStudioInner({
   setToolbarEl: (el: HTMLDivElement | null) => void;
 }) {
   const { folders: allFolders } = useDepartmentFolders();
+  const { isBeta, isEnabled } = useReleaseChannel();
   const navCtx = useMobileNavState();
   const { state: syncState } = useSyncStatus(true);
   const conflicts = usePending().filter(
@@ -343,7 +383,8 @@ function MobileStudioInner({
     if (
       initialFeature === "home" ||
       initialFeature === "departments" ||
-      initialFeature === "discover"
+      initialFeature === "discover" ||
+      !isEnabled(initialFeature)
     ) {
       return [];
     }
@@ -351,16 +392,40 @@ function MobileStudioInner({
     return [{ kind: "feature", key: initialFeature }];
   });
 
-  const [focusRequest, setFocusRequest] = useState<string>();
-  const [practiceRequest, setPracticeRequest] = useState<{ id: string }>();
+  const routeNonceRef = useRef(0);
+  const [journalFocus, setJournalFocus] = useState<{
+    kind: "idea" | "raw";
+    day: string;
+    id: string;
+  }>();
   const [captureMenu, setCaptureMenu] = useState(false);
   const [capture, setCapture] = useState<QuickCaptureKind | null>(null);
   const [arranging, setArranging] = useState(false);
   const [editingShortcuts, setEditingShortcuts] = useState(false);
   const [creatingDept, setCreatingDept] = useState(false);
 
+  // Drop any Beta-only routes if the user switches back to Stable mode.
+  useEffect(() => {
+    if (isBeta) return;
+    setStack((prev) =>
+      prev.filter((r) => (r.kind === "feature" ? isEnabled(r.key) : true)),
+    );
+  }, [isBeta, isEnabled]);
+
   const top = stack.at(-1);
   const activeSub = navCtx?.subPages.at(-1) ?? null;
+
+  const openFeature = (key: FeatureKey, replace = false, target?: Omit<RouteTarget, "nonce">) => {
+    if (!isEnabled(key)) {
+      setTab("today");
+      setStack([]);
+      return;
+    }
+    const route: MobileRoute = target
+      ? { kind: "feature", key, target: { ...target, nonce: ++routeNonceRef.current } }
+      : { kind: "feature", key };
+    setStack((prev) => (replace ? [route] : [...prev, route]));
+  };
 
   const navigate: Navigate = (key) => {
     if (key === "home") {
@@ -382,7 +447,7 @@ function MobileStudioInner({
       setStack((prev) => [...prev, { kind: "settings" }]);
       return;
     }
-    setStack((prev) => [...prev, { kind: "feature", key }]);
+    openFeature(key);
   };
 
   function pop() {
@@ -434,7 +499,7 @@ function MobileStudioInner({
         ? feature(top.key).name
         : top?.kind === "dept"
           ? allFolders.find((f) => f.id === top.id)?.name ?? "文件夹"
-          : "";
+          : top?.kind === "academy" ? top.name : "";
 
   const backLabel =
     stack.length > 1
@@ -465,17 +530,20 @@ function MobileStudioInner({
             ? "同步中"
             : "已同步";
 
-  function renderMobileFeature(key: FeatureKey) {
+  function renderMobileFeature(key: FeatureKey, target?: RouteTarget) {
+    if (!isEnabled(key)) return null;
     switch (key) {
       case "focus":
-        return <MobileFocus initialFocusId={focusRequest} />;
+        return (
+          <MobileFocus
+            initialFocusId={target?.entityType === "focus" ? target.recordId : undefined}
+          />
+        );
       case "schedule":
         return (
           <MobileSchedule
-            onOpenFeature={(k) => {
-              if (k === "focus") setFocusRequest(undefined);
-              setStack((prev) => [...prev, { kind: "feature", key: k }]);
-            }}
+            initialDay={target?.entityType === "calendarEvent" ? target.day : undefined}
+            onOpenFeature={(k) => openFeature(k)}
           />
         );
       case "habits":
@@ -483,15 +551,36 @@ function MobileStudioInner({
       case "expenses":
         return <MobileFinance />;
       case "tasks":
-        return <MobileTasks />;
+        return (
+          <MobileTasks
+            initialTaskId={target?.entityType === "task" ? target.recordId : undefined}
+            initialFilter={target?.taskFilter}
+          />
+        );
       case "storage":
         return <MobileStorage />;
       case "practice":
-        return <MobilePractice eventRequest={practiceRequest} />;
+        return (
+          <MobilePractice
+            eventRequest={
+              target?.entityType === "practiceEvent" ? { id: target.recordId } : undefined
+            }
+          />
+        );
       case "achievements":
         return <MobileAchievements />;
       case "treasury":
-        return <MobileTreasury />;
+        return (
+          <MobileTreasury
+            initialDetail={
+              target?.entityType === "asset"
+                ? { kind: "asset", id: target.recordId }
+                : target?.entityType === "wallet"
+                  ? { kind: "wallet", id: target.recordId }
+                  : undefined
+            }
+          />
+        );
       case "freedom":
         return <MobileFreedom />;
       case "chronicle":
@@ -505,22 +594,50 @@ function MobileStudioInner({
         return (
           <MobileJournal
             kind="raw"
-            onOpenTarget={(t) => navigate(t.kind === "idea" ? "ideas" : "raw")}
+            focus={journalFocus?.kind === "raw" ? journalFocus : undefined}
+            onConsumeFocus={() => setJournalFocus(undefined)}
+            onOpenTarget={(t) => {
+              setJournalFocus(t);
+              navigate(t.kind === "idea" ? "ideas" : "raw");
+            }}
           />
         );
       case "ideas":
         return (
           <MobileJournal
             kind="idea"
-            onOpenTarget={(t) => navigate(t.kind === "idea" ? "ideas" : "raw")}
+            focus={journalFocus?.kind === "idea" ? journalFocus : undefined}
+            onConsumeFocus={() => setJournalFocus(undefined)}
+            onOpenTarget={(t) => {
+              setJournalFocus(t);
+              navigate(t.kind === "idea" ? "ideas" : "raw");
+            }}
           />
         );
       case "monthly":
-        return <MobileDocuments kind="monthly" />;
+        return (
+          <MobileDocuments
+            kind="monthly"
+            initialNote={target?.entityType === "document" ? target.recordId : undefined}
+          />
+        );
+      case "academy":
+        return <AcademyDirectory onLibrary={() => navigate("notes")}
+          onOpen={(id, name) => setStack(prev => [...prev, { kind: "academy", id, name }])} />;
       case "notes":
-        return <MobileDocuments kind="note" />;
+        return (
+          <MobileDocuments
+            kind="note"
+            initialNote={target?.entityType === "document" ? target.recordId : undefined}
+          />
+        );
       case "thoughts":
-        return <MobileDocuments kind="thought" />;
+        return (
+          <MobileDocuments
+            kind="thought"
+            initialNote={target?.entityType === "document" ? target.recordId : undefined}
+          />
+        );
       case "memoir":
         return <MobileMemoir onOpenChronicle={() => navigate("chronicle")} />;
       case "excerpts":
@@ -530,14 +647,15 @@ function MobileStudioInner({
       case "metrics":
         return <MobileMetrics />;
       case "checklists":
-        return <MobileChecklists />;
+        return (
+          <MobileChecklists
+            initialChecklistId={target?.entityType === "checklist" ? target.recordId : undefined}
+          />
+        );
       case "reading":
         return (
           <MobileReadingList
-            openEvent={(id) => {
-              setPracticeRequest({ id });
-              navigate("practice");
-            }}
+            openEvent={(id) => openFeature("practice", false, { entityType: "practiceEvent", recordId: id })}
           />
         );
       case "settings":
@@ -612,13 +730,37 @@ function MobileStudioInner({
           top.kind === "dept" ? (
             <MobileDepartmentDetail
               deptId={top.id}
-              onOpenFeature={(key) => setStack((prev) => [...prev, { kind: "feature", key }])}
+              onOpenDomain={(id, name) => setStack((prev) => [...prev, { kind: "academy", id, name }])}
+              onOpenFeature={(key) => openFeature(key)}
               onDeleted={() => pop()}
             />
-          ) : (
-            <div className="ms-pushed-body" key={top.kind === "settings" ? "settings" : top.key}>
+          ) : top.kind === "academy" ? (
+            <div className="ms-pushed-body">
               <React.Suspense fallback={<div className="ms-empty-note">正在打开…</div>}>
-                {renderMobileFeature(top.kind === "settings" ? "settings" : top.key)}
+                <AcademyWorkspace domainId={top.id} reading={Boolean(activeSub)} onPractice={() => {
+                  localStorage.setItem("pc-next-practice-domain", JSON.stringify(top.id));
+                  navigate("practice");
+                }}>
+                  {id => <MobileDocuments kind="note" domainId={top.id} initialNote={id} />}
+                </AcademyWorkspace>
+              </React.Suspense>
+            </div>
+          ) : (
+            <div
+              className="ms-pushed-body"
+              key={
+                top.kind === "settings"
+                  ? "settings"
+                  : top.target
+                    ? `${top.key}:${top.target.nonce}`
+                    : top.key
+              }
+            >
+              <React.Suspense fallback={<div className="ms-empty-note">正在打开…</div>}>
+                {renderMobileFeature(
+                  top.kind === "settings" ? "settings" : top.key,
+                  top.kind === "feature" ? top.target : undefined,
+                )}
               </React.Suspense>
             </div>
           )
@@ -631,21 +773,22 @@ function MobileStudioInner({
                 ? setStack([{ kind: "settings" }])
                 : void synchronize()
             }
-            onOpenFeature={(key) => {
-              if (key === "focus") setFocusRequest(undefined);
-              setStack([{ kind: "feature", key }]);
-            }}
-            onOpenFocus={(id) => {
-              setFocusRequest(id);
-              setStack([{ kind: "feature", key: "focus" }]);
-            }}
+            onOpenFeature={(key) => openFeature(key, true)}
+            onOpenTodayTasks={() =>
+              openFeature("tasks", true, {
+                entityType: "",
+                recordId: "",
+                taskFilter: "today",
+              })
+            }
+            onOpenFocus={(id) => openFeature("focus", true, { entityType: "focus", recordId: id })}
             onCapture={(kind) => setCapture(kind)}
             arranging={arranging}
             setArranging={setArranging}
           />
         ) : tab === "shortcuts" ? (
           <MobileShortcutsScreen
-            onOpenFeature={(key) => setStack([{ kind: "feature", key }])}
+            onOpenFeature={(key) => openFeature(key, true)}
             editing={editingShortcuts}
             setEditing={setEditingShortcuts}
           />
@@ -659,7 +802,9 @@ function MobileStudioInner({
           <MobileReviewScreen />
         ) : (
           <MobileSearchScreen
-            onOpenFeature={(key) => setStack([{ kind: "feature", key }])}
+            onOpenResult={({ target, entityType, recordId, day }) =>
+              openFeature(target, true, { entityType, recordId, day })
+            }
           />
         )}
       </main>
@@ -758,6 +903,7 @@ function MobileTodayScreen({
   showAttention,
   onSync,
   onOpenFeature,
+  onOpenTodayTasks,
   onOpenFocus,
   onCapture,
   arranging,
@@ -767,6 +913,7 @@ function MobileTodayScreen({
   showAttention: boolean;
   onSync: () => void;
   onOpenFeature: (key: FeatureKey) => void;
+  onOpenTodayTasks: () => void;
   onOpenFocus: (focusId: string) => void;
   onCapture: (kind: QuickCaptureKind) => void;
   arranging: boolean;
@@ -807,9 +954,16 @@ function MobileTodayScreen({
     }
   }, []);
   const [showPastSchedule, setShowPastSchedule] = useState(false);
-  const [domainId, setDomainId] = usePreference("practice-domain", "");
-  const [activityId, setActivityId] = useState("");
+  const [domainId] = usePreference("practice-domain", "");
+  const [savedHomeTarget, setSavedHomeTarget] = useState(readHomePracticeTarget);
+  useEffect(() => {
+    setSavedHomeTarget(readHomePracticeTarget());
+    return subscribeHomePracticeTarget(() =>
+      setSavedHomeTarget(readHomePracticeTarget()),
+    );
+  }, []);
   const [timerMenuSessionId, setTimerMenuSessionId] = useState<string | null>(null);
+  useBackDismiss(timerMenuSessionId !== null, () => setTimerMenuSessionId(null));
 
   const { entities: ref } = useEntities(
     "focus",
@@ -876,8 +1030,10 @@ function MobileTodayScreen({
         .sort((a, b) => num(a, "order") - num(b, "order")),
     [ref],
   );
+  const preferredDomainId = savedHomeTarget?.domainId ?? domainId;
+  const matchedDomain = domains.find((d) => d.id === preferredDomainId);
   const domain =
-    domains.find((d) => d.id === domainId) ??
+    matchedDomain ??
     domains.find((d) => d.data.focused) ??
     domains[0];
   const activities = useMemo(
@@ -890,6 +1046,14 @@ function MobileTodayScreen({
       ),
     [ref, domain?.id],
   );
+  const rawActivityId =
+    matchedDomain && savedHomeTarget?.domainId === domain?.id
+      ? (savedHomeTarget?.activityId ?? "")
+      : "";
+  const activityId =
+    rawActivityId && activities.some((a) => a.id === rawActivityId)
+      ? rawActivityId
+      : "";
   const running = useMemo(
     () =>
       ref.find(
@@ -960,10 +1124,12 @@ function MobileTodayScreen({
         return (
           ra[0] - rb[0] ||
           ra[1].localeCompare(rb[1]) ||
-          ra[2].localeCompare(rb[2])
+          ra[2].localeCompare(rb[2]) ||
+          a.id.localeCompare(b.id)
         );
       });
   }, [tasks, day]);
+  const visibleTodayTasks = todayTasks.slice(0, 4);
   const nextTasks = useMemo(
     () =>
       tasks
@@ -973,8 +1139,34 @@ function MobileTodayScreen({
             !belongsToday(t, day) &&
             (blockers.get(t.id)?.length ?? 0) === 0,
         )
+        .sort((a, b) => {
+          const rank = (t: Task): [number, string, string] => {
+            switch (t.schedule.kind) {
+              case "day":
+              case "deadline":
+                return [0, t.schedule.date, t.scheduleTime ?? "99:99"];
+              case "range":
+                return [0, t.schedule.start, t.scheduleTime ?? "99:99"];
+              case "recent":
+                return [1, "9999-99-99", "99:99"];
+              default:
+                return [2, "9999-99-99", "99:99"];
+            }
+          };
+          const ra = rank(a);
+          const rb = rank(b);
+          return (
+            ra[0] - rb[0] ||
+            ra[1].localeCompare(rb[1]) ||
+            ra[2].localeCompare(rb[2]) ||
+            a.id.localeCompare(b.id)
+          );
+        })
         .slice(0, 5),
     [tasks, day, blockers],
+  );
+  const countdownNow = useHourlyRefresh(
+    hasTodayDeadline([...visibleTodayTasks, ...nextTasks], day),
   );
 
   const homeHabits = useMemo(
@@ -1028,19 +1220,13 @@ function MobileTodayScreen({
   async function startSession() {
     if (!domain || running) return;
     const act = activities.find((a) => a.id === activityId);
-    const ts = new Date().toISOString();
-    await put("session", {
-      domainId: domain.id,
-      ...(act ? { activityId: act.id } : {}),
-      title: act ? str(act, "name") : str(domain, "name"),
-      day,
-      startedAt: ts,
-      runningSince: ts,
-      elapsedSeconds: 0,
-      segments: [],
-      status: "running",
-      manual: false,
-    });
+    await startPracticeSession(
+      {
+        domainId: domain.id,
+        ...(act ? { activityId: act.id } : {}),
+      },
+      act ? str(act, "name") : str(domain, "name"),
+    );
   }
 
   async function startFocusSession(focusItem: TypedEntity<"focus">) {
@@ -1050,20 +1236,14 @@ function MobileTodayScreen({
       onOpenFocus(focusItem.id);
       return;
     }
-    const ts = new Date().toISOString();
-    await put("session", {
-      domainId: targetDomainId,
-      ...(focusItem.data.activityId ? { activityId: focusItem.data.activityId } : {}),
-      focusId: focusItem.id,
-      title: focusItem.data.title,
-      day,
-      startedAt: ts,
-      runningSince: ts,
-      elapsedSeconds: 0,
-      segments: [],
-      status: "running",
-      manual: false,
-    });
+    await startPracticeSession(
+      {
+        domainId: targetDomainId,
+        ...(focusItem.data.activityId ? { activityId: focusItem.data.activityId } : {}),
+        focusId: focusItem.id,
+      },
+      focusItem.data.title,
+    );
   }
 
   async function quickCheckFocusHabit(habit: Entity) {
@@ -1471,7 +1651,12 @@ function MobileTodayScreen({
                       }
                     />
                     <span>
-                      {running.data.status === "running" ? "正在推进" : "已暂停"} ·{" "}
+                      {running.data.status === "running"
+                        ? isPomodoro(running)
+                          ? "番茄钟"
+                          : "正在推进"
+                        : "已暂停"}{" "}
+                      ·{" "}
                       {str(
                         domains.find((d) => d.id === running.data.domainId),
                         "name",
@@ -1526,8 +1711,8 @@ function MobileTodayScreen({
                           aria-label="选择推进领域"
                           value={domain?.id ?? ""}
                           onChange={(e) => {
-                            setDomainId(e.target.value);
-                            setActivityId("");
+                            rememberHomePracticeTarget({ domainId: e.target.value });
+                            setSavedHomeTarget(readHomePracticeTarget());
                           }}
                         >
                           {domains.map((d) => (
@@ -1540,7 +1725,14 @@ function MobileTodayScreen({
                           className="ms-activity-select"
                           aria-label="选择推进子领域"
                           value={activityId}
-                          onChange={(e) => setActivityId(e.target.value)}
+                          onChange={(e) => {
+                            if (!domain) return;
+                            rememberHomePracticeTarget({
+                              domainId: domain.id,
+                              activityId: e.target.value || undefined,
+                            });
+                            setSavedHomeTarget(readHomePracticeTarget());
+                          }}
                         >
                           <option value="">直接推进领域</option>
                           {activities.map((a) => (
@@ -1688,7 +1880,7 @@ function MobileTodayScreen({
               <button
                 type="button"
                 className="ms-card-head-btn"
-                onClick={() => onOpenFeature("tasks")}
+                onClick={onOpenTodayTasks}
               >
                 <span className="ms-card-icon">
                   <Icon name="tasks" size={15} />
@@ -1697,17 +1889,31 @@ function MobileTodayScreen({
                 <span className="ms-card-meta">{todayTasks.length} 项</span>
               </button>
               <div className="ms-stack-rows">
-                {todayTasks.slice(0, 6).map((task, idx) => (
+                {visibleTodayTasks.map((task, idx) => (
                   <React.Fragment key={task.id}>
                     {idx > 0 && <div className="ms-hairline inset-36" />}
                     <MobileTaskRow
                       task={task}
                       blocked={(blockers.get(task.id)?.length ?? 0) > 0}
                       todayIso={day}
-                      onOpen={() => onOpenFeature("tasks")}
+                      now={countdownNow}
+                      onOpen={onOpenTodayTasks}
                     />
                   </React.Fragment>
                 ))}
+                {todayTasks.length > 4 && (
+                  <>
+                    <div className="ms-hairline inset-36" />
+                    <button
+                      type="button"
+                      className="ms-inline-more-row"
+                      onClick={onOpenTodayTasks}
+                    >
+                      <span>查看其余 {todayTasks.length - 4} 项</span>
+                      <Icon name="chevron-right" size={13} />
+                    </button>
+                  </>
+                )}
                 {todayTasks.length === 0 && (
                   <div className="ms-empty-note">
                     今天没有安排，可以开始一件想做的事。
@@ -1752,6 +1958,7 @@ function MobileTodayScreen({
                       task={task}
                       blocked={false}
                       todayIso={day}
+                      now={countdownNow}
                       onOpen={() => onOpenFeature("tasks")}
                     />
                   </React.Fragment>
@@ -1940,7 +2147,9 @@ function MobileTodayScreen({
               </button>
             </div>
             <div className="ms-sheet-list">
-              {ALL_TODAY_CARDS.map((card) => {
+              {ALL_TODAY_CARDS.filter(
+                (card) => card.key !== "focus" || isEnabled("focus"),
+              ).map((card) => {
                 const enabled = cardOrder.includes(card.key);
                 const idx = cardOrder.indexOf(card.key);
                 return (
@@ -2002,15 +2211,18 @@ function MobileTaskRow({
   task,
   blocked,
   todayIso,
+  now,
   onOpen,
 }: {
   task: Task;
   blocked: boolean;
   todayIso: string;
+  now: number;
   onOpen: () => void;
 }) {
   const done = task.status === "completed";
   const late = taskOverdueDays(task, todayIso);
+  const countdown = deadlineCountdown(task, now);
   return (
     <div className="ms-task-line">
       <button
@@ -2031,7 +2243,11 @@ function MobileTaskRow({
         </span>
         {blocked ? (
           <span className={"ms-task-sub" + (late > 0 ? " danger" : " amber")}>
-            {late > 0 ? `等前置 · 晚了 ${late} 天` : "等前置"}
+            {late > 0
+              ? `等前置 · 晚了 ${late} 天`
+              : countdown
+                ? `等前置 · ${countdown}`
+                : "等前置"}
           </span>
         ) : late > 0 ? (
           <span className="ms-task-sub danger">
@@ -2040,7 +2256,7 @@ function MobileTaskRow({
           </span>
         ) : task.schedule.kind !== "unscheduled" ? (
           <span className="ms-task-sub">
-            {scheduleLabel(task.schedule)}
+            {countdown ?? scheduleLabel(task.schedule)}
             {task.scheduleTime ? " " + task.scheduleTime : ""}
           </span>
         ) : null}
@@ -2435,19 +2651,21 @@ function MobileDepartmentsScreen({
 
 function MobileDepartmentDetail({
   deptId,
+  onOpenDomain,
   onOpenFeature,
   onDeleted,
 }: {
   deptId: string;
+  onOpenDomain: (id: string, name: string) => void;
   onOpenFeature: (key: FeatureKey) => void;
   onDeleted: () => void;
 }) {
   const { folders, saveFolder, deleteFolder } = useDepartmentFolders();
-  const { entities } = useEntities("domain", "activity", "document");
   const [editing, setEditing] = useState(false);
+  useBackDismiss(editing, () => setEditing(false));
   const folder = folders.find((f) => f.id === deptId);
-  const featureKeys: FeatureKey[] = folder?.visibleKeys ?? [];
-  const domains = entities.filter((e) => e.type === "domain");
+  const academy = folder?.builtinKey === "中科院";
+  const featureKeys = (folder?.visibleKeys ?? []).filter(key => !academy || key !== "notes");
 
   return (
     <>
@@ -2460,7 +2678,8 @@ function MobileDepartmentDetail({
           />
         </MobileToolbar>
       )}
-      <div className="ms-icon-grid">
+      {academy && <AcademyDirectory onOpen={onOpenDomain} onLibrary={() => onOpenFeature("notes")} />}
+      {featureKeys.length > 0 && <div className="ms-icon-grid">
         {featureKeys.map((key) => (
           <button
             key={key}
@@ -2474,40 +2693,11 @@ function MobileDepartmentDetail({
             <span className="ms-icon-label">{feature(key).name}</span>
           </button>
         ))}
-      </div>
-      {featureKeys.length === 0 && (
+      </div>}
+      {!academy && featureKeys.length === 0 && (
         <div className="ms-empty-note">
           这个文件夹里还没有功能，点右上角图标添加。
         </div>
-      )}
-      {folder?.builtinKey === "中科院" && domains.length > 0 && (
-        <>
-          <div className="ms-section-label">领域</div>
-          <section className="ms-card" style={{ gap: 0, padding: "6px 18px" }}>
-            {domains.map((d, idx) => {
-              const subCount = entities.filter(
-                (e) => e.type === "activity" && e.data.domainId === d.id,
-              ).length;
-              const docCount = entities.filter(
-                (e) => e.type === "document" && e.data.domainId === d.id,
-              ).length;
-              return (
-                <React.Fragment key={d.id}>
-                  {idx > 0 && <div className="ms-hairline" />}
-                  <div
-                    className="ms-domain-row"
-                    onClick={() => onOpenFeature("notes")}
-                  >
-                    <strong>{str(d, "name")}</strong>
-                    <small>
-                      {subCount} 子领域 · {docCount} 篇资料
-                    </small>
-                  </div>
-                </React.Fragment>
-              );
-            })}
-          </section>
-        </>
       )}
       {editing && folder && (
         <MobileFolderEditorSheet
@@ -2532,7 +2722,7 @@ function MobileDepartmentDetail({
 /* ─────────────────────────── 4. ReviewScreen (Hub.swift 1:1) ─────────────────────────── */
 
 function MobileReviewScreen() {
-  const [month, setMonth] = useState(monthNow());
+  const [month, setMonth] = useCurrentPeriod(monthNow());
   const { entities: sessions } = useEntities("session", "habit", "habitRule");
   const dated = useDatedEntities(
     month + "-01",
@@ -2569,7 +2759,7 @@ function MobileReviewScreen() {
     () =>
       tasks.filter((t) => {
         if (t.status !== "completed") return false;
-        if (t.completedAt?.startsWith(month)) return true;
+        if (t.completedAt) return t.completedAt.startsWith(month);
         if (t.schedule.kind === "day" || t.schedule.kind === "deadline") {
           return t.schedule.date.startsWith(month);
         }
@@ -2579,7 +2769,9 @@ function MobileReviewScreen() {
   );
   const habitLogsCount = useMemo(() => {
     const allRef = [...sessions, ...dated];
-    const habits = sessions.filter((e) => e.type === "habit");
+    const habits = sessions.filter(
+      (e) => e.type === "habit" && e.data.status !== "archived",
+    );
     let count = 0;
     for (const h of habits) {
       const logs = latestHabitLogs(h.id, dated);
@@ -2701,55 +2893,106 @@ function MobileReviewScreen() {
 
 /* ─────────────────────────── 5. SearchScreen (Hub.swift 1:1) ─────────────────────────── */
 
+type MobileSearchResult = {
+  id: string;
+  entityType: string;
+  recordId: string;
+  day?: string;
+  title: string;
+  meta: string;
+  target: FeatureKey;
+};
+
 function MobileSearchScreen({
-  onOpenFeature,
+  onOpenResult,
 }: {
-  onOpenFeature: (key: FeatureKey) => void;
+  onOpenResult: (result: MobileSearchResult) => void;
 }) {
+  const { isEnabled } = useReleaseChannel();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const searchable = useEverything(Boolean(needle));
   const { tasks } = useTasks();
+  const searchDay = today();
+  const searchNow = useHourlyRefresh(
+    Boolean(needle) && isEnabled("tasks") && hasTodayDeadline(tasks, searchDay),
+  );
 
   const results = useMemo(() => {
     if (!needle) return [];
-    const rows: { id: string; title: string; meta: string; target: FeatureKey }[] = [];
-    for (const t of tasks) {
-      if (t.title.toLowerCase().includes(needle)) {
-        rows.push({
-          id: "task-" + t.id,
-          title: t.title,
-          meta: "任务 · " + scheduleLabel(t.schedule),
-          target: "tasks",
-        });
+    const rows: MobileSearchResult[] = [];
+    const seen = new Set<string>();
+    if (isEnabled("tasks")) {
+      for (const t of tasks) {
+        if (t.title.toLowerCase().includes(needle)) {
+          const dedupKey = "task:" + t.id;
+          if (!seen.has(dedupKey)) {
+            seen.add(dedupKey);
+            const sched =
+              deadlineCountdown(t, searchNow) ?? scheduleLabel(t.schedule);
+            rows.push({
+              id: dedupKey,
+              entityType: "task",
+              recordId: t.id,
+              title: t.title,
+              meta: "任务 · " + sched,
+              target: "tasks",
+            });
+          }
+        }
+        if (rows.length >= 60) break;
       }
-      if (rows.length >= 60) break;
     }
     for (const e of searchable) {
       if (rows.length >= 100) break;
       if (e.deleted || e.type === "workspaceConfig") continue;
+      const target = entityFeature(e);
+      if (!target || !isEnabled(target)) continue;
+      const dedupKey = `${e.type}:${e.id}`;
+      if (seen.has(dedupKey)) continue;
+      const textFields = [
+        e.data.title,
+        e.data.name,
+        e.data.text,
+        e.data.body,
+        e.data.note,
+        e.data.detail,
+        e.data.summary,
+        e.data.source,
+        e.data.author,
+        e.data.location,
+        e.data.approxTime,
+        e.data.symbol,
+        e.data.nextAction,
+        e.data.acceptanceCriteria,
+        ...(Array.isArray(e.data.tags) ? e.data.tags : []),
+      ];
       if (
-        Object.values(e.data).some((v) =>
-          String(v ?? "").toLowerCase().includes(needle),
+        textFields.some(
+          (v) => typeof v === "string" && v.toLowerCase().includes(needle),
         )
       ) {
         const title = str(
           e,
           "title",
-          str(e, "name", str(e, "body").slice(0, 80)),
+          str(e, "name", str(e, "text", str(e, "body")).slice(0, 80)),
         );
         if (!title) continue;
-        const when = str(e, "day", e.updatedAt.slice(0, 10));
+        seen.add(dedupKey);
+        const when = str(e, "startDay", str(e, "day", e.updatedAt.slice(0, 10)));
         rows.push({
-          id: e.id,
+          id: dedupKey,
+          entityType: e.type,
+          recordId: e.id,
+          day: e.type === "calendarEvent" ? str(e, "startDay") || undefined : undefined,
           title,
           meta: `${KIND_LABELS[e.type] ?? e.type} · ${when}`,
-          target: entityFeature(e),
+          target,
         });
       }
     }
     return rows;
-  }, [needle, searchable, tasks]);
+  }, [needle, searchable, tasks, isEnabled, searchNow]);
 
   return (
     <>
@@ -2785,7 +3028,7 @@ function MobileSearchScreen({
               <button
                 type="button"
                 className="ms-search-row"
-                onClick={() => onOpenFeature(r.target)}
+                onClick={() => onOpenResult(r)}
               >
                 <strong>{r.title}</strong>
                 <small>{r.meta}</small>
@@ -2816,10 +3059,18 @@ function QuickCaptureSheet({
   const { entities: categories } = useEntities("category");
   const [text, setText] = useState("");
   const [amount, setAmount] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [necessary, setNecessary] = useState(true);
+  const [categoryChoice, setCategoryChoice] = useState<string | null>(null);
+  const [necessaryChoice, setNecessary] = useState<boolean | null>(null);
   const [schedule, setSchedule] = useState<"today" | "recent" | "unscheduled">("today");
   const [saving, setSaving] = useState(false);
+  const parents = categories.filter((row) => !str(row, "parentId"));
+  const defaultParent = defaultCaptureCategory(parents);
+  const defaultChild = defaultParent && defaultCaptureChild(categories, defaultParent);
+  const selectedId = categoryChoice ?? defaultChild?.id ?? defaultParent?.id ?? "";
+  const selected = categories.find((row) => row.id === selectedId);
+  const parentId = str(selected, "parentId");
+  const categoryId = parentId || selectedId;
+  const necessary = necessaryChoice ?? (parents.find((row) => row.id === categoryId)?.data.necessary !== false);
 
   const heading =
     kind === "chronicle"
@@ -2867,6 +3118,7 @@ function QuickCaptureSheet({
           day,
           amountMinor: parsedMinor,
           ...(categoryId ? { categoryId } : {}),
+          ...(parentId ? { subcategoryId: selectedId } : {}),
           necessary,
           mode: "immediate",
         });
@@ -2904,11 +3156,15 @@ function QuickCaptureSheet({
               {categories.length > 0 && (
                 <select
                   aria-label="选择消费分类"
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
+                  value={selectedId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    const parent = parents.find((row) => row.id === id);
+                    setCategoryChoice((parent && defaultCaptureChild(categories, parent)?.id) ?? id);
+                  }}
                 >
                   <option value="">待分类</option>
-                  {categories.map((c) => (
+                  {parents.flatMap((parent) => [parent, ...captureChildren(categories, parent)]).map((c) => (
                     <option key={c.id} value={c.id}>
                       {str(c, "name")}
                     </option>

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useReleaseChannel } from "../workspace-config.ts";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Lunar, LunarMonth, Solar } from "lunar-typescript";
 import { metricDays } from "../../../../../modules/metrics/index.ts";
 import {
@@ -11,12 +12,13 @@ import {
   put,
   putKey,
   remove,
+  saveEdit,
   useDatedEntities,
   useEntities,
   type AnyEntity as Entity,
 } from "../../data/entities.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { arr, num, perform, str, today } from "../../ui/shared.tsx";
+import { useCurrentPeriod, arr, num, perform, str, today } from "../../ui/shared.tsx";
 import { nextOccurrence } from "../calendar-model.ts";
 import {
   InkActionSheet,
@@ -151,7 +153,8 @@ export function MobileImportantDays() {
   const [editing, setEditing] = useState<Entity | undefined>(undefined);
   const nowDay = today();
 
-  const { upcoming, past } = useMemo(() => {
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const { upcoming, past, invalid } = useMemo(() => {
     const rows = entities.map((e) => {
       const next = nextOccurrence(e, nowDay);
       const days = next
@@ -169,15 +172,10 @@ export function MobileImportantDays() {
       );
 
     const old = rows
-      .filter((r) => r.days === null || r.days < 0)
-      .sort((a, b) => {
-        if (a.days === null && b.days === null) return 0;
-        if (a.days === null) return 1;
-        if (b.days === null) return -1;
-        return b.days - a.days;
-      });
+      .filter((r) => r.days !== null && r.days < 0)
+      .sort((a, b) => (b.next ?? "").localeCompare(a.next ?? ""));
 
-    return { upcoming: up, past: old };
+    return { upcoming: up, past: old, invalid: rows.filter(r => r.days === null) };
   }, [entities, nowDay]);
 
   function openAdd() {
@@ -272,46 +270,44 @@ export function MobileImportantDays() {
         </>
       )}
 
+      {invalid.length > 0 && (
+        <InkCard variant="compact">
+          {invalid.map(({ e }) => (
+            <button type="button" key={e.id} className="mk-row" onClick={() => openEdit(e)}>
+              <span className="mk-row-main">{str(e, "name")}</span>
+              <span className="mk-row-sub">日期待检查</span>
+            </button>
+          ))}
+        </InkCard>
+      )}
+
       {past.length > 0 && (
-        <>
-          <InkSectionLabel
-            title="已过 / 一次性"
-            aside={`${past.length} 个`}
-          />
-          <InkCard variant="compact">
-            {past.map(({ e, next, days }, index) => {
-              const isLunar = e.data.calendar === "lunar";
-              return (
-                <React.Fragment key={e.id}>
-                  {index > 0 && <InkHairline />}
-                  <button
-                    type="button"
-                    className="mk-row"
-                    onClick={() => openEdit(e)}
-                  >
-                    <div className="mk-row-main">
-                      <div className="mk-row-title clamp-1">
-                        {str(e, "name")}
-                      </div>
-                      <div className="mk-row-sub">
-                        {next ?? str(e, "date", "日期待检查")}
-                        {isLunar ? ` · ${entityLunarLabel(e)}` : ""}
-                        {` · ${repeatBadge(e)}`}
-                      </div>
-                    </div>
-                    <div className="mk-row-right">
-                      <span className="mfx-countdown">
-                        <strong className="muted">
-                          {days === null ? "待检查" : `已过 ${Math.abs(days)} 天`}
-                        </strong>
-                      </span>
-                    </div>
-                  </button>
-                </React.Fragment>
-              );
-            })}
-          </InkCard>
-        </>
+        <InkCard variant="compact">
+          <button type="button" className="mk-row" aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen(value => !value)}>
+            <div className="mk-row-main">
+              <div className="mk-row-title">已结束（{past.length}）</div>
+            </div>
+            <span className="mk-row-chevron">
+              <Icon name={historyOpen ? "chevron-down" : "chevron-right"} size={16} />
+            </span>
+          </button>
+          {historyOpen && past.map(({ e, next }) => (
+            <React.Fragment key={e.id}>
+              <InkHairline />
+              <button type="button" className="mk-row" onClick={() => openEdit(e)}>
+                <div className="mk-row-main">
+                  <div className="mk-row-title clamp-1">{str(e, "name")}</div>
+                  <div className="mk-row-sub">
+                    {next}
+                    {e.data.calendar === "lunar" ? ` · ${entityLunarLabel(e)}` : ""}
+                    {` · ${repeatBadge(e)}`}
+                  </div>
+                </div>
+              </button>
+            </React.Fragment>
+          ))}
+        </InkCard>
       )}
 
       {entities.length === 0 && (
@@ -397,7 +393,7 @@ function ImportantDaySheet({
         setLunarDay(l.getDay());
         setLeap(l.getMonth() < 0);
       } catch {
-        const yNow = Number(today().slice(0, 4)) || 2026;
+        const yNow = Number(today().slice(0, 4));
         setLunarYear(yNow);
         setLunarMonth(1);
         setLunarDay(1);
@@ -772,7 +768,8 @@ export function MobileMetrics() {
   );
   const readings = useMemo(() => metricDays(allLogs), [allLogs]);
 
-  const [day, setDay] = useState(today());
+  const [enteringValue, setEnteringValue] = useState(false);
+  const [day, setDay] = useCurrentPeriod(today(), today(), enteringValue);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [metricSheetOpen, setMetricSheetOpen] = useState(false);
   const [editingMetric, setEditingMetric] = useState<Entity | undefined>(
@@ -906,6 +903,7 @@ export function MobileMetrics() {
                   </button>
                 ) : (
                   <MetricQuickInput
+                    onEditing={setEnteringValue}
                     key={`${m.id}:${day}:${reading?.candidates[0]?.version ?? 0}:${reading?.value ?? ""}`}
                     label={str(m, "name")}
                     value={reading?.value ?? null}
@@ -949,12 +947,14 @@ export function MobileMetrics() {
 }
 
 function MetricQuickInput({
+  onEditing,
   label,
   value,
   min,
   max,
   onCommit,
 }: {
+  onEditing: (active: boolean) => void;
   label: string;
   value: number | null;
   min: number;
@@ -992,7 +992,8 @@ function MetricQuickInput({
       value={draft}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      onFocus={() => onEditing(true)}
+      onBlur={() => { onEditing(false); commit(); }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.currentTarget.blur();
@@ -1536,12 +1537,44 @@ function checklistStateOf(template: Entity | undefined, run: Entity | undefined)
   );
 }
 
-export function MobileChecklists() {
-  const { entities: templates } = useEntities("checklist");
+export function MobileChecklists({
+  initialChecklistId,
+}: {
+  initialChecklistId?: string;
+} = {}) {
+  const { isBeta } = useReleaseChannel();
+  const { entities: allTemplates } = useEntities("checklist");
+  const [archived, setArchived] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const activeTemplates = allTemplates.filter((e) => !e.data.archived);
+  const archivedTemplates = allTemplates.filter((e) => Boolean(e.data.archived));
+  const templates = isBeta ? (archived ? archivedTemplates : activeTemplates) : activeTemplates;
   const day = today();
   const todayRuns = useDatedEntities(day, day, "checklistRun");
 
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(initialChecklistId ?? null);
+  const [highlightedArchivedId, setHighlightedArchivedId] = useState<string | null>(null);
+  const consumedTargetRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!initialChecklistId || consumedTargetRef.current === initialChecklistId) return;
+    const matched = allTemplates.find((e) => e.id === initialChecklistId);
+    if (!matched) return;
+    consumedTargetRef.current = initialChecklistId;
+    if (matched.data.archived) {
+      if (isBeta) {
+        setArchived(true);
+        setActiveId(matched.id);
+      } else {
+        setActiveId(null);
+        setArchivedOpen(true);
+        setHighlightedArchivedId(matched.id);
+      }
+    } else {
+      setArchived(false);
+      setHighlightedArchivedId(null);
+      setActiveId(matched.id);
+    }
+  }, [initialChecklistId, allTemplates, isBeta]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<Entity | undefined>(undefined);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1602,6 +1635,15 @@ export function MobileChecklists() {
             },
           ]
         : []),
+      ...(isBeta ? [{
+        label: archived ? "取消归档" : "归档模板", icon: "undo" as const,
+        onClick: () =>
+          perform(
+            saveEdit("checklist", active.id, active.data, { ...active.data, archived: !archived }).then(
+              () => setActiveId(null),
+            ),
+          ),
+      }] : []),
       {
         label: "删除清单",
         icon: "trash",
@@ -1753,6 +1795,7 @@ export function MobileChecklists() {
       </MobileToolbar>
 
       <InkCard variant="compact">
+        {isBeta && <button className="mk-pill" onClick={() => setArchived(!archived)}>{archived ? "使用中" : "已归档"}</button>}
         {templates.map((list, index) => {
           const run = pickLatestRun(todayRuns, list.id);
           const st = checklistStateOf(list, run);
@@ -1796,6 +1839,65 @@ export function MobileChecklists() {
         <p className="mfx-footnote">
           点击任意场景进入今日勾选，勾选仅记录在今天。
         </p>
+      )}
+
+      {!isBeta && archivedTemplates.length > 0 && (
+        <InkCard variant="compact">
+          <button
+            type="button"
+            className="mk-row"
+            aria-expanded={archivedOpen}
+            onClick={() => setArchivedOpen((v) => !v)}
+          >
+            <div className="mk-row-main">
+              <div className="mk-row-title">已归档清单（{archivedTemplates.length}）</div>
+            </div>
+            <div className="mk-row-right">
+              <span className="mk-row-chevron">
+                <Icon name={archivedOpen ? "chevron-down" : "chevron-right"} size={16} />
+              </span>
+            </div>
+          </button>
+          {archivedOpen &&
+            archivedTemplates.map((list) => (
+              <React.Fragment key={list.id}>
+                <InkHairline />
+                <div
+                  className="mk-row"
+                  data-archived-id={list.id}
+                  style={
+                    highlightedArchivedId === list.id
+                      ? { background: "var(--surface-2, rgba(255,255,255,0.06))" }
+                      : undefined
+                  }
+                >
+                  <div className="mk-row-main">
+                    <div className="mk-row-title clamp-1">{str(list, "name")}</div>
+                    <div className="mk-row-sub">
+                      共 {arr(list, "items").length} 项
+                      {highlightedArchivedId === list.id ? " · 已归档，点右侧恢复" : ""}
+                    </div>
+                  </div>
+                  <div className="mk-row-right">
+                    <button
+                      type="button"
+                      className="mk-pill sm"
+                      onClick={() =>
+                        perform(
+                          saveEdit("checklist", list.id, list.data, {
+                            ...list.data,
+                            archived: false,
+                          }).then(() => setHighlightedArchivedId(null)),
+                        )
+                      }
+                    >
+                      恢复
+                    </button>
+                  </div>
+                </div>
+              </React.Fragment>
+            ))}
+        </InkCard>
       )}
 
       <ChecklistEditorSheet

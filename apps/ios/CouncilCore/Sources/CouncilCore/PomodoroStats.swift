@@ -104,7 +104,8 @@ public enum PomodoroStats {
     let pendingCompletion = pomodoro && (runningSince.map { now >= $0 + remainingMs } ?? false)
     return Timing(
       session: session, pomodoro: pomodoro, active: active,
-      complete: pomodoro && status == "finished" && fullDuration, longPause: longPause,
+      complete: pomodoro && status == "finished" && session.text("pomodoroPauseLimit") != "expired" && fullDuration,
+      longPause: longPause,
       pendingCompletion: pendingCompletion,
       start: firstStart ?? instant(data["startedAt"]?.stringValue),
       end: active ? now : lastEnd ?? instant(data["endedAt"]?.stringValue))

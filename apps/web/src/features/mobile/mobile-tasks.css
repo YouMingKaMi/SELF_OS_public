@@ -235,7 +235,7 @@
   gap: 3px;
   padding: 8px 10px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--line-2);
   background: var(--surface-2);
   color: var(--text);
   text-align: left;
@@ -245,7 +245,7 @@
 
 .mt-graph-node:hover:not(:disabled) {
   background: var(--surface-3);
-  border-color: rgba(255, 255, 255, 0.25);
+  border-color: var(--line-3);
 }
 
 .mt-graph-node.ready {

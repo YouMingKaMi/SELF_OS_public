@@ -153,7 +153,7 @@ test("timer continues across navigation, pause is explicit, cancellation exclude
     await expect(page.locator(".floating-timer")).toHaveCount(0);
   }
   const started = Date.now() - 1000;
-  await page.getByRole("button", { name: "▷ 开始推进", exact: true }).click();
+  await page.getByRole("button", { name: "开始推进", exact: true }).click();
   const running = await saved(
     page,
     "session",

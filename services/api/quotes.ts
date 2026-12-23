@@ -19,7 +19,7 @@ const markets: Record<string, [string, string]> = {
 
 export class QuoteService {
   private cache = new Map<string, { quote: Quote; until: number }>();
-  private rates: { cnyPer: Record<string, number>; until: number } | undefined;
+  private rates: { cnyPer: Record<string, number>; at: string; until: number } | undefined;
   private get: Fetch;
   private ttl: number;
   constructor(get: Fetch = fetch, ttlSeconds = 60) {
@@ -37,16 +37,21 @@ export class QuoteService {
   }
 
   /** CNY per one unit of each currency. */
-  private async cnyPer(currency: string) {
-    if (currency === "CNY") return 1;
+  private async exchangeRates() {
     if (!this.rates || this.rates.until < Date.now()) {
       const body = JSON.parse(await this.text("https://open.er-api.com/v6/latest/CNY"));
       const cnyPer: Record<string, number> = {};
       for (const [code, rate] of Object.entries(body.rates as Record<string, number>))
         if (rate > 0) cnyPer[code] = 1 / rate;
-      this.rates = { cnyPer, until: Date.now() + 3_600_000 };
+      const retrieved = new Date();
+      this.rates = { cnyPer, at: retrieved.toISOString(), until: retrieved.getTime() + 3_600_000 };
     }
-    const rate = this.rates.cnyPer[currency];
+    return this.rates;
+  }
+
+  private async cnyPer(currency: string) {
+    if (currency === "CNY") return 1;
+    const rate = (await this.exchangeRates()).cnyPer[currency];
     if (!rate) throw new Error("NO_RATE");
     return rate;
   }
@@ -130,6 +135,19 @@ export class QuoteService {
       } catch {
         /* reported as missing */
       }
+    }
+    const fx = stale.filter((id) => id.startsWith("fx:"));
+    const rates = fx.some((id) => id !== "fx:CNY") ? await this.exchangeRates().catch(() => undefined) : undefined;
+    for (const id of fx) {
+      const currency = id.slice(3);
+      const rate = currency === "CNY" ? 1 : rates?.cnyPer[currency];
+      if (rate === undefined || !Number.isFinite(rate) || rate < 1e-12) continue;
+      quotes[id] = {
+        id, name: currency, price: "1", currency,
+        priceCNY: rate.toFixed(12).replace(/\.?0+$/, ""),
+        at: currency === "CNY" ? new Date().toISOString() : rates!.at,
+        timeSource: "retrieved",
+      };
     }
     return quotes;
   }

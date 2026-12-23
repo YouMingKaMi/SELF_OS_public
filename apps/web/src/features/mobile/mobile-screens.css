@@ -186,7 +186,7 @@
   font-weight: 500;
 }
 .mfx-stepper button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
   border-color: transparent;
 }
 .mfx-stepper button:disabled {

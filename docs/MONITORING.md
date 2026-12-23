@@ -4,7 +4,7 @@ SELF OS 每 15 分钟可进行一次本机采样。监测服务使用专用本�
 
 ## 启用和查看
 
-1. 分别发布最新 API 和服务器配置，使每日备份服务能写入已验证归档的状态。 [部署说明](deploy.md)
+1. 分别发布最新 API 和服务器配置，使每日备份服务能写入已验证归档的状态。 [分步发布](RELEASING.md)
 2. 如需覆盖阈值，将 `infra/deploy/monitor.env.example` 复制到服务器的 `/etc/council-next/monitor.env` 后调整相应值。默认配置可以直接使用。
 3. 在获准发布时，从仓库根目录运行 `sh infra/deploy/deploy.sh monitor`。独立模式安装并启用监测定时器。
 4. 在服务器用 `systemctl start council-next-monitor.service` 立即采样。使用 `journalctl -u council-next-monitor.service` 查看状态变化，使用 `journalctl -u council-next-monitor.service -p warning` 筛选告警。完整采样在 `/var/lib/council-next-monitor/history.json`。

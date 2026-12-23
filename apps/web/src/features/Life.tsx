@@ -1,10 +1,12 @@
+import { useDiscoveryTarget } from "./discovery-target.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import React, { useMemo, useState } from "react";
 import "./life.css";
 import { Lunar, Solar } from "lunar-typescript";
 import { metricDays } from "../../../../modules/metrics/index.ts";
 import { checklistItems, runFields, runState, type ChecklistItem } from "../../../../modules/tasks/index.ts";
 import {
-  useDatedEntities,
+  enqueueTogether, saveEdit, useDatedEntities,
   useEntities,
   put,
   putKey,
@@ -20,6 +22,7 @@ import {
   Chart,
   Month,
   DayPicker,
+  useCurrentPeriod,
   monthNow,
   today,
   str,
@@ -73,12 +76,15 @@ function Spark({
   );
 }
 export function Metrics() {
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities("metric", "metricLog");
   const metrics = entities.filter((e) => e.type === "metric");
-  const [selected, setSelected] = useState("");
+  const result = useDiscoveryTarget("metrics");
+  const [selected, setSelected] = useState(result?.type === "metric" ? result.id : str(result, "metricId"));
   const metric = metrics.find((e) => e.id === selected) ?? metrics[0];
-  const [day, setDay] = useState(today());
-  const [month, setMonth] = useState(monthNow());
+  const [enteringValue, setEnteringValue] = useState(false);
+  const [day, setDay] = useCurrentPeriod(today(), str(result, "day", today()), enteringValue);
+  const [month, setMonth] = useCurrentPeriod(monthNow(), day.slice(0, 7), enteringValue);
   const [period, setPeriod] = useState("month");
   const [form, setForm] = useState(false);
   const [editing, setEditing] = useState<Entity>();
@@ -198,12 +204,16 @@ export function Metrics() {
                     defaultValue={reading?.value ?? ""}
                     key={m.id + day + (reading?.candidates[0]?.version ?? 0)}
                     disabled={duplicate}
-                    onFocus={() => setSelected(m.id)}
+                    onFocus={() => { setSelected(m.id); setEnteringValue(true); }}
                     onBlur={(e) => {
+                      setEnteringValue(false);
                       if (e.target.value !== "" && Number(e.target.value) !== reading?.value)
                         perform(record(m, Number(e.target.value)));
                     }}
                   />
+                  {isBeta && reading?.candidates.length === 1 && <button className="muted" onClick={() => {
+                    if (window.confirm("清除此日数值并移入回收站？")) perform(remove(reading.candidates[0]));
+                  }}>清除此日</button>}
                   <button
                     className="muted"
                     onClick={() => {
@@ -276,6 +286,12 @@ export function Metrics() {
                 <div key={row.id}>
                   <span>{row.data.day} · {row.data.value ?? "未填数值"}</span>
                   <small>{row.data.note || row.id}</small>
+                  {isBeta && <button onClick={() => {
+                    const rest = logs?.get(String(row.data.day))?.candidates.filter(candidate => candidate.id !== row.id) ?? [];
+                    if (!rest.length || !window.confirm("保留这条数值，将另外 " + rest.length + " 条移入回收站？")) return;
+                    perform(rest.length === 1 ? remove(rest[0]) : enqueueTogether(rest.map(item =>
+                      ({ type: "metricLog", id: item.id, action: "delete", baseVersion: item.version }))));
+                  }}>保留此条</button>}
                 </div>
               ))}
             </div>
@@ -377,7 +393,7 @@ export function ImportantDays() {
         {shown.map(({ e, next, days }) => {
           const once = e.data.repeat === "once";
           return (
-            <article key={e.id} className={"day-card" + (days !== null && days <= num(e, "remindDays") ? " soon" : "")}>
+            <article key={e.id} className={"day-card" + (days !== null && days >= 0 && days <= num(e, "remindDays") ? " soon" : "")}>
               <header>
                 <h3>{str(e, "name")}</h3>
                 <button className="ghost" aria-label="编辑" onClick={() => open(e)}>
@@ -390,9 +406,7 @@ export function ImportantDays() {
                 ) : days === 0 ? (
                   <strong>就是今天</strong>
                 ) : days < 0 ? (
-                  <span>
-                    已过 <strong>{-days}</strong> 天
-                  </span>
+                  <span>已结束</span>
                 ) : (
                   <span>
                     还有 <strong>{days}</strong> 天
@@ -696,9 +710,18 @@ function DayEditor({
   );
 }
 export function Checklists() {
-  const { entities: templates } = useEntities("checklist");
-  const [selected, setSelected] = useState("");
-  const current = templates.find((e) => e.id === selected) ?? templates[0];
+  const { isBeta } = useReleaseChannel();
+  const { entities: allTemplates } = useEntities("checklist");
+  const target = useDiscoveryTarget("checklists");
+  const targetChecklistId = target?.type === "checklist" ? target.id : str(target, "checklistId");
+  const [archived, setArchived] = useState(Boolean(target?.data.archived));
+  const [archivedOpen, setArchivedOpen] = useState(Boolean(target?.data.archived));
+  const activeTemplates = allTemplates.filter((e) => !e.data.archived);
+  const archivedTemplates = allTemplates.filter((e) => Boolean(e.data.archived));
+  const templates = isBeta ? (archived ? archivedTemplates : activeTemplates) : activeTemplates;
+  const [selected, setSelected] = useState(targetChecklistId);
+  const targetedArchived = !isBeta ? archivedTemplates.find((e) => e.id === selected) : undefined;
+  const current = targetedArchived ? undefined : (templates.find((e) => e.id === selected) ?? templates[0]);
   const [form, setForm] = useState(false);
   const [editing, setEditing] = useState<Entity>();
   const day = today();
@@ -755,7 +778,7 @@ export function Checklists() {
       )}
       <div className="columns reader checklists">
         {mobileDetail.showList && (
-        <Panel title="场景">
+        <Panel title="场景" aside={isBeta && <button onClick={() => setArchived(!archived)}>{archived ? "使用中" : "已归档"}</button>}>
           <div className="article-list">
             {templates.map((e) => (
               <button
@@ -782,18 +805,66 @@ export function Checklists() {
               </button>
             ))}
           </div>
+          {!isBeta && archivedTemplates.length > 0 && (
+            <details
+              open={archivedOpen}
+              onToggle={(ev) => setArchivedOpen(ev.currentTarget.open)}
+              style={{ marginTop: 12, borderTop: "1px solid var(--hairline)", paddingTop: 10 }}
+            >
+              <summary style={{ cursor: "pointer", fontSize: 12.5, color: "var(--muted)" }}>
+                已归档清单（{archivedTemplates.length}）
+              </summary>
+              <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+                {archivedTemplates.map((e) => (
+                  <div
+                    key={e.id}
+                    data-archived-id={e.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      padding: "6px 8px",
+                      borderRadius: 8,
+                      border:
+                        targetedArchived?.id === e.id ? "1px solid var(--accent, #888)" : "1px solid transparent",
+                      background: "var(--surface-2, rgba(255,255,255,0.03))",
+                    }}
+                  >
+                    <span style={{ fontSize: 13, color: targetedArchived?.id === e.id ? "var(--ink)" : "var(--muted)" }}>
+                      {str(e, "name")}（{arr(e, "items").length} 项）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        perform(
+                          saveEdit("checklist", e.id, e.data, { ...e.data, archived: false }).then(() =>
+                            setSelected(e.id),
+                          ),
+                        )
+                      }
+                    >
+                      恢复
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
         </Panel>
         )}
         {mobileDetail.showDetail && (
         <Panel
           title={
-            current
-              ? str(current, "name") +
-                " · " +
-                state.checked.size +
-                " / " +
-                state.items.length
-              : "选择一个场景"
+            targetedArchived
+              ? str(targetedArchived, "name") + "（已归档）"
+              : current
+                ? str(current, "name") +
+                  " · " +
+                  state.checked.size +
+                  " / " +
+                  state.items.length
+                : "选择一个场景"
           }
           aside={
             current && (
@@ -812,6 +883,12 @@ export function Checklists() {
                 >
                   重置本次
                 </button>
+                {isBeta && <>
+                  <button onClick={() => perform(saveEdit("checklist", current.id, current.data, { ...current.data, archived: !archived }))}>{archived ? "取消归档" : "归档模板"}</button>
+                  <button onClick={() => {
+                    if (window.confirm("删除误建模板？有使用记录的模板请改用归档。")) perform(remove(current));
+                  }}>删除模板</button>
+                </>}
               </div>
             )
           }
@@ -819,7 +896,29 @@ export function Checklists() {
           {!!state.ambiguous.size && (
             <p className="muted-note">旧记录需核对，请确认当时勾选的是哪一项。{[...state.ambiguous].join("、")}</p>
           )}
-          {current ? (
+          {targetedArchived ? (
+            <div style={{ display: "grid", gap: 10, padding: "12px 0" }}>
+              <p className="muted-note">
+                「{str(targetedArchived, "name")}」当前处于已归档状态；恢复后即可在正式版正常勾选与编辑。
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() =>
+                    perform(
+                      saveEdit("checklist", targetedArchived.id, targetedArchived.data, {
+                        ...targetedArchived.data,
+                        archived: false,
+                      }),
+                    )
+                  }
+                >
+                  恢复这份清单
+                </button>
+              </div>
+            </div>
+          ) : current ? (
             state.items.map((item) => (
               <button
                 className="checklist-item"

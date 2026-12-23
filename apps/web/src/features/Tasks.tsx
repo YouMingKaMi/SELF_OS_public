@@ -1,9 +1,11 @@
+import { useDiscoveryTarget } from "./discovery-target.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import React, { useEffect, useMemo, useState } from "react";
 import "./tasks.css";
 import { Icon } from "../ui/Icon.tsx";
 import { TaskOrganize } from "./TaskOrganize.tsx";
 import { TaskGraph, TaskTrack, taskLayers } from "./TaskGraph.tsx";
-import { Panel, today, useSelectableRow } from "../ui/shared.tsx";
+import { Panel, today, useHourlyRefresh, useSelectableRow } from "../ui/shared.tsx";
 import {
   TaskCalendarFilter,
   TaskPopover,
@@ -30,6 +32,8 @@ import {
 } from "../data/entities.ts";
 import { ScheduleFields } from "../ScheduleFields.tsx";
 import {
+  deadlineCountdown,
+  hasTodayDeadline,
   inPeriod,
   groupTasks,
   sameSchedule,
@@ -79,6 +83,7 @@ function nextGroups(tasks: Task[], day: string) {
 
 export function TaskScreen() {
   const data = useTasks();
+  const { isBeta } = useReleaseChannel();
   const selectableRow = useSelectableRow();
   const { entities: lists } = useEntities("taskList");
   const { entities: focuses } = useEntities("focus");
@@ -169,7 +174,8 @@ export function TaskScreen() {
   });
   const [month, setMonth] = useState("");
   const [day, setDay] = useState("");
-  const [selected, setSelected] = useState<string>();
+  const result = useDiscoveryTarget("tasks");
+  const [selected, setSelected] = useState<string | undefined>(result?.id);
   const [edit, setEdit] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
@@ -226,6 +232,7 @@ export function TaskScreen() {
     }
   }
   const todayKey = today();
+  const countdownNow = useHourlyRefresh(hasTodayDeadline(data.tasks, todayKey));
   const folders = useMemo(() => {
     const byKey = new Map(lists.map((folder) => [folder.id, folder]));
     const children = new Map<string, typeof lists>();
@@ -452,7 +459,8 @@ export function TaskScreen() {
     groupLabel?: string,
   ) {
     const label = scheduleLabel(item.schedule);
-    const dateInHeading = label === groupLabel;
+    const countdown = deadlineCountdown(item, countdownNow);
+    const dateInHeading = !countdown && label === groupLabel;
     const late = taskOverdueDays(item, todayKey);
     const waits =
       item.status === "pending" ? (blockers.get(item.id)?.length ?? 0) : 0;
@@ -471,12 +479,13 @@ export function TaskScreen() {
         {late > 0 && <span className="task-overdue">晚了 {late} 天</span>}
         {item.schedule.kind !== "unscheduled" &&
           (!dateInHeading || item.scheduleTime) && (
-            <span>
+            <span title={countdown ? label : undefined}>
               <Icon name="days" size={12} />
               {!dateInHeading &&
-                (compact && "date" in item.schedule
-                  ? item.schedule.date.slice(5).replace("-", "/")
-                  : label)}
+                (countdown ??
+                  (compact && "date" in item.schedule
+                    ? item.schedule.date.slice(5).replace("-", "/")
+                    : label))}
               {item.scheduleTime &&
                 (dateInHeading ? item.scheduleTime : " " + item.scheduleTime)}
             </span>
@@ -907,6 +916,11 @@ export function TaskScreen() {
                   >
                     <Icon name="edit" size={14} />
                   </button>
+                  {isBeta && activeFolder && <button className="ghost" onClick={() => void action(async () => {
+                    if (!window.confirm("将空文件夹移入回收站？")) return;
+                    await remove(activeFolder);
+                    changeView("folder", String(activeFolder.data.parentId ?? ""));
+                  })}>删除文件夹</button>}
                 </>
               )}
               {isGraph && (
@@ -935,7 +949,7 @@ export function TaskScreen() {
           >
             <input
               aria-label="添加任务"
-              placeholder={scope ? "添加事项…" : "记下一件事…"}
+              placeholder={scope ? "添加事项…" : "记到收件箱…"}
               value={title}
               maxLength={500}
               onChange={(event) => setTitle(event.target.value)}
@@ -1064,7 +1078,7 @@ export function TaskScreen() {
           >
             <Panel
               className={"detail-panel" + (task ? " has-task" : "")}
-              title="任务详情"
+              title={isBeta ? <span className="task-heading">任务详情 <span className="pill">{labels[task.status]}</span></span> : "任务详情"}
               aside={
                 <button
                   aria-label="关闭详情"
@@ -1076,7 +1090,7 @@ export function TaskScreen() {
               }
             >
               <div className="detail-body">
-                <div className="pill">{labels[task.status]}</div>
+                {!isBeta && <div className="pill">{labels[task.status]}</div>}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1090,6 +1104,7 @@ export function TaskScreen() {
                     maxLength={500}
                     onChange={(e) => setEdit(e.target.value)}
                   />
+                  {isBeta && <h3>时间安排</h3>}
                   <ScheduleFields
                     prefix="edit"
                     value={editSchedule}
@@ -1150,51 +1165,54 @@ export function TaskScreen() {
                       setDetails({ ...details, note: e.target.value })
                     }
                   />
-                  <label htmlFor="task-list-edit">所属清单</label>
-                  <select
-                    id="task-list-edit"
-                    value={details.listId}
-                    onChange={(e) =>
-                      setDetails({ ...details, listId: e.target.value })
-                    }
-                  >
-                    <option value="">不归类</option>
-                    {lists.map((list) => (
-                      <option key={list.id} value={list.id}>
-                        {folders.trail(list.id)}
-                      </option>
-                    ))}
-                  </select>
-                  <label htmlFor="task-focus-edit">所属当下焦点（选填）</label>
-                  <select
-                    id="task-focus-edit"
-                    value={details.focusId ?? ""}
-                    onChange={(e) =>
-                      setDetails({ ...details, focusId: e.target.value })
-                    }
-                  >
-                    <option value="">不归属焦点</option>
-                    {selectableFocuses
-                      .filter(
-                        (f) =>
-                          f.data.status === "active" ||
-                          f.data.status === "paused" ||
-                          f.id === (details.focusId ?? ""),
-                      )
-                      .map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.data.kind === "short" ? "短期" : "长期"} ·{" "}
-                          {f.data.title}
-                          {f.data.status === "paused"
-                            ? "（暂缓）"
-                            : f.data.status === "completed"
-                              ? "（已验收）"
-                              : f.data.status === "archived"
-                                ? "（已归档）"
-                                : ""}
+                  {isBeta && <h3>任务归属</h3>}
+                  <div className="task-ownership">
+                    <label htmlFor="task-list-edit">所属清单</label>
+                    <select
+                      id="task-list-edit"
+                      value={details.listId}
+                      onChange={(e) =>
+                        setDetails({ ...details, listId: e.target.value })
+                      }
+                    >
+                      <option value="">不归类</option>
+                      {lists.map((list) => (
+                        <option key={list.id} value={list.id}>
+                          {folders.trail(list.id)}
                         </option>
                       ))}
-                  </select>
+                    </select>
+                    <label htmlFor="task-focus-edit">所属当下焦点（选填）</label>
+                    <select
+                      id="task-focus-edit"
+                      value={details.focusId ?? ""}
+                      onChange={(e) =>
+                        setDetails({ ...details, focusId: e.target.value })
+                      }
+                    >
+                      <option value="">不归属焦点</option>
+                      {selectableFocuses
+                        .filter(
+                          (f) =>
+                            f.data.status === "active" ||
+                            f.data.status === "paused" ||
+                            f.id === (details.focusId ?? ""),
+                        )
+                        .map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.data.kind === "short" ? "短期" : "长期"} ·{" "}
+                            {f.data.title}
+                            {f.data.status === "paused"
+                              ? "（暂缓）"
+                              : f.data.status === "completed"
+                                ? "（已验收）"
+                                : f.data.status === "archived"
+                                  ? "（已归档）"
+                                  : ""}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
                   <details
                     className="task-dependencies"
                     key={task.id}
@@ -1322,6 +1340,11 @@ export function TaskScreen() {
                       废弃这件事
                     </button>
                   )}
+                  {isBeta && <button disabled={!!conflict} onClick={() => void action(async () => {
+                    if (!window.confirm("将任务移入回收站？")) return;
+                    await remove({ type: "task", id: task.id });
+                    setSelected(undefined);
+                  })}>移入回收站</button>}
                 </div>
                 {pending.at(-1)?.state === "queued" && (
                   <button

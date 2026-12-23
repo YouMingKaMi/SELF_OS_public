@@ -205,15 +205,17 @@ export function MobileSubPage({
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
 
+  // Registering changes the navigation context. Only subscribe to its stable callbacks.
+  const register = nav?.registerSubPage;
+  const update = nav?.updateSubPage;
   useEffect(() => {
-    if (!nav) return;
-    return nav.registerSubPage({ id, title, backLabel, onBackRef });
+    return register?.({ id, title, backLabel, onBackRef });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav, id]);
+  }, [register, id]);
 
   useEffect(() => {
-    nav?.updateSubPage(id, title, backLabel);
-  }, [nav, id, title, backLabel]);
+    update?.(id, title, backLabel);
+  }, [update, id, title, backLabel]);
 
   return (
     <>
@@ -697,6 +699,13 @@ export function InkComposer({
   leftSlot?: ReactNode;
 }) {
   const canSend = !disabled && value.trim().length > 0;
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(112, Math.max(32, el.scrollHeight))}px`;
+  }, [value]);
   return (
     <div className="mk-composer-wrap">
       <form
@@ -708,13 +717,14 @@ export function InkComposer({
       >
         {leftSlot}
         <textarea
+          ref={inputRef}
           rows={1}
           className="mk-composer-input"
           placeholder={placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               if (canSend) onSubmit();
             }

@@ -52,3 +52,25 @@ test("WeChat Pay status is owner-scoped and accepts strict reports from paired C
   await identity.revoke(cli.device);
   assert.equal((await put({ status: "active" })).statusCode, 401);
 });
+
+test("an inactive Mac cannot leave a permanently healthy WeChat Pay badge", async () => {
+  const { PostgresWeChatPayStatusStore } = await import("../../services/api/wechat-pay-status.ts");
+  const previous = new Date(Date.now() - 25 * 3600_000);
+  const row = { status: "active", updated_at: previous, last_ok_at: previous, revoked_at: null as Date | null };
+  const store = new PostgresWeChatPayStatusStore({
+    query: async () => ({ rows: [row] }),
+  } as unknown as import("pg").Pool);
+  const stale = await store.read("demo");
+  assert.equal(stale.status, "error");
+  assert.equal(stale.reasonCode, "sync_error");
+  assert.equal(stale.occurredAt, new Date(+previous + 86400_000).toISOString());
+  assert.equal(stale.lastOkAt, previous.toISOString());
+  assert.equal((await store.read("demo")).incidentId, stale.incidentId);
+  row.revoked_at = new Date();
+  assert.equal((await store.read("demo")).reasonCode, "connection_expired");
+  row.revoked_at = null;
+  for (row.status of ["disabled", "paused", "error"]) assert.equal((await store.read("demo")).status, row.status);
+  row.status = "active";
+  row.updated_at = new Date();
+  assert.equal((await store.read("demo")).status, "active");
+});

@@ -8,6 +8,7 @@ import {
   saveEdit,
   useEntities,
   type AnyEntity as Entity,
+  type Data,
 } from "../../data/entities.ts";
 import {
   InkActionSheet,
@@ -483,12 +484,16 @@ function MobileMemoirDetail({
 
   // Sync initial load & external updates when local editor isn't dirty
   const initializedIdRef = useRef<string | null>(entry?.id ?? null);
+  const openedSnapshotRef = useRef<Data | null>(
+    entry ? { ...entry.data } : null,
+  );
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   useEffect(() => {
     if (!entry) return;
     if (initializedIdRef.current !== entry.id || !dirtyRef.current) {
       initializedIdRef.current = entry.id;
+      openedSnapshotRef.current = { ...entry.data };
       setPeriod(normalizePeriod(entry.data.period));
       setTitle(str(entry, "title"));
       setApproxTime(str(entry, "approxTime"));
@@ -517,14 +522,16 @@ function MobileMemoirDetail({
     if (!entry || !cleanTitle || !dirty || saving) return;
     setSaving(true);
     try {
+      const before = openedSnapshotRef.current ?? entry.data;
       const nextData = {
-        ...entry.data,
+        ...before,
         period,
         title: cleanTitle,
         approxTime: approxTime.trim() || undefined,
         detail: detail || undefined,
       };
-      await saveEdit("memoir", entry.id, entry.data, nextData);
+      await saveEdit("memoir", entry.id, before, nextData);
+      openedSnapshotRef.current = nextData;
     } finally {
       setSaving(false);
     }
@@ -599,6 +606,34 @@ function MobileMemoirDetail({
         {!entry ? (
           <InkCard>
             <InkEmpty text="这条回忆已被移除。" />
+            {(title.trim() || detail.trim()) && (
+              <>
+                <div className="mw-transfer-alert">
+                  <span>下方保留了你刚才尚未保存的内容，建议先复制留存再离开页面。</span>
+                  <button
+                    type="button"
+                    className="mk-pill sm"
+                    onClick={() => {
+                      const text = [title.trim(), approxTime.trim(), detail]
+                        .filter(Boolean)
+                        .join("\n\n");
+                      perform(
+                        navigator.clipboard.writeText(text).then(() => flash("已复制草稿")),
+                      );
+                    }}
+                  >
+                    <Icon name="copy" size={14} />
+                    <span>复制当前草稿</span>
+                  </button>
+                </div>
+                <textarea
+                  readOnly
+                  className="mk-field-textarea"
+                  rows={6}
+                  value={[title.trim(), approxTime.trim(), detail].filter(Boolean).join("\n\n")}
+                />
+              </>
+            )}
           </InkCard>
         ) : (
           <div className="mw-editor">

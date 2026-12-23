@@ -9,6 +9,13 @@ final class FocusRulesTests: XCTestCase {
     record("habit", "habit", ["name": .string("饮水"), "kind": .string("quantity")])
   }
 
+  func testCompactAchievementEditsPreserveAdditionalDesktopLinks() {
+    let existing = ["first", "second", "third"]
+    XCTAssertEqual(FocusRules.achievementPredecessors(existing: existing, selected: "first"), existing)
+    XCTAssertEqual(FocusRules.achievementPredecessors(existing: existing, selected: "third"), ["third", "second"])
+    XCTAssertEqual(FocusRules.achievementPredecessors(existing: existing, selected: ""), [])
+  }
+
   func testAcceptanceIDsRetainDuplicateOrderAndSkipReservedIDs() {
     let previous = record("focus", "focus", [
       "acceptanceItems": strings("一", "二", "一", "旧"),

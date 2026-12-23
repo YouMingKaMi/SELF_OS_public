@@ -2,6 +2,10 @@ import Charts
 import CouncilCore
 import SwiftUI
 
+private func defaultAssetRole(_ asset: Record) -> String {
+  asset.text("kind") == "fiat" && asset.text("symbol") == "CNY" ? "stable" : "volatile"
+}
+
 struct FreedomScreen: View {
   @Environment(Studio.self) private var studio
   @AppStorage("freedom-basis") private var basis = "current"
@@ -12,13 +16,15 @@ struct FreedomScreen: View {
   @AppStorage("freedom-roles") private var rolesData = "{}"
   @AppStorage("freedom-show-past") private var showPast = false
   @AppStorage("freedom-show-volatile") private var showVolatile = true
+  @State private var transferInput = ""
+  @State private var transferStatus = ""
   @State private var settings = false
   @State private var amount = ""
   @State private var direction = "spend"
   @State private var projection: FreedomProjection?
   @FocusState private var amountFocused: Bool
   var roles: [String: String] { (try? JSONDecoder().decode([String: String].self, from: Data(rolesData.utf8))) ?? [:] }
-  func role(_ r: Record) -> String { roles[r.id] ?? (r.type == "wallet" ? (r.text("category") == "cny" ? "stable" : "off") : "volatile") }
+  func role(_ r: Record) -> String { roles[r.id] ?? (r.type == "wallet" ? (r.text("category") == "cny" ? "stable" : "off") : defaultAssetRole(r)) }
   func setRole(_ r: Record, _ value: String) {
     var next = roles; next[r.id] = value
     if let data = try? JSONEncoder().encode(next), let text = String(data: data, encoding: .utf8) { rolesData = text }
@@ -189,7 +195,17 @@ struct FreedomScreen: View {
               TextField("积累起点 YYYY-MM-DD", text: $start)
               TextField("记账起点（留空自动）", text: $since)
             }
-            Section("资产如何计入") {
+            if studio.isBetaMode {
+              Section("跨设备复制计算设置") {
+                Text("仅在自己的设备间传递。含资产编号、归属、计算口径和起算日。应用后替换本机这几项设置。")
+                Text(exportOptions()).textSelection(.enabled).font(.caption)
+                TextField("粘贴另一台设备的设置", text: $transferInput, axis: .vertical)
+                  .autocorrectionDisabled().textInputAutocapitalization(.never)
+                Button("应用到本机") { importOptions() }.disabled(transferInput.isEmpty)
+                if !transferStatus.isEmpty { Text(transferStatus) }
+              }
+            }
+            Section("资产如何计入（仅本机）") {
               ForEach(items) { item in
                 Picker(item.title, selection: Binding(get: { role(item) }, set: { setRole(item, $0) })) {
                   Text("稳定资产").tag("stable"); Text("波动资产").tag("volatile"); Text("不计入").tag("off")
@@ -199,6 +215,37 @@ struct FreedomScreen: View {
           }.navigationTitle("指南灯设置").toolbar { Button("完成") { settings = false } }
         }.studioSheet()
       }
+  }
+  private struct Options: Codable {
+    let version: Int
+    let basis, start, since: String
+    let roles: [String: String]
+  }
+  private func exportOptions() -> String {
+    let ids = Set(items.map(\.id))
+    let options = Options(version: 1, basis: basis, start: start, since: since, roles: roles.filter { ids.contains($0.key) })
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    guard let data = try? encoder.encode(options) else { return "" }
+    return String(decoding: data, as: UTF8.self)
+  }
+  private func importOptions() {
+    let ids = Set(items.map(\.id))
+    func valid(_ day: String) -> Bool { day.count == 10 && FinanceRules.date(day) != nil && day <= Day.today }
+    guard let options = try? JSONDecoder().decode(Options.self, from: Data(transferInput.utf8)),
+          options.version == 1, ["current", "term"].contains(options.basis), valid(options.start),
+          options.since.isEmpty || valid(options.since),
+          options.roles.allSatisfy({ ids.contains($0.key) && ["stable", "volatile", "off"].contains($0.value) }),
+          let data = try? JSONEncoder().encode(options.roles) else {
+      transferStatus = "格式或日期有误，或本机还缺少对应资产。请先同步同一工作区。"
+      return
+    }
+    basis = options.basis
+    start = options.start
+    since = options.since
+    rolesData = String(decoding: data, as: UTF8.self)
+    transferInput = ""
+    transferStatus = "已更新本机的计算设置。"
   }
   func legend(_ text: String, _ color: Color) -> some View {
     HStack(spacing: 4) { Circle().fill(color).frame(width: 6, height: 6); Text(text).font(.system(size: 10)).foregroundStyle(Ink.text2) }
@@ -237,12 +284,12 @@ private struct FreedomProjection: Sendable {
     }
     let selection = TreasurySelection(
       wallets: Set(plain.filter { role($0) == "stable" }.map(\.id)),
-      assets: Set(assets.filter { request.roles[$0.id] == "stable" }.map(\.id)))
+      assets: Set(assets.filter { (request.roles[$0.id] ?? defaultAssetRole($0)) == "stable" }.map(\.id)))
     let report = TreasuryRules.report(wallets: wallets, assets: assets, entries: entries, prices: prices,
-                                      live: request.live, historyOf: selection)
+                                      live: request.live, now: Date(), historyOf: selection)
     stable = report.selected ?? TreasuryValuation.empty
     let volatileWallets = plain.filter { role($0) == "volatile" }.compactMap { report.balances[$0.id]?.value }
-    let volatileAssets = assets.filter { (request.roles[$0.id] ?? "volatile") == "volatile" }.compactMap { report.assets[$0.id]?.value }
+    let volatileAssets = assets.filter { (request.roles[$0.id] ?? defaultAssetRole($0)) == "volatile" }.compactMap { report.assets[$0.id]?.value }
     volatile = (volatileWallets + volatileAssets).reduce(Decimal.zero, +) * 100
     history = report.history
     let start = FinanceRules.date(request.start) != nil && request.start <= request.today ? request.start : request.today

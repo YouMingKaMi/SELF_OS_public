@@ -2,6 +2,10 @@ import CouncilCore
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+  @Entry var businessDay: String = BusinessDate.day()
+}
+
 @main struct StudioApp: App {
   @UIApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
   @State private var studio = Studio.shared
@@ -15,7 +19,8 @@ import UIKit
   }
   var body: some Scene {
     WindowGroup {
-      RootView(today: today).environment(studio).preferredColorScheme(.dark).tint(Ink.text)
+      RootView(today: today).environment(studio).environment(\.businessDay, today)
+        .preferredColorScheme(.dark).tint(Ink.text)
         .task {
           await studio.bootstrap()
           await studio.applyWidgetCompletions()
@@ -29,18 +34,19 @@ import UIKit
         }
         .task { await studio.listen() }
         .task(id: midnightSchedule) { await followBusinessDay() }
-        .task(id: studio.revision("importantDay")) { await studio.scheduleReminders() }
-        .task(id: studio.revision("session") + String(describing: phase)) {
+        .task(id: today + studio.revision("importantDay")) { await studio.scheduleReminders() }
+        .task(id: studio.revision("session") + String(describing: phase) + String(midnightSchedule)) {
           await studio.followPomodoroDeadline()
         }
         .overlay(alignment: .top) {
-          if studio.pomodoroNotice {
+          if let notice = studio.pomodoroNotice {
             Button {
-              studio.pomodoroNotice = false
+              studio.pomodoroNotice = nil
             } label: {
               VStack(spacing: 2) {
-                Text("番茄钟完成").font(.subheadline.weight(.semibold))
-                Text("已记录 25 分钟").font(.caption).foregroundStyle(.secondary)
+                Text(notice == .completed ? "番茄钟完成" : "番茄钟暂停超时").font(.subheadline.weight(.semibold))
+                Text(notice == .completed ? "已记录 25 分钟" : "本次已作废，专注时间已保留")
+                  .font(.caption).foregroundStyle(.secondary)
               }
               .padding(.horizontal, 22)
               .padding(.vertical, 8)
@@ -48,10 +54,10 @@ import UIKit
             }
             .buttonStyle(.plain)
             .accessibilityHint("轻点关闭")
-            .task {
+            .task(id: notice) {
               do {
                 try await Task.sleep(for: .seconds(20))
-                studio.pomodoroNotice = false
+                studio.pomodoroNotice = nil
               } catch {}
             }
           }
@@ -209,7 +215,11 @@ struct RootView: View {
     TabView(selection: $tab) {
       Tab("今日", systemImage: "square.grid.2x2.fill", value: RootTab.today) {
         NavigationStack(path: $todayPath) {
-          TodayScreen(today: today) { todayPath.append($0) }
+          TodayScreen(
+            today: today,
+            onOpen: { todayPath.append($0) },
+            onOpenTodayTasks: { todayPath.append(TaskListShortcut.today) }
+          )
             .navigationDestination(for: Feature.self) { $0.screen }
             .navigationDestination(for: TaskListShortcut.self) { _ in
               TasksScreen(initialFilter: "today")
@@ -230,7 +240,15 @@ struct RootView: View {
         NavigationStack { ReviewScreen().navigationDestination(for: Feature.self) { $0.screen } }
       }
       Tab(value: RootTab.search, role: .search) {
-        NavigationStack { SearchScreen().navigationDestination(for: Feature.self) { $0.screen } }
+        NavigationStack {
+          SearchScreen()
+            .navigationDestination(for: Feature.self) { feat in
+              if studio.isFeatureEnabled(feat) { feat.screen } else { EmptyView() }
+            }
+            .navigationDestination(for: SearchTarget.self) { target in
+              searchDestination(target)
+            }
+        }
       }
     }
     .onAppear(perform: route)
@@ -246,6 +264,7 @@ struct RootView: View {
         todayPath = NavigationPath([TaskListShortcut.today])
         systemSheet = nil
       case .feature(let feature):
+        guard studio.isFeatureEnabled(feature) else { return }
         tab = .today
         todayPath = NavigationPath([feature])
         systemSheet = nil
@@ -260,6 +279,35 @@ struct RootView: View {
       case .expense: ExpenseSheet(record: nil)
       case .task(let id): ShortcutTaskDetail(id: id)
       case .todayTasks, .feature: EmptyView()
+      }
+    }
+  }
+  @ViewBuilder
+  private func searchDestination(_ target: SearchTarget) -> some View {
+    if !studio.isFeatureEnabled(target.feature) {
+      EmptyView()
+    } else {
+      switch target.recordType {
+      case "document":
+        ReaderScreen(id: target.recordId)
+      case "focus":
+        FocusDetailScreen(focusId: target.recordId)
+      case "calendarEvent":
+        ScheduleScreen(initialDay: target.day)
+      case "asset":
+        AssetScreen(assetId: target.recordId)
+      case "wallet":
+        if let wallet = studio.record(target.recordId, in: "wallet"), isAccount(wallet) {
+          AccountScreen(walletId: target.recordId)
+        } else {
+          WalletScreen(walletId: target.recordId)
+        }
+      case "task":
+        TasksScreen(initialTaskId: target.recordId)
+      case "checklist":
+        ChecklistsScreen(initialChecklistId: target.recordId)
+      default:
+        target.feature.screen
       }
     }
   }

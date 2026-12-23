@@ -93,6 +93,10 @@ export const rules: Rules = {
     },
   },
   task: {
+    async checkDelete(row, reader) {
+      if (await reader.count("task", { contains: { prerequisiteIds: row.id } }))
+        throw new Error("TASK_HAS_DEPENDENTS");
+    },
     validate(data) {
       fromSchedule(toSchedule(data));
       if (

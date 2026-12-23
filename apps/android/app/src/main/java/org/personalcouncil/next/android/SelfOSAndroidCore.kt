@@ -291,3 +291,59 @@ class ExportStagingStore(
         }
     }
 }
+
+data class WebViewImeLayout(val bottomInsetPx: Int, val cssBottomInsetPx: Int)
+
+object SelfOSWebViewInsets {
+    /**
+     * Computes how much to shorten the WebView host from the bottom so fixed composers and sheets
+     * sit above a docked soft keyboard, plus the remaining bottom system-bar inset for CSS.
+     *
+     * Computing the actual window-coordinate overlap avoids double-shrinking when Android has
+     * already resized the window via adjustResize, and leaves floating keyboards untouched.
+     */
+    fun compute(
+        windowHeight: Int,
+        viewBottom: Int,
+        systemBarBottom: Int,
+        imeBottom: Int,
+    ): WebViewImeLayout {
+        val safeSysBottom = maxOf(0, systemBarBottom)
+        val safeImeBottom = maxOf(0, imeBottom)
+        if (safeImeBottom <= 0) {
+            return WebViewImeLayout(bottomInsetPx = 0, cssBottomInsetPx = safeSysBottom)
+        }
+        val imeTop = windowHeight - safeImeBottom
+        val overlap = maxOf(0, viewBottom - imeTop)
+        val cssBottom = if (safeImeBottom >= safeSysBottom) 0 else maxOf(0, safeSysBottom - maxOf(overlap, safeImeBottom))
+        return WebViewImeLayout(bottomInsetPx = overlap, cssBottomInsetPx = cssBottom)
+    }
+}
+
+object SelfOSFilePicker {
+    private val safeMime = Regex("(?:[a-z0-9!#$&^_.+-]+|\\*)/(?:[a-z0-9!#$&^_.+-]+|\\*)")
+    private val genericProviderTokens = setOf(
+        ".md", ".markdown", "text/markdown", "text/x-markdown",
+        ".json", "application/json",
+    )
+
+    /**
+     * Resolves WebView acceptTypes into SAF MIME filters.
+     * Returns an empty list (wildcard all types) when Markdown or JSON is requested because many
+     * Android document providers tag .md/.json files as text/plain or application/octet-stream;
+     * frontend extension/content validation and URI permission checks still enforce safety.
+     */
+    fun resolveMimeTypes(
+        acceptTypes: List<String>,
+        extensionToMime: (String) -> String?,
+    ): List<String> {
+        val tokens = acceptTypes.flatMap { it.split(',') }
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+        if (tokens.any { it == "*/*" || it in genericProviderTokens }) return emptyList()
+        return tokens.mapNotNull { token ->
+            if (token.startsWith('.')) extensionToMime(token.drop(1))?.trim()?.lowercase(Locale.ROOT)
+            else token
+        }.filter(safeMime::matches).distinct()
+    }
+}

@@ -33,7 +33,7 @@ public struct TreasuryEntryChange: Sendable, Equatable {
   public let after: Decimal
 }
 public struct TreasuryReport: Sendable {
-  /// Every wallet: 人民币 / 外部投资 carry a quantity; exchange / brokerage wallets only a value.
+  /// Every wallet: 人民币 / 外部投资 carry a quantity; multi-asset accounts carry a value.
   public let balances: [String: TreasuryBalance]
   public let assets: [String: AssetTotal]
   public let entryChanges: [String: TreasuryEntryChange]
@@ -99,13 +99,14 @@ public enum TreasuryRules {
     var recorded: [String: Decimal] = [:]
     for asset in assets where !asset.deleted {
       held[asset.id] = [:]
+      if asset.text("kind") == "fiat" && asset.text("currency") == "CNY" { recorded[asset.id] = 1 }
       if let price = Decimal(string: asset.text("manualPrice")), !asset.text("manualPrice").isEmpty {
         manual[asset.id] = price
       }
     }
 
     func recordedPrice(_ id: String) -> Decimal? {
-      recorded[id] ?? (historyOf == nil ? manual[id] : nil)
+      recorded[id]
     }
     func assetValue(_ quantity: Decimal?, _ price: Decimal?) -> Decimal? {
       guard let quantity else { return nil }
@@ -118,7 +119,7 @@ public enum TreasuryRules {
     func instant(_ text: String) -> Date? {
       fractional.date(from: text) ?? iso.date(from: text)
     }
-    let last = until.flatMap(instant)
+    let last = until.flatMap(instant) ?? now
     // Resolve repeated snapshots before filtering so an old entry cannot survive its tombstone.
     let uniqueEntries = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { current, row in
       if row.version != current.version { return row.version > current.version ? row : current }
@@ -136,7 +137,12 @@ public enum TreasuryRules {
         guard walletIds.contains(row.text("walletId")), held[asset] != nil else { return nil }
       }
       return (row, at)
-    }.sorted { a, b in a.at == b.at ? a.record.id < b.record.id : a.at < b.at }
+    }.sorted { a, b in
+      if a.at != b.at { return a.at < b.at }
+      func order(_ row: Record) -> Int { row.type == "assetPrice" ? 2 : row.text("mode") == "delta" ? 1 : 0 }
+      if order(a.record) != order(b.record) { return order(a.record) < order(b.record) }
+      return a.record.id < b.record.id
+    }
 
     var points: [TreasuryPoint] = []
     var history: [TreasuryHistoryPoint] = []
@@ -272,10 +278,13 @@ public enum TreasuryRules {
       unknownWallets: unknown, history: history, selected: selected)
   }
 
-  /// Keep extrema inside the requested window and insert a marker for every skipped gap.
+  /// Coalesce short bursts, then keep extrema and a marker for every skipped gap.
   public static func trend(_ points: [TreasuryPoint], from: Date?, maxPoints: Int = 400) -> [TreasuryPoint] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = CivilDay.shanghai
     var visible: [TreasuryPoint] = []
     var preceding: TreasuryPoint?
+    var clusterStart: Date?
     for point in points {
       if let from, point.at < from {
         preceding = point
@@ -285,8 +294,13 @@ public enum TreasuryRules {
         visible.append(TreasuryPoint(id: "opening", at: from, amount: preceding.amount,
                                       unknownWallets: preceding.unknownWallets))
       }
-      if visible.last?.at == point.at { visible[visible.count - 1] = point }
-      else { visible.append(point) }
+      if let start = clusterStart, point.at.timeIntervalSince(start) <= 600,
+         calendar.isDate(point.at, inSameDayAs: start) {
+        visible[visible.count - 1] = point
+      } else {
+        visible.append(point)
+        clusterStart = point.at
+      }
     }
     if visible.isEmpty, let from, let preceding {
       visible.append(TreasuryPoint(id: "opening", at: from, amount: preceding.amount,

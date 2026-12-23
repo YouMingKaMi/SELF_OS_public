@@ -8,7 +8,11 @@ import {
   belongsToday,
   taskOverdueDays,
 } from "../../../../modules/tasks/index.ts";
-import { scheduleLabel } from "../scheduling.ts";
+import {
+  deadlineCountdown,
+  hasTodayDeadline,
+  scheduleLabel,
+} from "../scheduling.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { HomeFocus } from "./HomeFocus.tsx";
 import { HomeSchedule } from "./HomeSchedule.tsx";
@@ -22,6 +26,7 @@ import {
   today,
   str,
   perform,
+  useHourlyRefresh,
   usePreference,
 } from "../ui/shared.tsx";
 import { HabitRow } from "./Habits.tsx";
@@ -251,7 +256,7 @@ export function Home({
       </div>
       {editing && (
         <div className="widget-catalog">
-          <span>添加板块</span>
+          <span>添加板块 · 布局仅保存在本机</span>
           {cards
             .filter(
               ([key]) =>
@@ -461,7 +466,8 @@ export function Home({
                       return (
                         ra[0] - rb[0] ||
                         ra[1].localeCompare(rb[1]) ||
-                        ra[2].localeCompare(rb[2])
+                        ra[2].localeCompare(rb[2]) ||
+                        a.id.localeCompare(b.id)
                       );
                     })}
                   navigate={navigate}
@@ -649,6 +655,9 @@ function HomeTaskList({
   recent: boolean;
 }) {
   const [busy, setBusy] = useState<string>();
+  const visible = tasks.slice(0, 4);
+  const todayKey = today();
+  const now = useHourlyRefresh(hasTodayDeadline(visible, todayKey));
   return (
     <div className="home-tasks">
       <div className="home-task-count">
@@ -662,9 +671,11 @@ function HomeTaskList({
             : "今天没有安排，可以开始一件想做的事。"}
         </p>
       ) : (
-        tasks.slice(0, 4).map((task) => {
-          const late = taskOverdueDays(task, today());
+        visible.map((task) => {
+          const late = taskOverdueDays(task, todayKey);
           const blocked = !!blockers.get(task.id)?.length;
+          const countdown = deadlineCountdown(task, now);
+          const staticLabel = scheduleLabel(task.schedule);
           return (
           <div className="home-task-row" key={task.id}>
             <button
@@ -687,14 +698,19 @@ function HomeTaskList({
               onClick={() => navigate("tasks")}
             >
               {task.title}
-              <small className={late > 0 ? "overdue" : undefined}>
+              <small
+                className={late > 0 ? "overdue" : undefined}
+                title={countdown ? staticLabel : undefined}
+              >
                 {blocked
                   ? late > 0
                     ? `等前置 · 晚了 ${late} 天`
-                    : "等前置"
+                    : countdown
+                      ? `等前置 · ${countdown}`
+                      : "等前置"
                   : late > 0
                     ? `晚了 ${late} 天`
-                    : scheduleLabel(task.schedule)}
+                    : countdown ?? staticLabel}
               </small>
             </button>
           </div>

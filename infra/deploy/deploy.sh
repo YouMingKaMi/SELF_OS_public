@@ -1,23 +1,25 @@
 #!/bin/sh
-#   sh infra/deploy/deploy.sh [all|api|web|infra|monitor]
+#   sh infra/deploy/deploy.sh [all|api|web|gemini|infra|monitor]
 # Server details live in infra/deploy/site.env (git-ignored), e.g.
 #   COUNCIL_SSH=root@203.0.113.10  COUNCIL_SSH_PORT=22  COUNCIL_SITE=council.example.com:443
 set -eu
 mode=${1:-all}
+gemini=false
 case "$mode" in
   all) api=true; web=true; infra=true; monitor=false ;;
   api) api=true; web=false; infra=false; monitor=false ;;
   web) api=false; web=true; infra=false; monitor=false ;;
+  gemini) api=false; web=false; infra=false; monitor=false; gemini=true ;;
   infra) api=false; web=false; infra=true; monitor=false ;;
   monitor) api=false; web=false; infra=false; monitor=true ;;
-  *) echo "usage: $0 [all|api|web|infra|monitor]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|api|web|gemini|infra|monitor]" >&2; exit 2 ;;
 esac
 
 fail() { echo "$*" >&2; exit 1; }
 
 cd "$(dirname "$0")/../.."
 repo=$(pwd -P)
-if "$web" || "$api"; then
+if "$web" || "$api" || "$gemini"; then
   target_rev=$(git rev-parse --verify HEAD)
   [ "${#target_rev}" -eq 40 ] || fail 'Deployment requires a full 40-character Git SHA.'
   status=$(git status --porcelain --untracked-files=normal)
@@ -73,6 +75,14 @@ flock 9
 live_rev=$(read_live_rev)
 [ "$live_rev" = "$expected_rev" ] ||
   fail "$target: live revision changed from $expected_rev to $live_rev during staging; refresh your branch and retry."
+# A transfer can succeed even when the service user cannot traverse the
+# uploaded source. Check the public code tree before moving any live file.
+unreadable=$(find "$candidate" -mindepth 1 \( -type d ! -perm -005 -o -type f ! -perm -004 \) -print)
+[ -z "$unreadable" ] || fail "$target: unreadable staged code; previous release untouched."
+if [ "$target" = api ]; then
+  [ -f "$candidate/services/api/server.ts" ] || fail 'api: missing entry point.'
+fi
+chmod 755 "$candidate"
 printf '%s\n' "$target_rev" > "$next_marker"
 
 if [ "$target" = web ]; then
@@ -89,49 +99,66 @@ if [ "$target" = web ]; then
   mv "$candidate/sw.js" sw.js
   mv "$next_marker" "$marker"
 else
-  prior=$base/app.previous.${candidate##*.}
-  failed=$base/app.failed.${candidate##*.}
-  [ -f /etc/council-next/api.env ]
+  service=council-next-api
+  active=$base/app
+  health=http://127.0.0.1:8790/v1/sync-state
+  if [ "$target" = gemini ]; then
+    # Only update existing code. Do not bootstrap a role, edit Caddy or touch OAuth.
+    exec 8>"$base/.api-release.lock"
+    flock 8
+    [ ! -e "$base/.deployed-api-rev.in-progress" ] &&
+      [ "$(cat "$base/.deployed-api-rev")" = "$target_rev" ] &&
+      [ -d "$base/app/node_modules" ] && cmp -s "$candidate/package-lock.json" "$base/app/package-lock.json" ||
+      fail 'gemini: deploy this exact API revision first.'
+    service=council-gemini
+    active=$base/gemini
+    health=http://127.0.0.1:8792/ai/gemini/mcp
+    [ -d "$active" ] && [ -f "$candidate/services/council-gemini/server.ts" ] &&
+      systemctl is-active --quiet "$service" || fail 'gemini: existing connector required.'
+  else
+    [ -f /etc/council-next/api.env ]
+  fi
+  prior=$active.previous.${candidate##*.}
+  failed=$active.failed.${candidate##*.}
   cd "$candidate"
-  chmod 755 "$candidate"
   if [ -d "$base/app/node_modules" ] && cmp -s package-lock.json "$base/app/package-lock.json"; then
     cp -a "$base/app/node_modules" ./
   else
     PATH=/opt/council-next/node/bin:$PATH npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error
   fi
   chown -R root:root "$candidate"
-  api_ready() {
+  service_ready() {
     attempt=0
     while [ "$attempt" -lt 30 ]; do
-      code=$(curl --max-time 2 -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8790/v1/sync-state || true)
-      if [ "$code" = 401 ] && systemctl is-active --quiet council-next-api; then return 0; fi
+      code=$(curl --max-time 2 -s -o /dev/null -w '%{http_code}' "$health" || true)
+      if [ "$code" = 401 ] && systemctl is-active --quiet "$service"; then return 0; fi
       attempt=$((attempt+1))
       sleep 1
     done
     return 1
   }
   restart_services() {
-    systemctl restart council-next-api && api_ready || return 1
-    if systemctl is-enabled --quiet council-next-query; then
+    systemctl restart "$service" && service_ready || return 1
+    if [ "$target" = api ] && systemctl is-enabled --quiet council-next-query; then
       systemctl restart council-next-query && systemctl is-active --quiet council-next-query || return 1
     fi
   }
   cd "$base"
   printf '%s\n' "$target_rev" > "$pending"
-  mv "$base/app" "$prior"
-  if ! mv "$candidate" "$base/app"; then
-    mv "$prior" "$base/app"
+  mv "$active" "$prior"
+  if ! mv "$candidate" "$active"; then
+    mv "$prior" "$active"
     rm "$pending"
     exit 1
   fi
   if ! restart_services || ! mv "$next_marker" "$marker"; then
-    mv "$base/app" "$failed"
-    mv "$prior" "$base/app"
-    restart_services || fail "API rollback health check failed; verify $pending before retrying."
+    mv "$active" "$failed"
+    mv "$prior" "$active"
+    restart_services || fail "$target rollback health check failed; verify $pending before retrying."
     rm "$pending"
-    fail 'API release failed; previous release restored.'
+    fail "$target release failed; previous release restored."
   fi
-  echo "Previous API release: $prior"
+  echo "Previous $target release: $prior"
 fi
 rm "$pending"
 REMOTE
@@ -170,13 +197,17 @@ deploy_release() {
   printf 'deployed %s (%s)\n' "$target" "$target_rev"
 }
 
-if "$web" || "$api"; then
+if "$web" || "$api" || "$gemini"; then
   if "$api"; then api_live_rev=$(preflight api); fi
+  if "$gemini"; then gemini_live_rev=$(preflight gemini); fi
   if "$web"; then web_live_rev=$(preflight web); fi
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' 0
   trap 'exit 1' HUP INT TERM
   git archive --format=tar --output="$work/release.tar" "$target_rev"
+  # Keep the mktemp directory private. Only the published, tracked code inside
+  # it should have normal read/traverse bits, even from a private shell.
+  umask 022
   mkdir "$work/source"
   tar -xf "$work/release.tar" -C "$work/source"
   cd "$work/source"
@@ -227,5 +258,11 @@ if "$api"; then
     ./
 fi
 
+if "$gemini"; then
+  deploy_release gemini "$gemini_live_rev" \
+    --include='/package.json' --include='/package-lock.json' --exclude='*/tests/***' \
+    --include='/services/' --include='/services/council-query/***' --include='/services/council-gemini/***' \
+    --include='/modules/***' --include='/packages/***' --exclude='*' ./
+fi
 if "$web"; then deploy_release web "$web_live_rev" apps/web/dist/; fi
-if ! "$web" && ! "$api"; then printf 'deployed %s\n' "$mode"; fi
+if ! "$web" && ! "$api" && ! "$gemini"; then printf 'deployed %s\n' "$mode"; fi

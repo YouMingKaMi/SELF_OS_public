@@ -508,6 +508,8 @@ export function MobileAchievements() {
     [allEntities],
   );
 
+  const businessDay = today();
+  useEffect(() => setNow(Date.now()), [businessDay]);
   const hasTickingSession = sessions.some((s) => s.data.status === "running");
   useEffect(() => {
     if (!hasTickingSession) return;
@@ -673,7 +675,7 @@ export function MobileAchievements() {
         ...item.entity.data,
         completed: true,
         completedAt: today(),
-        current: prog.target,
+        current: Math.max(prog.current, prog.target),
       }),
     );
   };
@@ -1842,7 +1844,7 @@ function AchievementEditorSheet({
   const [hasTarget, setHasTarget] = useState((rec?.target ?? 1) > 1);
   const [currentText, setCurrentText] = useState(String(rec?.current ?? 0));
   const [targetText, setTargetText] = useState(
-    String((rec?.target ?? 1) > 1 ? rec!.target : 10),
+    String(rec && (rec.target > 1 || rec.autoSource !== "manual") ? rec.target : 10),
   );
   const [unit, setUnit] = useState(rec?.unit ?? "次");
   const [prevId, setPrevId] = useState(
@@ -1959,7 +1961,8 @@ function AchievementEditorSheet({
         : {}),
       category: trimmedCat,
       icon,
-      prevIds: prevId ? [prevId] : [],
+      // The compact picker edits the first link. Clearing it explicitly unlinks all.
+      prevIds: prevId ? [prevId, ...(rec?.prevIds.slice(1) ?? []).filter(id => id !== prevId)] : [],
       current: currentVal,
       target: targetVal,
       unit:

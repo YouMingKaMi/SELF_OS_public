@@ -1,3 +1,4 @@
+import { useReleaseChannel } from "../workspace-config.ts";
 import React, {
   useEffect,
   useLayoutEffect,
@@ -31,12 +32,19 @@ import {
 } from "../../data/tasks.ts";
 import {
   completionDay,
+  deadlineCountdown,
   groupTasks,
+  hasTodayDeadline,
   inPeriod,
   scheduleLabel,
 } from "../../scheduling.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { perform, today, useSelectableRow } from "../../ui/shared.tsx";
+import {
+  perform,
+  today,
+  useHourlyRefresh,
+  useSelectableRow,
+} from "../../ui/shared.tsx";
 import { taskLayers } from "../TaskGraph.tsx";
 import {
   DURATION_PRESETS,
@@ -120,9 +128,19 @@ function nextGroups(tasks: Task[], day: string) {
   return buckets.filter((g) => g.tasks.length > 0);
 }
 
-function compactScheduleText(task: Task, groupLabel?: string): string {
+function compactScheduleText(
+  task: Task,
+  groupLabel?: string,
+  options?: { countdown?: boolean; now?: number },
+): string {
   const s = task.schedule;
   if (s.kind === "unscheduled") return "";
+  const countdown = options?.countdown
+    ? deadlineCountdown(task, options.now)
+    : null;
+  if (countdown) {
+    return task.scheduleTime ? `${countdown} ${task.scheduleTime}` : countdown;
+  }
   const full = scheduleLabel(s);
   const sameAsGroup = full === groupLabel || (s.kind === "recent" && groupLabel === "近期完成");
   if (sameAsGroup) return task.scheduleTime;
@@ -134,7 +152,13 @@ function compactScheduleText(task: Task, groupLabel?: string): string {
   return task.scheduleTime ? `${text} ${task.scheduleTime}` : text;
 }
 
-export function MobileTasks() {
+export function MobileTasks({
+  initialTaskId,
+  initialFilter,
+}: {
+  initialTaskId?: string;
+  initialFilter?: FilterKey;
+} = {}) {
   const { tasks, pending } = useTasks();
   const selectableRow = useSelectableRow();
   const { entities: listAndFocus } = useEntities("taskList", "focus");
@@ -152,14 +176,17 @@ export function MobileTasks() {
       ),
     [listAndFocus],
   );
+  const { isEnabled } = useReleaseChannel();
+  const focusEnabled = isEnabled("focus");
   const focusById = useMemo(
     () => new Map(focuses.map((f) => [f.id, f])),
     [focuses],
   );
   const todayKey = today();
+  const countdownNow = useHourlyRefresh(hasTodayDeadline(tasks, todayKey));
   const currentMonth = todayKey.slice(0, 7);
 
-  const [filter, setFilter] = useState<FilterKey>("next");
+  const [filter, setFilter] = useState<FilterKey>(initialFilter ?? "next");
   const [historyTab, setHistoryTab] = useState<HistoryTab>("completed");
   const [historyMonth, setHistoryMonth] = useState(currentMonth);
   const [plannedDay, setPlannedDay] = useState("");
@@ -187,6 +214,15 @@ export function MobileTasks() {
     task: Task | null;
     initialListId: string;
   }>({ open: false, task: null, initialListId: "" });
+
+  const openedInitialRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!initialTaskId || openedInitialRef.current === initialTaskId) return;
+    const found = tasks.find((t) => t.id === initialTaskId);
+    if (!found) return;
+    openedInitialRef.current = initialTaskId;
+    setTaskSheet({ open: true, task: found, initialListId: found.listId ?? "" });
+  }, [initialTaskId, tasks]);
 
   // 5-second completion undo toast
   const [notice, setNotice] = useState<CompletionNotice | null>(null);
@@ -447,7 +483,7 @@ export function MobileTasks() {
             "create",
             crypto.randomUUID(),
             text,
-            { kind: "unscheduled" },
+            listId ? { kind: "day", date: today() } : { kind: "unscheduled" },
             { listId },
           );
           setDraft("");
@@ -512,14 +548,18 @@ export function MobileTasks() {
         : 0;
     const hasIssue = issueIds.has(task.id);
     const canCheck = !isDropped && (isDone || waits === 0) && !hasIssue;
-    const sched = compactScheduleText(task, groupLabel);
+    const sched = compactScheduleText(task, groupLabel, {
+      countdown: true,
+      now: countdownNow,
+    });
     const durationText = formatDurationMinutes(task.scheduleDuration);
     const late = taskOverdueDays(task, todayKey);
     const folderLabel =
       showFolder && task.listId ? folders.trail(task.listId) : "";
-    const focusTitle = task.focusId
-      ? (focusById.get(task.focusId)?.data.title ?? "")
-      : "";
+    const focusTitle =
+      focusEnabled && task.focusId
+        ? (focusById.get(task.focusId)?.data.title ?? "")
+        : "";
     const hasMeta =
       late > 0 ||
       Boolean(sched) ||
@@ -787,6 +827,7 @@ export function MobileTasks() {
                   source={linkSource}
                   canSelect={canLinkNode}
                   onSelect={handleGraphSelect}
+                  now={countdownNow}
                 />
               </InkCard>
             ) : (
@@ -1124,10 +1165,17 @@ export function MobileTasks() {
         <FolderFormSheet
           form={folderForm}
           folders={folders.flat}
+          isNonEmpty={
+            folderForm.mode === "rename" && folderForm.target
+              ? folders.flat.some(
+                  (f) => f.folder.data.parentId === folderForm.target!.id,
+                ) || tasks.some((t) => t.listId === folderForm.target!.id)
+              : false
+          }
           onClose={() => setFolderForm(null)}
           onSaved={(savedId) => {
             setFolderForm(null);
-            openFolder(savedId);
+            if (savedId) openFolder(savedId); else exitFolder();
           }}
         />
       )}
@@ -1162,6 +1210,7 @@ export function MobileTasks() {
 function FolderFormSheet({
   form,
   folders,
+  isNonEmpty,
   onClose,
   onSaved,
 }: {
@@ -1171,6 +1220,7 @@ function FolderFormSheet({
     target?: Entity<"taskList">;
   };
   folders: { folder: Entity<"taskList">; depth: number; trail: string }[];
+  isNonEmpty: boolean;
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
@@ -1178,6 +1228,7 @@ function FolderFormSheet({
     form.mode === "rename" ? (form.target?.data.name ?? "") : "",
   );
   const [parentId, setParentId] = useState(form.parentId);
+  const { isBeta } = useReleaseChannel();
   const [saving, setSaving] = useState(false);
 
   const clean = name.trim();
@@ -1237,13 +1288,35 @@ function FolderFormSheet({
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 handleSave();
               }
             }}
           />
         </div>
+        {isBeta && form.mode === "rename" && form.target && (
+          <>
+            <button
+              type="button"
+              className="mk-pill danger"
+              disabled={saving || isNonEmpty}
+              onClick={() => {
+                if (isNonEmpty) return;
+                if (window.confirm("将空文件夹移入回收站？")) {
+                  perform(remove(form.target!).then(() => onSaved("")));
+                }
+              }}
+            >
+              删除文件夹
+            </button>
+            {isNonEmpty && (
+              <div className="mt-sheet-hint warn">
+                请先清空该文件夹内的任务和子文件夹后再删除。
+              </div>
+            )}
+          </>
+        )}
         {form.mode === "create" && folders.length > 0 && (
           <div className="mk-form-row">
             <span className="mk-form-label">上级文件夹</span>
@@ -1299,7 +1372,7 @@ function TaskEditorSheet({
   const [note, setNote] = useState("");
   const [listId, setListId] = useState("");
   const [focusId, setFocusId] = useState("");
-  const [kind, setKind] = useState<ScheduleKind>("unscheduled");
+  const [kind, setKind] = useState<ScheduleKind>("day");
   const [date, setDate] = useState(todayKey);
   const [endDate, setEndDate] = useState(todayKey);
   const [hasTime, setHasTime] = useState(false);
@@ -1309,8 +1382,14 @@ function TaskEditorSheet({
   const [prerequisiteIds, setPrerequisiteIds] = useState<string[]>([]);
   const [pickingPrereq, setPickingPrereq] = useState(false);
   const [prereqQuery, setPrereqQuery] = useState("");
+  const { isBeta, isEnabled } = useReleaseChannel();
+  const focusEnabled = isEnabled("focus");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
+  const dependents = useMemo(
+    () => (task ? allTasks.filter((t) => t.prerequisiteIds.includes(task.id)) : []),
+    [task, allTasks],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -1322,7 +1401,7 @@ function TaskEditorSheet({
       setNote("");
       setListId(initialListId);
       setFocusId("");
-      setKind("unscheduled");
+      setKind("day");
       setDate(todayKey);
       setEndDate(todayKey);
       setHasTime(false);
@@ -1489,7 +1568,7 @@ function TaskEditorSheet({
   }
 
   function handleDelete() {
-    if (!task || saving) return;
+    if (!task || saving || dependents.length > 0) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
@@ -1781,32 +1860,34 @@ function TaskEditorSheet({
               ))}
             </select>
           </div>
-          <div className="mk-form-row">
-            <span className="mk-form-label">所属当下焦点</span>
-            <select
-              className="mk-form-select"
-              value={focusId}
-              onChange={(e) => setFocusId(e.target.value)}
-            >
-              <option value="">不归属焦点</option>
-              {focusOptions.map((f) => {
-                const tag =
-                  f.data.status === "paused"
-                    ? "（储备）"
-                    : f.data.status === "completed"
-                      ? "（已完成）"
-                      : f.data.status === "archived"
-                        ? "（已归档）"
-                        : "";
-                return (
-                  <option key={f.id} value={f.id}>
-                    {f.data.title}
-                    {tag}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+          {focusEnabled && (
+            <div className="mk-form-row">
+              <span className="mk-form-label">所属当下焦点</span>
+              <select
+                className="mk-form-select"
+                value={focusId}
+                onChange={(e) => setFocusId(e.target.value)}
+              >
+                <option value="">不归属焦点</option>
+                {focusOptions.map((f) => {
+                  const tag =
+                    f.data.status === "paused"
+                      ? "（储备）"
+                      : f.data.status === "completed"
+                        ? "（已完成）"
+                        : f.data.status === "archived"
+                          ? "（已归档）"
+                          : "";
+                  return (
+                    <option key={f.id} value={f.id}>
+                      {f.data.title}
+                      {tag}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Prerequisites */}
@@ -1905,15 +1986,30 @@ function TaskEditorSheet({
               </button>
             )}
 
-            <button
-              type="button"
-              className="mk-pill lg full danger"
-              disabled={saving}
-              onClick={handleDelete}
-            >
-              <Icon name="trash" size={15} />
-              <span>{confirmDelete ? "再次点击确认删除" : "删除任务"}</span>
-            </button>
+            {isBeta && (
+              <>
+                <button
+                  type="button"
+                  className="mk-pill lg full danger"
+                  disabled={saving || dependents.length > 0}
+                  onClick={handleDelete}
+                >
+                  <Icon name="trash" size={15} />
+                  <span>{confirmDelete ? "再次点击确认删除" : "删除任务"}</span>
+                </button>
+                {dependents.length > 0 && (
+                  <div className="mt-sheet-hint warn">
+                    有后继任务依赖此任务（
+                    {dependents
+                      .slice(0, 2)
+                      .map((t) => t.title)
+                      .join("、")}
+                    {dependents.length > 2 ? ` 等 ${dependents.length} 项` : ""}
+                    ），请先移除前置关系后再删除。
+                  </div>
+                )}
+              </>
+            )}
 
             {lastDone && (
               <div className="mt-sheet-hint">上次完成：{lastDone}</div>
@@ -2038,7 +2134,7 @@ function MobileTaskRail({
                 stroke={
                   ready
                     ? "rgba(110, 224, 152, 0.55)"
-                    : "rgba(255, 255, 255, 0.22)"
+                    : "var(--line-3)"
                 }
                 strokeWidth="1.2"
                 strokeLinecap="round"
@@ -2063,6 +2159,7 @@ function MobileTaskGraph({
   source,
   canSelect,
   onSelect,
+  now,
 }: {
   tasks: Task[];
   layers: Task[][];
@@ -2072,6 +2169,7 @@ function MobileTaskGraph({
   source: string | null;
   canSelect: (task: Task) => boolean;
   onSelect: (task: Task) => void;
+  now: number;
 }) {
   const [zoom, setZoom] = useState(1);
   const nodeW = 138;
@@ -2168,7 +2266,7 @@ function MobileTaskGraph({
                   stroke={
                     e.from === source
                       ? "var(--live)"
-                      : "rgba(255, 255, 255, 0.32)"
+                      : "var(--line-3)"
                   }
                   strokeWidth={e.from === source ? 1.6 : 1.2}
                   strokeLinecap="round"
@@ -2183,7 +2281,10 @@ function MobileTaskGraph({
               const isDone = item.status === "completed";
               const ready = !isDone && waiting === 0;
               const unl = unlocks.get(item.id) ?? 0;
-              const sched = compactScheduleText(item);
+              const sched = compactScheduleText(item, undefined, {
+                countdown: true,
+                now,
+              });
               return (
                 <button
                   key={item.id}

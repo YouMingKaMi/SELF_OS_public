@@ -7,6 +7,7 @@ import type { SyncScope } from "../../../../packages/contracts/snapshot.ts";
 import { applyPatch, hasFieldConflict, legacyPut } from "../../../../packages/contracts/edit.ts";
 import { database, project, type Local, type Pending } from "./db.ts";
 import { apply, type Change } from "./store.ts";
+import { assertRemovable, guardedParents } from "../../../../packages/contracts/trash-order.ts";
 import { isLocalMode } from "./local-mode.ts";
 
 export type LocalWrite = {
@@ -15,6 +16,7 @@ export type LocalWrite = {
   action: Command["action"];
   data?: Data;
   editBase?: Data;
+  importBatchId?: string;
   /** Compare the whole record when an existing editor supplied a version. */
   baseVersion?: number;
 };
@@ -23,7 +25,14 @@ type WriteTransaction = IDBPTransaction<Local, ["confirmed", "pending", "meta"],
 const inOrder = (a: Pending, b: Pending) => a.sequence - b.sequence;
 const stuck = (op: Pending) => op.state === "error" || op.state === "conflict";
 
-async function append(tx: WriteTransaction, writes: LocalWrite[]) {
+export function validateEntryTime(type: EntityType, data?: Data) {
+  if (type === "asset" && typeof data?.costBasisAt === "string" && Date.parse(data.costBasisAt) > Date.now())
+    throw new Error("成本起点不能晚于现在。");
+  if (type === "walletEntry" && typeof data?.at === "string" && Date.parse(data.at) > Date.now())
+    throw new Error("流水时间不能晚于现在。");
+}
+
+async function append(tx: WriteTransaction, writes: LocalWrite[], grouped = true) {
   const pending = tx.objectStore("pending");
   const confirmed = tx.objectStore("confirmed");
   const meta = tx.objectStore("meta");
@@ -32,6 +41,7 @@ async function append(tx: WriteTransaction, writes: LocalWrite[]) {
   const occurredAt = new Date().toISOString();
   const commands: Pending[] = [];
   for (const write of writes) {
+    validateEntryTime(write.type, write.data);
     const earlier = (await pending.index("entityId").getAll(write.id)).sort(inOrder);
     if (earlier.some(stuck)) throw new Error("请先处理相关记录的同步异常");
     const current = project(await confirmed.get(write.id), earlier);
@@ -49,12 +59,13 @@ async function append(tx: WriteTransaction, writes: LocalWrite[]) {
       data: write.data,
       baseVersion,
       occurredAt,
-      batchId,
+      ...(grouped ? { batchId } : write.importBatchId ? { batchId: write.importBatchId } : {}),
       sequence: ++sequence,
       state: "queued",
     });
+    // Make preceding commands visible to later patches of this same record.
+    await pending.put(commands[commands.length - 1]);
   }
-  for (const command of commands) await pending.put(command);
   await meta.put(String(sequence), "sequence");
   return commands;
 }
@@ -67,6 +78,9 @@ export async function commitLocalWrites(writes: LocalWrite[]): Promise<void> {
   const updatedAt = new Date().toISOString();
   try {
     for (const write of writes) {
+      validateEntryTime(write.type, write.data);
+      if (write.action === "delete" && guardedParents.has(write.type))
+        assertRemovable(await tx.store.getAll(), write.type, write.id);
       const current = await tx.store.get(write.id);
       const version = current?.version ?? 0;
       if (write.baseVersion !== undefined && write.baseVersion !== version)
@@ -106,12 +120,22 @@ export async function queueBatch(writes: LocalWrite[]) {
       new Set(writes.map((write) => write.id.toLowerCase())).size !== writes.length)
     throw new Error("这次修改包含重复记录或记录数超限");
   if (isLocalMode()) return commitLocalWrites(writes);
+  await persistQueue(writes, true);
+}
+
+/** One IndexedDB transaction, independent server commands with explicit versions. */
+export function queueImport(writes: LocalWrite[]) {
+  return persistQueue(writes, false);
+}
+
+async function persistQueue(writes: LocalWrite[], grouped: boolean) {
   const db = await database;
   const tx = db.transaction(["confirmed", "pending", "meta"], "readwrite");
   try {
-    const entries = await append(tx, writes);
+    const entries = await append(tx, writes, grouped);
     await tx.done;
     apply({ pendingDelta: { entries } });
+    return entries;
   } catch (error) {
     try { tx.abort(); } catch { /* IndexedDB may have aborted the transaction itself. */ }
     await tx.done.catch(() => {});
@@ -154,8 +178,10 @@ export async function saveBatchResult(members: Pending[], receipt: BatchReceipt 
   if ("outcome" in receipt) {
     const complete = receipt.outcome === "accepted"
       ? receipt.effects.length === members.length && members.every((member, index) =>
-        receipt.effects[index]?.entity.id === member.entityId && receipt.effects[index]?.entity.type === member.entityType)
-      : members.some((member) => member.entityId === receipt.entityId);
+        receipt.effects[index]?.entity.id === member.entityId && receipt.effects[index]?.entity.type === member.entityType &&
+        receipt.effects[index].entity.version > member.baseVersion)
+      : receipt.outcome === "conflict" && members.some((member) => member.entityId === receipt.entityId &&
+          (receipt.current === null || (receipt.current?.id === member.entityId && receipt.current.type === member.entityType)));
     if (!complete) throw new Error("INVALID_BATCH_RECEIPT");
   }
   const db = await database;
@@ -189,11 +215,25 @@ export async function saveBatchResult(members: Pending[], receipt: BatchReceipt 
   apply(change);
 }
 
+/** Pull may have advanced this entity while the conflict prompt was open. */
+export async function adoptConflict(tx: WriteTransaction, member: Pending, change: Change) {
+  if (member.state !== "conflict") return;
+  const confirmed = tx.objectStore("confirmed");
+  const prior = await confirmed.get(member.entityId);
+  if (prior && prior.version > (member.server?.version ?? member.baseVersion)) return;
+  if (member.server) {
+    await confirmed.put(member.server);
+    (change.confirmed ??= []).push(member.server);
+  } else {
+    await confirmed.delete(member.entityId);
+    (change.dropped ??= []).push({ type: member.entityType, id: member.entityId });
+  }
+}
+
 /** A review decision adopts or retries the original local edits as a unit. */
 export async function settleBatch(batchId: string, keepLocal: boolean): Promise<void> {
   const db = await database;
   const tx = db.transaction(["confirmed", "pending", "meta"], "readwrite");
-  const confirmed = tx.objectStore("confirmed");
   const pending = tx.objectStore("pending");
   try {
     const members = (await pending.index("batchId").getAll(batchId)).sort(inOrder);
@@ -208,16 +248,7 @@ export async function settleBatch(batchId: string, keepLocal: boolean): Promise<
       throw new Error("TRANSFER_REQUIRES_RESELECTION");
     const change: Change = { confirmed: [], dropped: [] };
     for (const member of members) {
-      if (member.state === "conflict") {
-        const prior = await confirmed.get(member.entityId);
-        if (member.server && (!prior || prior.version <= member.server.version)) {
-          await confirmed.put(member.server);
-          change.confirmed!.push(member.server);
-        } else if (!member.server && (!prior || prior.version <= member.baseVersion)) {
-          await confirmed.delete(member.entityId);
-          change.dropped!.push({ type: member.entityType, id: member.entityId });
-        }
-      }
+      await adoptConflict(tx, member, change);
       await pending.delete(member.operationId);
     }
     if (keepLocal) {

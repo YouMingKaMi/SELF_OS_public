@@ -64,7 +64,8 @@ export async function saveViaAndroidBridge(
 ): Promise<boolean> {
   const b = bridge();
   if (!b?.beginExport || !b.appendExport || !b.finishExport) return false;
-  const exportId = b.beginExport(name, type || "application/octet-stream");
+  const mime = (type || "application/octet-stream").split(";")[0]!.trim() || "application/octet-stream";
+  const exportId = b.beginExport(name, mime);
   if (!exportId) return false;
 
   let buffered = "";

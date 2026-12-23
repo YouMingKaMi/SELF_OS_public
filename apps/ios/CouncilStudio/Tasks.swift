@@ -1,7 +1,10 @@
 import CouncilCore
 import SwiftUI
+import UIKit
 
 struct TasksScreen: View {
+  @Environment(\.businessDay) private var businessDay
+  @Environment(\.scenePhase) private var scenePhase
   @Environment(Studio.self) private var studio
   @State private var filter: String
   @State private var query = ""
@@ -24,8 +27,16 @@ struct TasksScreen: View {
   @State private var notice: CompletionNotice?
   @State private var organizing = false
   @State private var imported: [String] = []
+  @State private var countdownNow = Date()
+  @State private var countdownWake = 0
 
-  init(initialFilter: String = "next") { _filter = State(initialValue: initialFilter) }
+  private let initialTaskId: String?
+  @State private var openedInitialTask = false
+
+  init(initialFilter: String = "next", initialTaskId: String? = nil) {
+    _filter = State(initialValue: initialFilter)
+    self.initialTaskId = initialTaskId
+  }
 
   private struct CompletionNotice: Equatable {
     let id: String
@@ -51,6 +62,7 @@ struct TasksScreen: View {
     }
     let listNames = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.title) })
     let pendingIDs = Set(studio.pending.filter { $0.entityType == "task" }.map(\.entityId))
+    let hourlyRefreshActive = DeadlineCountdown.hasTodayDeadline(all, today: businessDay)
     let selectedFolder = lists.first(where: { $0.id == listID })
     let scoped = filter == "folder"
     let subset = all.filter { item in
@@ -133,7 +145,8 @@ struct TasksScreen: View {
       if scoped && !subset.isEmpty {
         Section {
           if graph {
-            TaskMap(tasks: subset, blockers: openBlockers, unlocks: unlocks, source: source, linking: linking, canSelect: { item in
+            TaskMap(tasks: subset, blockers: openBlockers, unlocks: unlocks, source: source, linking: linking,
+              now: countdownNow, canSelect: { item in
               canLink(item, byID: byID)
             }) { item in
               selectNode(item, byID: byID)
@@ -143,7 +156,7 @@ struct TasksScreen: View {
               ForEach(visible) { task in
                 taskLine(task, blockers: openBlockers[task.id] ?? [], unlocks: unlocks[task.id] ?? 0,
                   listName: task.text("listId") == listID ? nil : folderPath(task.text("listId")),
-                  pending: pendingIDs.contains(task.id))
+                  pending: pendingIDs.contains(task.id), now: countdownNow)
                 if task.id != visible.last?.id { Divider().padding(.leading, 44) }
               }
             }
@@ -159,7 +172,7 @@ struct TasksScreen: View {
             ForEach(group.1) { task in
               row(task, blockers: openBlockers[task.id] ?? [], unlocks: unlocks[task.id] ?? 0,
                 listName: listNames[task.text("listId")].map { _ in folderPath(task.text("listId")) },
-                pending: pendingIDs.contains(task.id))
+                pending: pendingIDs.contains(task.id), now: countdownNow)
             }
           } header: {
             Text(group.0).foregroundStyle(group.0 == "已逾期" ? Ink.danger : Ink.text2)
@@ -243,6 +256,20 @@ struct TasksScreen: View {
               renameID = selectedFolder.id
               editingList = true
             }
+            if studio.isBetaMode {
+              Button("删除空文件夹", systemImage: "trash", role: .destructive) {
+                let children = lists.filter { $0.text("parentId") == selectedFolder.id }.count
+                let count = all.filter { $0.text("listId") == selectedFolder.id }.count
+                if children + count > 0 {
+                  studio.error = "还有 \(count) 个任务、\(children) 个子文件夹，请先移走。"
+                } else {
+                  Task {
+                    await studio.remove(selectedFolder)
+                    if studio.error == nil { openFolder(selectedFolder.text("parentId")) }
+                  }
+                }
+              }
+            }
           }
         }
       } label: {
@@ -255,6 +282,35 @@ struct TasksScreen: View {
       }.accessibilityLabel("新任务")
     }
     .studioScreen(selectedFolder?.title ?? (scoped ? "根目录" : filter == "next" ? "接下来" : "任务"))
+    .onChange(of: businessDay) { previous, current in
+      month = BusinessDate.following(month, from: previous, to: current)
+      countdownNow = Date()
+    }
+    .task(id: "\(hourlyRefreshActive)-\(countdownWake)") {
+      guard hourlyRefreshActive else { return }
+      while !Task.isCancelled {
+        let current = Date()
+        countdownNow = current
+        let next = DeadlineCountdown.nextHourBoundary(after: current)
+        do {
+          try await Task.sleep(for: .seconds(max(0.1, next.timeIntervalSinceNow)), tolerance: .zero)
+        } catch {
+          return
+        }
+      }
+    }
+    .onChange(of: scenePhase) { _, value in
+      if hourlyRefreshActive && value == .active {
+        countdownNow = Date()
+        countdownWake += 1
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+      if hourlyRefreshActive {
+        countdownNow = Date()
+        countdownWake += 1
+      }
+    }
     .onChange(of: graph) { _, _ in linking = false; source = nil }
     .sheet(isPresented: $pickingDay) {
       VStack {
@@ -269,6 +325,12 @@ struct TasksScreen: View {
     }
     .sheet(isPresented: $organizing) { OrganizeTasksSheet(listID: listID) { imported = $0 } }
     .sheet(item: $editing) { TaskSheet(record: $0, onComplete: complete) }
+    .onAppear {
+      if !openedInitialTask, let id = initialTaskId, let rec = studio.record(id, in: "task") {
+        openedInitialTask = true
+        editing = rec
+      }
+    }
     .sheet(isPresented: $adding) { TaskSheet(record: nil, initialListID: listID) }
     .alert(renameID == nil ? "新建清单" : "重命名清单", isPresented: $editingList) {
       TextField("清单名称", text: $listName)
@@ -295,9 +357,12 @@ struct TasksScreen: View {
     guard !title.isEmpty, title.utf16.count <= 500, !saving else { return }
     saving = true
     let destination = listID
+    let schedule = destination.isEmpty
+      ? Schedule(kind: "unscheduled")
+      : Schedule(kind: "day", date: businessDay)
     Task {
       defer { saving = false }
-      if await studio.task(nil, "create", title: title, schedule: Schedule(kind: "unscheduled"),
+      if await studio.task(nil, "create", title: title, schedule: schedule,
         fields: ["listId": .string(destination)]) {
         if draft.trimmingCharacters(in: .whitespacesAndNewlines) == title { draft = "" }
         plannedDay = nil
@@ -405,7 +470,7 @@ struct TasksScreen: View {
   }
 
   private func nextGroups(_ tasks: [Record]) -> [(String, [Record])] {
-    let today = Day.today
+    let today = businessDay
     let week = CalendarDays.calendar.date(byAdding: .day, value: 7, to: CalendarDays.date(today) ?? Date())
       .map(CalendarDays.string) ?? today
     func deadline(_ task: Record) -> String {
@@ -433,13 +498,13 @@ struct TasksScreen: View {
     if filter == "history" {
       return status == history && (history == "discarded" ||
         TaskRules.completionDay(task)?.hasPrefix(month) == true ||
-        (TaskRules.completionDay(task) == nil && month == String(Day.today.prefix(7))))
+        (TaskRules.completionDay(task) == nil && month == String(businessDay.prefix(7))))
     }
     guard status == "pending" else { return false }
     switch filter {
-    case "next": return TaskRules.isNext(task, byID: byID, day: Day.today)
+    case "next": return TaskRules.isNext(task, byID: byID, day: businessDay)
     case "inbox": return TaskRules.schedule(task).kind == "unscheduled" && task.text("listId").isEmpty
-    case "today": return TaskRules.belongsToday(task, day: Day.today)
+    case "today": return TaskRules.belongsToday(task, day: businessDay)
     case "blocked": return !(blockers[task.id]?.isEmpty ?? true)
     default:
       guard let plannedDay else { return true }
@@ -455,7 +520,7 @@ struct TasksScreen: View {
   private func grouped(_ tasks: [Record]) -> [(String, [Record])] {
     var buckets: [String: [Record]] = [:]
     var order: [String: String] = [:]
-    let today = Day.today
+    let today = businessDay
     for task in tasks {
       let schedule = TaskRules.schedule(task)
       let key: String
@@ -488,7 +553,7 @@ struct TasksScreen: View {
       .map { ($0.key, $0.value) }
   }
 
-  private func taskLine(_ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool)
+  private func taskLine(_ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool, now: Date)
     -> some View
   {
     let done = task.text("status") == "completed"
@@ -518,13 +583,13 @@ struct TasksScreen: View {
             Text(task.title).font(Ink.row).lineLimit(1).foregroundStyle(done || dropped ? Ink.text3 : Ink.text)
               .strikethrough(done, color: Ink.text3)
             HStack(spacing: 6) {
-              let late = TaskRules.overdueDays(task, day: Day.today)
+              let late = TaskRules.overdueDays(task, day: businessDay)
               if late > 0 {
                 Text("晚了 \(late) 天").foregroundStyle(Ink.danger).fontWeight(.medium).fixedSize()
               }
               if let listName, !listName.isEmpty { Text(listName).lineLimit(1) }
               let schedule = TaskRules.schedule(task)
-              if schedule.kind != "unscheduled" { Text(taskScheduleText(task)).lineLimit(1) }
+              if schedule.kind != "unscheduled" { Text(taskScheduleText(task, now: now)).lineLimit(1) }
               let dur = Int(task.number("scheduleDuration"))
               if dur > 0 { Text("· \(ScheduleClock.durationLabel(dur))").monospacedDigit().fixedSize() }
               if let focusTitle = studio.record(task.text("focusId"), in: "focus")?.title, !focusTitle.isEmpty {
@@ -543,13 +608,13 @@ struct TasksScreen: View {
     }.background(notice?.unlocked.contains(task.id) == true ? Ink.live.opacity(0.12) : Color.clear)
   }
 
-  private func row(_ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool)
+  private func row(_ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool, now: Date)
     -> some View
   {
     let done = task.text("status") == "completed"
     let dropped = task.text("status") == "discarded"
     let canCheck = !dropped && (done || blockers.isEmpty)
-    return taskLine(task, blockers: blockers, unlocks: unlocks, listName: listName, pending: pending).cardRow()
+    return taskLine(task, blockers: blockers, unlocks: unlocks, listName: listName, pending: pending, now: now).cardRow()
     .swipeActions(edge: .leading) {
       if canCheck {
         Button(done ? "恢复" : "完成", systemImage: "checkmark") {
@@ -577,7 +642,7 @@ struct TaskSheet: View {
   @State private var listID = ""
   @State private var focusID = ""
   @State private var duration = 0
-  @State private var kind = "unscheduled"
+  @State private var kind = "day"
   @State private var date = Date()
   @State private var end = Date()
   @State private var hasTime = false
@@ -654,6 +719,15 @@ struct TaskSheet: View {
           Button("添加前置任务", systemImage: "plus") { picking = true }
             .disabled(prerequisites.count >= 40)
         }.listRowBackground(Ink.raised)
+        if studio.isBetaMode, let record {
+          Section {
+            Button("移入回收站", role: .destructive) {
+              let linked = all.filter { $0.data["prerequisiteIds"]?.stringsValue?.contains(record.id) == true }
+              if !linked.isEmpty { studio.error = "请先解除前置关系 · " + linked.map(\.title).joined(separator: "、") }
+              else { Task { await studio.remove(record); if studio.error == nil { dismiss() } } }
+            }
+          }
+        }
         if let record {
           lifecycle(byID[record.id] ?? record, byID: byID)
         }
@@ -850,6 +924,7 @@ private struct TaskMap: View {
   let unlocks: [String: Int]
   let source: String?
   let linking: Bool
+  let now: Date
   let canSelect: (Record) -> Bool
   let select: (Record) -> Void
   @State private var zoom: CGFloat = 1
@@ -951,7 +1026,9 @@ private struct TaskMap: View {
         HStack(spacing: 5) {
           if waiting > 0 { Text("↳ 等 \(waiting) 项") }
           else if let count = unlocks[item.id], count > 0 { Text("↪ 解锁 \(count) 项").foregroundStyle(Ink.live) }
-          if TaskRules.schedule(item).kind != "unscheduled" { Text(taskScheduleText(item)).lineLimit(1) }
+          if TaskRules.schedule(item).kind != "unscheduled" {
+            Text(taskScheduleText(item, now: now)).lineLimit(1)
+          }
         }.font(Ink.meta).foregroundStyle(Ink.text3)
       }.padding(.horizontal, 9)
         .frame(width: nodeSize.width, height: nodeSize.height, alignment: .leading)
@@ -962,10 +1039,90 @@ private struct TaskMap: View {
   }
 }
 
+enum DeadlineCountdown {
+  static func label(for task: Record, now: Date = Date()) -> String? {
+    guard task.text("status") == "pending" else { return nil }
+    let schedule = TaskRules.schedule(task)
+    guard schedule.kind == "deadline",
+      let dueText = schedule.date,
+      let dueDate = CalendarDays.date(dueText),
+      CalendarDays.string(dueDate) == dueText
+    else { return nil }
+    let calendar = CalendarDays.calendar
+    let today = CalendarDays.string(now)
+    if dueText < today { return nil }
+    if dueText > today {
+      guard let todayDate = CalendarDays.date(today),
+        let days = calendar.dateComponents([.day], from: todayDate, to: dueDate).day,
+        days > 0
+      else { return nil }
+      return "还剩 \(days) 天"
+    }
+    let startOfToday = calendar.startOfDay(for: now)
+    guard let nextMidnight = calendar.date(byAdding: .day, value: 1, to: startOfToday) else { return nil }
+    let hours = Int(floor(nextMidnight.timeIntervalSince(now) / 3600))
+    return hours >= 1 ? "还剩 \(hours) 小时" : "不足 1 小时"
+  }
 
-private func taskScheduleText(_ task: Record) -> String {
+  static func hasTodayDeadline(_ tasks: [Record], today: String) -> Bool {
+    tasks.contains { task in
+      guard task.text("status") == "pending" else { return false }
+      let s = TaskRules.schedule(task)
+      return s.kind == "deadline" && s.date == today
+    }
+  }
+
+  static func nextHourBoundary(after now: Date) -> Date {
+    let calendar = CalendarDays.calendar
+    let comps = calendar.dateComponents([.year, .month, .day, .hour], from: now)
+    guard let currentHour = calendar.date(from: comps),
+      let nextHour = calendar.date(byAdding: .hour, value: 1, to: currentHour)
+    else { return now.addingTimeInterval(3600) }
+    return nextHour.addingTimeInterval(0.1)
+  }
+}
+
+struct HourlyRefresh<Content: View>: View {
+  let active: Bool
+  @ViewBuilder let content: (Date) -> Content
+  @Environment(\.scenePhase) private var phase
+  @State private var now = Date()
+  @State private var generation = 0
+
+  var body: some View {
+    content(active ? now : Date())
+      .task(id: "\(active)-\(generation)") {
+        guard active else { return }
+        while !Task.isCancelled {
+          let current = Date()
+          now = current
+          let next = DeadlineCountdown.nextHourBoundary(after: current)
+          do {
+            try await Task.sleep(for: .seconds(max(0.1, next.timeIntervalSinceNow)), tolerance: .zero)
+          } catch {
+            return
+          }
+        }
+      }
+      .onChange(of: phase) { _, value in
+        if active && value == .active {
+          now = Date()
+          generation += 1
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+        if active {
+          now = Date()
+          generation += 1
+        }
+      }
+  }
+}
+
+private func taskScheduleText(_ task: Record, now: Date = Date()) -> String {
   let clock = task.text("scheduleTime")
-  let date = TaskRules.label(TaskRules.schedule(task))
+  let date = DeadlineCountdown.label(for: task, now: now)
+    ?? TaskRules.label(TaskRules.schedule(task))
   return clock.isEmpty ? date : date + " " + clock
 }
 

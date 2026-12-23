@@ -72,6 +72,8 @@ export class SyncService {
           : { outcome: "conflict", current };
       }
       const result = await this.write(tx, command);
+      if (result.outcome === "accepted")
+        await this.rules[result.entity.type]?.checkFinal?.(result.entity as never, tx);
       await tx.saveReceipt(device, command.operationId, {
         hash,
         outcome: result.outcome,
@@ -160,6 +162,8 @@ export class SyncService {
       if (result.outcome !== "accepted") throw new Error("Batch version changed within its transaction");
       effects.push(result);
     }
+    for (const { entity } of effects)
+      await this.rules[entity.type]?.checkFinal?.(entity as never, tx);
     const last = effects[effects.length - 1];
     await tx.saveReceipt(device, operationId, {
       hash, outcome: "accepted", entityType: last.entity.type,
@@ -178,7 +182,7 @@ export class SyncService {
     if ((current?.version ?? 0) !== command.baseVersion) return { outcome: "conflict", current };
     if (!planned && current && rule?.serverManaged?.(current.data as never))
       throw new Error("INVALID_FIELD:serverManaged");
-    let data = null;
+    let data: Data | null = null;
     if (command.action === "delete") {
       if (!current) throw new Error("NOT_FOUND");
       if (!current.deleted) await rule?.checkDelete?.(current as never, tx);
@@ -191,6 +195,9 @@ export class SyncService {
         ? { ...current!.data, ...input }
         : legacyPut(type, current?.data, input));
       if (!planned && rule?.serverManaged?.(data as never)) throw new Error("INVALID_FIELD:serverManaged");
+      if (!planned && rule?.serverFields?.some(key =>
+        JSON.stringify(data?.[key]) !== JSON.stringify(current?.data[key])))
+        throw new Error("INVALID_FIELD:serverManaged");
       rule?.validate?.(data as never);
       if (rule?.prepare)
         data = normalize(
@@ -220,6 +227,8 @@ export class SyncService {
       await rule?.check?.(
         {
           id: command.entityId,
+          now: this.now().toISOString(),
+          planned,
           data: data as never,
           current: current as never,
           refs,

@@ -119,7 +119,7 @@ const hooks = registerHooks({
   },
 });
 const { isLocalMode, setLocalModeOverrideForTest } = await import("../../apps/web/src/data/local-mode.ts");
-const { importWorkspaceBackup, parseWorkspaceImport } = await import("../../apps/web/src/data/import.ts");
+const { importWorkspaceBackup, parseWorkspaceImport, reviewImport, importOutcome } = await import("../../apps/web/src/data/import.ts");
 const { enqueue, enqueueTogether, pairDevice, startSync, statusSnapshot, synchronize } = await import("../../apps/web/src/data/sync.ts");
 const { enqueue: enqueueTask, toTask } = await import("../../apps/web/src/data/tasks.ts");
 const { fetchQuotes, searchQuotes } = await import("../../apps/web/src/data/quotes.ts");
@@ -143,6 +143,12 @@ const task = (id: string, version = 1, updatedAt = earlier): AnyEntity => ({
 });
 const format = (entities: unknown[]) => ({ format: "personal-council-next", version: 1, exportedAt: later, entities });
 const backupOf = (...entities: AnyEntity[]) => parseWorkspaceImport(JSON.stringify(format(entities)));
+
+async function approvedMerge(backup: ReturnType<typeof backupOf>) {
+  const review = await reviewImport(backup);
+  for (const change of review.changes) review.approved.add(change.before.id);
+  return importWorkspaceBackup(backup, "merge", review);
+}
 
 function local(t: TestContext) {
   for (const table of Object.values(stores)) table.clear();
@@ -260,7 +266,7 @@ test("local replace clears outbox and sync metadata atomically and refreshes loa
   assert.deepEqual(parseWorkspaceImport(chunks.join("")).entities, [{ ...next, version: 1 }, tombstone]);
 });
 
-test("local merge compares timestamps then versions and keeps tombstones", async (t) => {
+test("local merge is additive even when a tombstone or version looks newer", async (t) => {
   local(t);
   await importWorkspaceBackup(backupOf(task("later-date", 7), task("same-date", 2), task("older-date", 1, later)), "replace");
   const added = task("added", 0);
@@ -268,10 +274,10 @@ test("local merge compares timestamps then versions and keeps tombstones", async
   const tie = task("same-date", 5, "2026-01-01T08:00:00+08:00");
   const imported = backupOf(added, deleted, tie, task("older-date", 99));
   assert.deepEqual(await importWorkspaceBackup(imported, "merge"),
-    { imported: 1, updated: 2, skipped: 1, mode: "local" });
+    { imported: 1, updated: 0, skipped: 3, mode: "local" });
   assert.deepEqual(stores.confirmed.get(added.id), added);
-  assert.deepEqual(stores.confirmed.get(deleted.id), { ...deleted, version: 8 });
-  assert.deepEqual(stores.confirmed.get(tie.id), tie);
+  assert.deepEqual(stores.confirmed.get(deleted.id), task("later-date", 7));
+  assert.deepEqual(stores.confirmed.get(tie.id), task("same-date", 2));
   assert.equal(stores.pending.size, 0);
   assert.deepEqual(await importWorkspaceBackup(imported, "merge"),
     { imported: 0, updated: 0, skipped: 4, mode: "local" });
@@ -291,7 +297,7 @@ test("remote import rejects replacement and merges through the regular queue", a
   const input = backupOf(task("new"), { ...existing, updatedAt: later, version: 6 },
     changed, deleted, { ...task("missing-tombstone"), deleted: true }, currentPending);
   await assert.rejects(importWorkspaceBackup(input, "replace"), /连接服务器模式下仅支持合并导入/);
-  assert.deepEqual(await importWorkspaceBackup(input, "merge"),
+  assert.deepEqual(await approvedMerge(input),
     { imported: 1, updated: 1, skipped: 4, mode: "remote" });
   assert.deepEqual([...stores.confirmed.values()], [existing, change, deleted]);
   assert.deepEqual(queuedWrites().map(({ entityId, action }) => [entityId, action]),
@@ -401,7 +407,7 @@ test("remote Focus backup replay resolves plain and reciprocal references and to
     [automaticId, manualId, habitAwardId, followUpId]);
   stores.pending.clear();
   const tombstones = rows.map((row) => ({ ...row, data: {}, deleted: true }));
-  assert.deepEqual(await importWorkspaceBackup(backupOf(...tombstones), "merge"),
+  assert.deepEqual(await approvedMerge(backupOf(...tombstones)),
     { imported: 0, updated: rows.length, skipped: 0, mode: "remote" });
   for (const operation of queuedWrites()) {
     const receipt = await sync.execute("fixture-owner", "fixture-device", operation);
@@ -435,7 +441,7 @@ test("remote import queues deletes after puts and uses current links to delete c
   const item = record("storageItem", "box-c", { name: "物品", status: "in_box", boxId: child.id });
   for (const entity of [parent, child, item]) stores.confirmed.set(entity.id, entity);
   const tombstones = [parent, child, item].map((entity) => ({ ...entity, deleted: true, data: {} }));
-  assert.deepEqual(await importWorkspaceBackup(backupOf(...tombstones, task("new-task")), "merge"),
+  assert.deepEqual(await approvedMerge(backupOf(...tombstones, task("new-task"))),
     { imported: 1, updated: 3, skipped: 0, mode: "remote" });
   assert.deepEqual(queuedWrites().map(({ entityId, action }) => [entityId, action]), [
     ["new-task", "put"], [item.id, "delete"], [child.id, "delete"], [parent.id, "delete"],
@@ -455,7 +461,8 @@ test("remote import breaks a cyclic ordering constraint deterministically and pr
     assert.deepEqual(await importWorkspaceBackup(backupOf(...input), "merge"),
       { imported: 3, updated: 0, skipped: 0, mode: "remote" });
     assert.deepEqual(queuedWrites().map(({ entityId, data }) => [entityId, data]),
-      [parent, child, expense].map(({ id, data }) => [id, data]));
+      [[parent.id, { name: "父科目" }], [child.id, child.data], [expense.id, expense.data],
+       [parent.id, { defaultChildId: child.id }]]);
     await synchronize();
   }
 });
@@ -526,7 +533,7 @@ test("remote Schedule import replays focus, series and overrides in dependency o
   const other = record("calendarEvent", otherId, { ...base, seriesId: rootId, occurrenceDay: "2026-01-02" });
   const sync = new SyncService(new MemoryStore(), composeRules());
   async function replay(rows: AnyEntity[]) {
-    await importWorkspaceBackup(backupOf(...rows), "merge");
+    await approvedMerge(backupOf(...rows));
     const queue = queuedWrites();
     for (const operation of queue) {
       const receipt = await sync.execute("fixture-owner", "fixture-device", operation);
@@ -666,4 +673,125 @@ test("Web synced purge adopts the rotated snapshot and preserves unrelated and s
   ]);
   assert.ok(seen.includes("/v1/snapshots") && seen.includes("/v1/changes"));
   assert.ok(events >= 1);
+});
+
+test("an older remote backup never deletes or overwrites without an unchanged reviewed target", async t => {
+  remote(t);
+  const old = task("old"), gone = task("gone");
+  for (const row of [old, gone]) stores.confirmed.set(row.id, { ...task(row.id, 5, later), data: { ...row.data, title: "新版" } });
+  const backup = backupOf(old, { ...gone, deleted: true }, record("walletEntry", "auto",
+    { walletId: "w", assetId: "a", quantity: "0", mode: "delta", at: earlier, costSourceId: "okx:earn:demo:USDT:1" }));
+  const review = await reviewImport(backup);
+  assert.equal(review.protectedRows, 1);
+  assert.equal(review.changes.length, 2);
+  assert.equal((await importWorkspaceBackup(backup, "merge")).skipped, 3);
+  assert.deepEqual(queuedWrites(), []);
+  review.approved.add(old.id);
+  stores.confirmed.set(old.id, task(old.id, 6, later));
+  await assert.rejects(importWorkspaceBackup(backup, "merge", review), /已变化/);
+  assert.deepEqual(queuedWrites(), []);
+});
+
+test("empty server accepts restored default categories, nested folders and completed prerequisites", async t => {
+  remote(t);
+  const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const rows = [
+    record("category", id(1), {name:"父", defaultChildId:id(2)}),
+    record("category", id(2), {name:"子", parentId:id(1)}),
+    record("taskList", id(9), {name:"根"}),
+    record("taskList", id(8), {name:"子",parentId:id(9)}),
+    record("task", id(3), {...task("").data, listId:id(8), status:"completed", completedAt:earlier}),
+    record("task", id(4), {...task("").data, prerequisiteIds:[id(3)], status:"completed", completedAt:later}),
+    record("task", id(5), {...task("").data, prerequisiteIds:[id(4)]}),
+  ];
+  const sync = new SyncService(new MemoryStore(),composeRules());
+  await importWorkspaceBackup(backupOf(...rows), "merge");
+  for (const op of queuedWrites()) assert.equal((await sync.execute("fixture","test",op)).outcome, "accepted");
+  const restored = (await sync.readLive("fixture",["task","taskList","category"])).rows;
+  for (const item of rows) {
+    const saved = restored.find(r => r.id === item.id)!;
+    for (const key of Object.keys(item.data)) assert.deepEqual(saved.data[key], item.data[key]);
+  }
+});
+
+test("guarded parents cannot disappear under notes, expenses or balances", async () => {
+  const c = client(new SyncService(new MemoryStore(),composeRules()),"test");
+  const domain = await c.create("domain",{name:"部门"});
+  const note = await c.create("document",{title:"标题",kind:"note",domainId:domain.id});
+  const cat = await c.create("category",{name:"分类"});
+  const expense = await c.create("expense",{title:"消费",amountMinor:"100",mode:"immediate",day:"2026-01-01",categoryId:cat.id});
+  const wallet = await c.create("wallet",{name:"W",category:"crypto",currency:"CNY"});
+  const asset = await c.create("asset",{name:"A",kind:"crypto"});
+  const row = await c.create("walletEntry",{walletId:wallet.id,assetId:asset.id,quantity:"1",at:earlier,mode:"set"});
+  const parents = [domain,cat,wallet,asset];
+  for (const parent of parents) await assert.rejects(c.remove(parent),/REFERENCED_BY_LIVE_RECORD/);
+  for (const child of [note,expense,row]) await c.remove(child);
+  for (const parent of parents) await c.remove(parent);
+});
+
+test("restore distinguishes queued records from confirmed ones and cannot bind a connector", async t => {
+  remote(t);
+  const wallet = record("wallet", "w", { category: "crypto", currency: "CNY", name: "测试",
+    syncAccount: "okx:demo", syncObservedAt: earlier, syncUnverified: ["BTC"] });
+  const backup = backupOf(wallet, task("a"));
+  const result = await importWorkspaceBackup(backup, "merge", await reviewImport(backup), () => {});
+  assert.deepEqual(result.outcome, { confirmed: 0, failed: 0, waiting: 2 });
+  const entries = queuedWrites();
+  const w = entries.find(entry => entry.entityId === "w")!;
+  assert.deepEqual(w.data, { category: "crypto", currency: "CNY", name: "测试" });
+  stores.pending.delete(w.operationId);
+  stores.confirmed.set("w", wallet);
+  const a = entries.find(entry => entry.entityId === "a")!;
+  stores.pending.set(a.operationId, { ...a, state: "conflict" });
+  assert.deepEqual(await importOutcome(entries), { confirmed: 1, failed: 1, waiting: 0 });
+});
+
+test("local backup rejects a missing or unbalanced transfer peer atomically", async (t) => {
+  local(t);
+  const line = { at: earlier, assetId: "asset", quantity: "-3", walletId: "a", mode: "delta", transferPeerId: "y" };
+  const x = record("walletEntry", "x", line);
+  const y = record("walletEntry", "y", { ...line, walletId: "b", transferPeerId: "x", quantity: "3" });
+  await importWorkspaceBackup(backupOf(task("keep")), "replace");
+  await assert.rejects(importWorkspaceBackup(backupOf(x), "replace"), /划转/);
+  await assert.rejects(importWorkspaceBackup(backupOf(x, { ...y, data: { ...y.data, quantity: "4" } }), "replace"), /划转/);
+  assert.ok(stores.confirmed.has("keep"));
+  assert.equal((await importWorkspaceBackup(backupOf(x, y), "replace")).imported, 2);
+});
+
+test("restoring a linked transfer replays after both wallets and before subsequent resets", async t => {
+  remote(t);
+  const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const sale = { walletId: id(6), assetId: id(5), at: earlier, quantity: "-3", mode: "delta", transferPeerId: id(4) };
+  const rows = [
+    record("walletEntry", id(1), { walletId: id(6), assetId: id(5), mode: "set", at: later, quantity: "7" }),
+    record("walletEntry", id(2), sale),
+    record("walletEntry", id(4), { ...sale, walletId: id(7), quantity: "3", transferPeerId: id(2) }),
+    record("asset", id(5), { name: "ABC", kind: "stock" }),
+    record("wallet", id(6), { name: "A", category: "stock", currency: "CNY" }),
+    record("wallet", id(7), { name: "B", category: "stock", currency: "CNY" }),
+    record("walletEntry", id(8), { walletId: id(6), assetId: id(5), mode: "set", at: "2025-12-31T00:00:00.000Z", quantity: "10" }),
+  ];
+  const sync = new SyncService(new MemoryStore(), composeRules());
+  await importWorkspaceBackup(backupOf(...rows), "merge");
+  const writes = queuedWrites();
+  const pair = writes.filter(w => w.batchId);
+  assert.equal(pair.length, 2);
+  assert.equal(pair[0].batchId, pair[1].batchId);
+  for (const op of writes) {
+    if (!op.batchId) assert.equal((await sync.execute("fixture", "test", op)).outcome, "accepted");
+    else if (op === pair[0]) assert.equal((await sync.executeBatch("fixture", "test",
+      { operationId: op.batchId, commands: pair })).outcome, "accepted");
+  }
+  assert.equal((await sync.readLive("fixture", ["walletEntry"])).rows.length, 4);
+});
+
+test("local backup restores both sides of a settled trade or neither", async t => {
+  local(t);
+  const asset = record("asset","a",{name:"BTC",kind:"crypto",symbol:"BTC"});
+  const cash = record("asset","b",{name:"USDT",kind:"crypto",symbol:"USDT"});
+  const base = {at:earlier,walletId:"w",mode:"delta"};
+  const buy = record("walletEntry","x",{...base,assetId:"a",transferPeerId:"y",costKind:"buy",quantity:"1",costAmount:"600"});
+  const payment = record("walletEntry","y",{...base,assetId:"b",transferPeerId:"x",quantity:"-600"});
+  assert.equal((await importWorkspaceBackup(backupOf(asset,cash,buy,payment),"replace")).imported,4);
+  await assert.rejects(importWorkspaceBackup(backupOf(asset,cash,buy,{...payment,data:{...payment.data,quantity:"600"}}),"replace"),/结算/);
 });

@@ -33,6 +33,7 @@ import {
 } from "../../data/tasks.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { perform, str, today } from "../../ui/shared.tsx";
+import { startPracticeSession } from "../PracticeTimer.tsx";
 import { Timer, controlSession } from "../PracticeTimer.tsx";
 import { MobileHabitLine } from "./MobileHabits.tsx";
 import {
@@ -363,20 +364,14 @@ export function MobileFocus({
       delete next.activityId;
       await saveEdit("focus", focus.id, focus.data as Data, next as Data);
     }
-    const iso = new Date().toISOString();
-    await put("session", {
-      domainId,
-      ...(validActivityId ? { activityId: validActivityId } : {}),
-      focusId: focus.id,
-      title: focus.data.title.slice(0, 500),
-      day: today(),
-      startedAt: iso,
-      runningSince: iso,
-      elapsedSeconds: 0,
-      segments: [],
-      status: "running",
-      manual: false,
-    });
+    await startPracticeSession(
+      {
+        domainId,
+        ...(validActivityId ? { activityId: validActivityId } : {}),
+        focusId: focus.id,
+      },
+      focus.data.title.slice(0, 500),
+    );
     setNow(Date.now());
   }
 
@@ -1354,7 +1349,7 @@ function FocusDetailSubPage({
                   autoFocus
                   onChange={(e) => setNextDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                       e.preventDefault();
                       saveNextAction();
                     } else if (e.key === "Escape") {
@@ -1790,7 +1785,7 @@ function FocusDetailSubPage({
                               ...ach.data,
                               completed: true,
                               completedAt: today(),
-                              current: prog.target,
+                              current: Math.max(prog.current, prog.target),
                             } as Data),
                           )
                         }
@@ -2419,7 +2414,7 @@ function DomainPickerSheet({
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               handleCreateDomain();
             }

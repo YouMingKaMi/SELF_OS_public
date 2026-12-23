@@ -1,3 +1,5 @@
+import { discardUnusedHabit, unusedHabitRows } from "../habit-cleanup.ts";
+import { useReleaseChannel } from "../workspace-config.ts";
 import React, { useMemo, useRef, useState } from "react";
 import {
   enqueueTogether,
@@ -8,7 +10,7 @@ import {
   type AnyEntity as Entity,
 } from "../../data/entities.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { arr, monthNow, num, perform, str, today } from "../../ui/shared.tsx";
+import { useCurrentPeriod, arr, monthNow, num, perform, str, today } from "../../ui/shared.tsx";
 import {
   habitDone,
   habitRule,
@@ -35,6 +37,7 @@ import {
   InkSwitch,
   MobileToolbar,
   shiftDay,
+  shortDate,
 } from "./MobileKit.tsx";
 import "./mobile-habits.css";
 
@@ -63,14 +66,16 @@ export function MobileHabitLine({
   onSelect?: () => void;
   onContext?: () => void;
 }) {
-  const [typing, setTyping] = useState(false);
+  const [typingDay, setTypingDay] = useState<string>();
+  // An open quantity editor owns the original log, even if the screen rolls over.
+  const logDay = typingDay ?? day;
   const [typed, setTyped] = useState("");
   const pressTimer = useRef<number | null>(null);
   const longPressed = useRef(false);
 
   const log = useMemo(
-    () => latestHabitLogs(habit.id, all).get(day),
-    [habit.id, all, day],
+    () => latestHabitLogs(habit.id, all).get(logDay),
+    [habit.id, all, logDay],
   );
   const rule =
     (log?.data.ruleId &&
@@ -81,7 +86,7 @@ export function MobileHabitLine({
           e.id === log.data.ruleId &&
           e.data.habitId === habit.id,
       )) ||
-    habitRule(habit, day, all);
+    habitRule(habit, logDay, all);
 
   const kind = String(rule?.data.kind ?? habit.data.kind ?? "binary");
   const items = rule?.data.items ? arr(rule, "items") : arr(habit, "items");
@@ -104,14 +109,14 @@ export function MobileHabitLine({
   async function save(nextVal: number, nextItems?: string[]) {
     const data = {
       habitId: habit.id,
-      day,
+      day: logDay,
       ...(rule ? { ruleId: rule.id } : {}),
       value: nextVal,
       items: nextItems ?? checked,
       hidden: Boolean(log?.data.hidden),
     };
     if (log) await put("habitLog", data, log);
-    else await putKey("habitLog", habit.id + ":" + day, data);
+    else await putKey("habitLog", habit.id + ":" + logDay, data);
   }
 
   const caption =
@@ -193,8 +198,8 @@ export function MobileHabitLine({
               className="mh-step-val"
               aria-label={"输入 " + str(habit, "name") + " 数值"}
               onClick={() => {
-                setTyped(value !== null ? fmtNum(value) : "");
-                setTyping(true);
+                setTyped(value !== null ? String(value) : "");
+                setTypingDay(day);
               }}
             >
               {fmtNum(value ?? 0)}
@@ -238,35 +243,50 @@ export function MobileHabitLine({
         </div>
       )}
 
-      <InkSheet
-        open={typing}
-        title={str(habit, "name")}
-        onClose={() => setTyping(false)}
-        rightLabel="保存"
-        onRight={() => {
-          const parsed = Number(typed.replace(/[，,]/g, ".").trim());
-          if (Number.isFinite(parsed) && parsed >= 0) {
-            perform(save(parsed));
-            setTyping(false);
-          }
-        }}
-      >
-        <div className="mk-form-group">
-          <div className="mk-form-row">
-            <span className="mk-form-label">
-              今日数值{unit ? `（${unit}）` : ""}
-            </span>
-            <input
-              className="mk-form-input right"
-              inputMode="decimal"
-              placeholder="0"
-              value={typed}
-              autoFocus
-              onChange={(e) => setTyped(e.target.value)}
-            />
-          </div>
-        </div>
-      </InkSheet>
+      {(() => {
+        const trimmed = typed.replace(/[，,]/g, ".").trim();
+        const parsed = trimmed === "" ? NaN : Number(trimmed);
+        const valid = Number.isFinite(parsed) && parsed >= 0;
+        const dayLabel =
+          !typingDay || typingDay === today() ? "今日数值" : `${shortDate(typingDay)} 数值`;
+        return (
+          <InkSheet
+            open={!!typingDay}
+            title={str(habit, "name")}
+            onClose={() => setTypingDay(undefined)}
+            rightLabel="保存"
+            rightDisabled={!valid}
+            onRight={() => {
+              if (!valid) return;
+              perform(save(parsed));
+              setTypingDay(undefined);
+            }}
+          >
+            <div className="mk-form-group">
+              <div className="mk-form-row">
+                <span className="mk-form-label">
+                  {dayLabel}{unit ? `（${unit}）` : ""}
+                </span>
+                <input
+                  className="mk-form-input right"
+                  inputMode="decimal"
+                  placeholder="输入数值"
+                  value={typed}
+                  autoFocus
+                  onChange={(e) => setTyped(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && valid) {
+                      e.preventDefault();
+                      perform(save(parsed));
+                      setTypingDay(undefined);
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </InkSheet>
+        );
+      })()}
     </div>
   );
 }
@@ -275,9 +295,10 @@ export function MobileHabitLine({
  * Exact 1:1 port of iPhone `HabitsScreen` (Habits.swift lines 126-187).
  */
 export function MobileHabits() {
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities("habit", "habitRule", "habitLog");
-  const [day, setDay] = useState(today());
-  const [month, setMonth] = useState(monthNow());
+  const [day, setDay] = useCurrentPeriod(today());
+  const [month, setMonth] = useCurrentPeriod(monthNow());
   const [selectedId, setSelectedId] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -363,6 +384,10 @@ export function MobileHabits() {
                   icon: "calendar",
                   onClick: () => setSelectedId(menuHabit.id),
                 },
+                ...(isBeta && unusedHabitRows(menuHabit, entities).length ? [{
+                  label: "删除误建习惯", icon: "trash" as const, danger: true,
+                  onClick: () => perform(discardUnusedHabit(menuHabit, entities)),
+                }] : []),
                 {
                   label: "编辑计划",
                   icon: "sliders",

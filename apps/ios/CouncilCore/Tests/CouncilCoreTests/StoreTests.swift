@@ -1,6 +1,8 @@
+import GRDB
 import XCTest
 
 @testable import CouncilCore
+import struct CouncilCore.Record
 
 final class StoreTests: XCTestCase {
   private func idea(_ body: String, status: String = "pending") -> [String: JSONValue] {
@@ -210,6 +212,39 @@ final class StoreTests: XCTestCase {
     } catch CouncilStore.StoreError.unknownField {}
   }
 
+  func testPendingOperationsExposeTheConflictServerSnapshot() async throws {
+    let store = try CouncilStore(path: ":memory:")
+    let base = Record(id: "session-fixture", type: "session", version: 2,
+      data: ["title": .string("单片机"), "status": .string("running"),
+        "domainId": .string("domain-fixture"), "day": .string("2026-12-14")],
+      deleted: false, updatedAt: "2026-12-14T08:00:00Z")
+    try await store.apply([base], cursor: "1")
+    var draft = base.data
+    draft["status"] = .string("cancelled")
+    draft["endedAt"] = .string("2026-12-14T13:05:42.332Z")
+    try await store.put(type: "session", data: draft, id: base.id, editBase: base)
+    let before = try await store.operations()
+    var server = base
+    server.version = 4
+    server.updatedAt = "2026-12-14T08:37:54.220Z"
+    server.data["status"] = .string("finished")
+    server.data["elapsedSeconds"] = .number(1500)
+    server.data["endedAt"] = .string("2026-12-14T08:37:53.399Z")
+    try await store.conflict(XCTUnwrap(before.first), current: server)
+    try await store.put(type: "idea", data: idea("排队中的想法"))
+
+    let pending = try await store.operations()
+    XCTAssertEqual(pending.map(\.state), ["conflict", "queued"])
+    XCTAssertEqual(pending.first?.server, server)
+    XCTAssertNil(pending.last?.server)
+
+    try await store.database.write { db in
+      try db.execute(sql: "UPDATE operations SET server=CAST(server AS TEXT) WHERE state='conflict'")
+    }
+    let legacy = try await store.operations()
+    XCTAssertEqual(legacy, pending)
+  }
+
   func testConflictBlocksFollowupsAndKeepLocalRebasesOnTheServerCopy() async throws {
     let store = try CouncilStore(path: ":memory:")
     try await store.apply([confirmed("a", "server")], cursor: "1")
@@ -227,6 +262,31 @@ final class StoreTests: XCTestCase {
     let visible = try await store.record(type: "idea", id: "a")
     XCTAssertEqual(visible?.text("body"), "offline")
     XCTAssertEqual(visible?.version, 3)
+  }
+
+  func testConflictChoiceDoesNotRewindARecordAlreadyPulledPastTheReply() async throws {
+    for keepLocal in [false, true] {
+      let store = try CouncilStore(path: ":memory:")
+      let base = confirmed("a", "original")
+      try await store.apply([base], cursor: "1")
+      try await store.put(type: "idea", data: idea("local"), id: "a", editBase: base)
+      let op = try await store.operations().first!
+      try await store.conflict(op, current: confirmed("a", "remote", version: 2))
+      let newer = Record(id: "a", type: "idea", version: 3, data: idea("latest", status: "done"),
+                         deleted: false, updatedAt: base.updatedAt)
+      try await store.apply([newer], cursor: "3")
+      try await store.settle("a", keepLocal: keepLocal)
+      let row = try await store.record(type: "idea", id: "a")
+      XCTAssertEqual(row?.version, keepLocal ? 4 : 3)
+      XCTAssertEqual(row?.text("body"), keepLocal ? "local" : "latest")
+      XCTAssertEqual(row?.text("status"), "done")
+      if keepLocal {
+        let retry = try command(try await store.operations().first!)
+        XCTAssertEqual(retry.baseVersion, 3)
+        XCTAssertEqual(retry.writeAction, "patch")
+        XCTAssertNil(retry.data?["status"])
+      }
+    }
   }
 
   func testAdoptingTheServerCopyDiscardsLocalEditsIncludingDeletes() async throws {

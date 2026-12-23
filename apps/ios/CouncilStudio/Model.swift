@@ -17,8 +17,12 @@ import WidgetKit
   var syncState: SyncState = .idle
   var wechatPayStatus: WeChatPayStatus?
   private var wechatPayStatusSeq = 0
+  var treasuryConnections: TreasuryConnectionsLoadState = .idle
+  var treasuryConnectionsLoading = false
+  private var treasuryConnectionsSeq = 0
   var error: String?
-  var pomodoroNotice = false
+  enum PomodoroNotice { case completed, pauseExpired }
+  var pomodoroNotice: PomodoroNotice?
   private var syncing = false
   private var syncAgain = false
   private var scheduled: Task<Void, Never>?
@@ -37,7 +41,26 @@ import WidgetKit
     }
   }
   var isBetaMode: Bool { releaseChannel == "beta" }
-  static let betaFeatures: Set<String> = ["focus", "schedule", "excerpts"]
+  static let betaFeatures: Set<String> = ["focus", "excerpts"]
+
+  var homePracticeDomainId: String {
+    didSet {
+      if !demoMode { UserDefaults.standard.set(homePracticeDomainId, forKey: "studio-home-practice-domain") }
+    }
+  }
+  var homePracticeActivityId: String {
+    didSet {
+      if !demoMode { UserDefaults.standard.set(homePracticeActivityId, forKey: "studio-home-practice-activity") }
+    }
+  }
+  private var startingSession = false
+  private var changingSessions: Set<String> = []
+
+  func rememberHomePracticeTarget(domainId: String, activityId: String = "") {
+    guard !domainId.isEmpty else { return }
+    homePracticeDomainId = domainId
+    homePracticeActivityId = activityId
+  }
 
   enum SyncState: Equatable {
     case idle, syncing, synced, offline, unauthorized, unreachable, attention, upgradeRequired, local
@@ -69,6 +92,23 @@ import WidgetKit
     let env = ProcessInfo.processInfo.environment
     let demo = env["STUDIO_DEMO"]
     demoMode = demo != nil
+    if demoMode {
+      homePracticeDomainId = ""
+      homePracticeActivityId = ""
+    } else {
+      let defaults = UserDefaults.standard
+      if !defaults.bool(forKey: "studio-home-practice-migrated") {
+        let legacyDomain = defaults.string(forKey: "studio-practice-domain") ?? ""
+        let legacyActivity = defaults.string(forKey: "studio-practice-activity") ?? ""
+        if !legacyDomain.isEmpty {
+          defaults.set(legacyDomain, forKey: "studio-home-practice-domain")
+          defaults.set(legacyActivity, forKey: "studio-home-practice-activity")
+        }
+        defaults.set(true, forKey: "studio-home-practice-migrated")
+      }
+      homePracticeDomainId = defaults.string(forKey: "studio-home-practice-domain") ?? ""
+      homePracticeActivityId = defaults.string(forKey: "studio-home-practice-activity") ?? ""
+    }
     let folder = URL.applicationSupportDirectory.appendingPathComponent(
       "CouncilStudio", isDirectory: true)
     do {
@@ -422,6 +462,159 @@ import WidgetKit
       wechatPayStatus = status
     }
   }
+
+  @discardableResult
+  func refreshTreasuryConnections() async -> TreasuryConnectionsLoadState {
+    treasuryConnectionsSeq += 1
+    let seq = treasuryConnectionsSeq
+    guard canSync, let baseURL = URL(string: endpoint),
+      let url = URL(string: "/v1/treasury/connections", relativeTo: baseURL)
+    else {
+      treasuryConnections = .local
+      treasuryConnectionsLoading = false
+      return treasuryConnections
+    }
+    treasuryConnectionsLoading = true
+    var req = URLRequest(url: url)
+    req.httpMethod = "GET"
+    req.cachePolicy = .reloadIgnoringLocalCacheData
+    req.timeoutInterval = 10
+    req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    req.setValue("1", forHTTPHeaderField: "x-council-request")
+    do {
+      let (data, response) = try await URLSession.shared.data(for: req)
+      guard seq == treasuryConnectionsSeq else { return treasuryConnections }
+      treasuryConnectionsLoading = false
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if status == 200, let payload = try? JSONDecoder().decode(TreasuryConnectionsPayload.self, from: data) {
+        treasuryConnections = .loaded(payload)
+        return treasuryConnections
+      }
+      let errCode = (try? JSONDecoder().decode(ServerErrorBody.self, from: data))?.error
+      if status == 401 {
+        treasuryConnections = .failed(code: "UNAUTHORIZED", message: Studio.treasuryErrorMessage("UNAUTHORIZED"))
+      } else if status == 403 {
+        treasuryConnections = .failed(code: errCode ?? "COLLECTOR_SCOPE", message: Studio.treasuryErrorMessage(errCode ?? "COLLECTOR_SCOPE"))
+      } else if [404, 405, 501].contains(status) {
+        treasuryConnections = .failed(
+          code: "UPGRADE_REQUIRED",
+          message: "当前同步服务版本较旧，缺少连接状态接口；请先升级服务，手工记账仍可正常使用。"
+        )
+      } else {
+        treasuryConnections = .failed(
+          code: errCode ?? "UNAVAILABLE",
+          message: Studio.treasuryErrorMessage(errCode, fallback: "暂时无法读取连接状态，手工记账仍可正常使用。")
+        )
+      }
+    } catch {
+      guard seq == treasuryConnectionsSeq else { return treasuryConnections }
+      treasuryConnectionsLoading = false
+      treasuryConnections = .failed(
+        code: "NETWORK",
+        message: "当前无法连接同步服务，暂时无法读取交易所连接状态；手工记账仍可正常使用。"
+      )
+    }
+    return treasuryConnections
+  }
+
+  enum TreasuryPauseSubmitResult: Equatable {
+    case queued
+    case alreadyMatches
+    case failed(String)
+  }
+
+  /// Minimal `patch` toggling only `syncPaused` against the current confirmed wallet record.
+  func toggleTreasuryWalletPause(walletId: String, paused: Bool) async -> TreasuryPauseSubmitResult {
+    guard canSync else {
+      return .failed("当前未配对同步服务，无法修改远端停收状态。")
+    }
+    if let stuck = pending.first(where: { $0.entityId == walletId && ["error", "conflict"].contains($0.state) }) {
+      return .failed(Studio.treasuryErrorMessage(stuck.error, fallback: "该钱包存在未处理的同步冲突，请先处理冲突。"))
+    }
+    guard let wallet = record(walletId, in: "wallet") else {
+      await sync()
+      _ = await refreshTreasuryConnections()
+      return .failed("正在同步钱包记录，请稍候重试。")
+    }
+    if wallet.flag("syncPaused") == paused {
+      await sync()
+      _ = await refreshTreasuryConnections()
+      return .alreadyMatches
+    }
+    var nextData = wallet.data
+    nextData["syncPaused"] = .bool(paused)
+    let saved = await save("wallet", nextData, id: wallet.id, editBase: wallet)
+    if saved == nil {
+      return .failed(Studio.treasuryErrorMessage(error, fallback: "提交停收设置失败。"))
+    }
+    return .queued
+  }
+
+  /// Revoke server-side collection grant while preserving wallet, binding, and history.
+  func disconnectTreasuryConnection(walletId: String, version: Int) async -> (ok: Bool, message: String, stale: Bool) {
+    guard canSync, let baseURL = URL(string: endpoint),
+      let url = URL(string: "/v1/treasury/connections", relativeTo: baseURL)
+    else {
+      return (false, "当前未配对同步服务，无法撤销服务端授权。", false)
+    }
+    struct DisconnectBody: Encodable {
+      let action = "disconnect"
+      let walletId: String
+      let version: Int
+    }
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.cachePolicy = .reloadIgnoringLocalCacheData
+    req.timeoutInterval = 10
+    req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("1", forHTTPHeaderField: "x-council-request")
+    req.httpBody = try? JSONEncoder().encode(DisconnectBody(walletId: walletId, version: version))
+    do {
+      let (data, response) = try await URLSession.shared.data(for: req)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if status == 200 {
+        requestSync()
+        await refreshTreasuryConnections()
+        return (true, "已撤销服务端采集授权（钱包与历史已保留）。如不再使用密钥，请另行到交易所作废。", false)
+      }
+      let errCode = (try? JSONDecoder().decode(ServerErrorBody.self, from: data))?.error
+      if status == 409 || errCode == "STALE_SYNC_PLAN" {
+        await refreshTreasuryConnections()
+        return (false, Studio.treasuryErrorMessage("STALE_SYNC_PLAN"), true)
+      }
+      if [404, 405, 501].contains(status) {
+        return (false, "当前同步服务版本较旧，不支持远端撤销采集授权，请先升级服务。", false)
+      }
+      let code = errCode ?? (status == 401 ? "UNAUTHORIZED" : status == 403 ? "COLLECTOR_SCOPE" : "UNAVAILABLE")
+      return (false, Studio.treasuryErrorMessage(code, fallback: "撤销采集授权失败，请稍后重试。"), false)
+    } catch {
+      return (false, "网络不可达，暂时无法撤销采集授权，请稍后重试。", false)
+    }
+  }
+
+  static func treasuryErrorMessage(_ raw: String?, fallback: String = "操作未能完成，请稍后重试。") -> String {
+    guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fallback }
+    let map: [(String, String)] = [
+      ("UNAUTHORIZED", "当前设备配对凭证已失效，请前往设置重新配对。"),
+      ("COLLECTOR_SCOPE", "当前凭证权限受限，无法执行该操作；请使用已配对设备重试。"),
+      ("STALE_SYNC_PLAN", "账户数据刚刚变化，已重新获取最新状态，请核对后再确认。"),
+      ("LEGACY_COLLECTOR", "旧连接缺少设备身份，无法直接远端撤销；请先点击「暂停接收」，并在原采集端停用旧任务。"),
+      ("COLLECTOR_PAUSED", "该钱包当前已暂停接收，请先点击「恢复接收」。"),
+      ("COLLECTOR_DISCONNECTED", "该钱包的采集授权已撤销，请在 Mac 客户端重新预览并接入。"),
+      ("EXCHANGE_IDENTITY_MISMATCH", "交易所账户身份与原钱包绑定不一致，系统已拦截，不会自动接管或另建钱包。"),
+      ("EXPLICIT_WALLET_REQUIRED", "请明确指定要绑定的目标钱包，系统不会自动接管或另建钱包。"),
+      ("AMBIGUOUS_ASSET", "已存在相同代码或行情的标的，请刷新并定位已有标的核对。"),
+      ("ASSET_HISTORY_LOCKED", "该标的已有行情、成本或流水记录，代码与币种已锁定以保护原账。"),
+      ("INSUFFICIENT_TREASURY_BALANCE", "扣款侧当时或后续时刻余额不足，整组记录已被拒绝；请刷新核对两侧历史余额与时间。"),
+      ("BEFORE_COST_BASIS", "该笔成交早于或落在成本起点内，已计入起算基线，无需重复补记。"),
+      ("DUPLICATE_COST_ENTRY", "相同时间、钱包和数量疑似已有重复成交，请先核对流水。"),
+      ("TRANSFER_LINK_IMMUTABLE", "关联流水不允许直接编辑单边金额或时间；如需修改，请先撤销两笔关联流水。"),
+      ("TRANSFER_BEFORE_BALANCE", "成交或划转时间之后已有余额盘点，请先核对盘点记录。"),
+    ]
+    for (code, text) in map where raw.contains(code) { return text }
+    return raw.range(of: #"[\u4e00-\u9fff]"#, options: .regularExpression) != nil ? raw : fallback
+  }
   enum JournalTransferFailure: Error {
     case changed(String)
     case invalid(String)
@@ -529,11 +722,117 @@ import WidgetKit
       requestSync()
     } catch { self.error = error.localizedDescription }
   }
-  func title(of op: PendingOperation) -> String {
-    if op.recoveryDraft?.deleted == true { return "删除记录" }
-    let data = op.recoveryDraft?.data ?? (try? JSONDecoder().decode(Command.self, from: op.data))?.data ?? [:]
-    let text = data["title"]?.text ?? data["name"]?.text ?? data["body"]?.text ?? ""
-    return text.isEmpty ? "一条本机修改" : text
+  func pendingSummary(for op: PendingOperation) -> (
+    title: String, metadata: String, local: [String], server: (metadata: String, lines: [String])?
+  ) {
+    let command = try? JSONDecoder().decode(Command.self, from: op.data)
+    let sources = [command?.data, op.recoveryDraft?.data, op.server?.data]
+    let title = Self.pendingTitle(in: sources, keys: Self.pendingTitleKeys)
+    let localData = title == nil ? record(op.entityId, in: op.entityType)?.data : nil
+    let name = title ?? Self.pendingTitle(in: [localData], keys: Self.pendingTitleKeys)
+      ?? Self.pendingTitle(in: sources + [localData], keys: ["day", "startDay"])
+    let kind = op.entityType == "session" ? "计时记录" : Self.recordKindLabels[op.entityType] ?? "记录"
+
+    let deleting = command?.action == "delete" || command?.action == "batch-delete" || op.recoveryDraft?.deleted == true
+    let action = deleting ? "删除" : command?.baseVersion == 0 ? "新建" : "修改"
+    let metadata = command.map { "\(action) · \(Self.pendingTime($0.occurredAt))" } ?? action
+    let data = op.recoveryDraft?.data ?? command?.data ?? [:]
+    let keys = deleting ? [] : Self.pendingKeys(in: data, session: op.entityType == "session")
+    let local = deleting ? ["删除此记录"] : Self.pendingLines(data, keys: keys)
+
+    let server = op.server.map { current in
+      var serverKeys = keys
+      if keys.isEmpty {
+        serverKeys = Self.pendingKeys(in: current.data, session: op.entityType == "session")
+      } else if op.entityType == "session", current.data["elapsedSeconds"] != nil, !keys.contains("elapsedSeconds") {
+        serverKeys.insert("elapsedSeconds", at: min(3, serverKeys.count))
+      }
+      let lines = current.deleted ? ["已移入回收站"] : Self.pendingLines(current.data, keys: serverKeys)
+      return (metadata: "v\(current.version) · \(Self.pendingTime(current.updatedAt))", lines: lines)
+    }
+    return (name.map { "\(kind) · \($0)" } ?? kind, metadata, local, server)
+  }
+
+  static let recordKindLabels: [String: String] = [
+    "department": "文件夹", "workspaceConfig": "工作区配置", "domain": "领域", "activity": "子领域",
+    "problem": "问题", "solution": "方案", "practiceEvent": "推进事件", "session": "计时",
+    "progress": "进展", "taskList": "清单", "task": "任务", "checklist": "准备清单",
+    "checklistRun": "清单勾选", "focus": "当下焦点", "achievement": "成就", "habit": "习惯",
+    "habitRule": "习惯规则", "habitLog": "习惯打卡", "budget": "月度预算", "category": "消费分类",
+    "expense": "消费", "recurringExpense": "固定支出", "wallet": "国库账户", "asset": "资产",
+    "assetPrice": "资产行情", "walletEntry": "国库记录", "document": "文章", "journal": "记录",
+    "idea": "想法", "memoir": "回忆录", "excerpt": "书摘金句", "readingItem": "收藏",
+    "metric": "指标", "metricLog": "指标记录", "importantDay": "重要日子", "calendarEvent": "日程",
+    "storageBox": "储物箱", "storageItem": "储物物品",
+  ]
+  private static let pendingTitleKeys = ["title", "name", "text", "body"]
+  private static let pendingFieldLabels = [
+    "title": "标题", "name": "名称", "body": "内容", "text": "内容", "note": "备注", "status": "状态",
+    "day": "日期", "startDay": "日期", "scheduleDate": "日期", "endDay": "结束日期", "scheduleTime": "时间",
+    "startedAt": "开始时间", "endedAt": "结束时间", "elapsedSeconds": "时长", "timerMode": "计时模式",
+    "archived": "归档", "checked": "勾选", "value": "数值", "amountMinor": "金额", "quantity": "数量", "location": "地点",
+  ]
+  private static let pendingStatuses = [
+    "pending": "待办", "done": "已完成", "running": "进行中", "paused": "已暂停",
+    "finished": "已完成", "cancelled": "已取消", "active": "进行中", "resolved": "已解决",
+    "discarded": "已废弃", "completed": "已完成", "archived": "已归档",
+  ]
+
+  private static func pendingTitle(in sources: [[String: JSONValue]?], keys: [String]) -> String? {
+    for data in sources {
+      for key in keys {
+        if let text = data?[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+          return String(text.prefix(60))
+        }
+      }
+    }
+    return nil
+  }
+
+  private static func pendingKeys(in data: [String: JSONValue], session: Bool) -> [String] {
+    let priority = (session ? ["status", "endedAt", "elapsedSeconds"] : []) + pendingTitleKeys
+    return priority.filter { data[$0] != nil } + data.keys.filter { !priority.contains($0) }.sorted()
+  }
+
+  private static func pendingTime(_ text: String) -> String {
+    guard let date = Clock.parse(text) else { return text }
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.dateFormat = "MM-dd HH:mm"
+    return format.string(from: date)
+  }
+
+  private static func pendingLines(_ data: [String: JSONValue], keys: [String]) -> [String] {
+    var lines = keys.prefix(4).map { key in
+      let value = pendingValue(data[key], key: key)
+      let preview = value.count > 160 ? String(value.prefix(160)) + "…" : value
+      return "\(pendingFieldLabels[key] ?? key)：\(preview)"
+    }
+    if keys.count > 4 { lines.append("等 \(keys.count) 项") }
+    return lines.isEmpty ? ["无字段明细"] : lines
+  }
+
+  private static func pendingValue(_ value: JSONValue?, key: String) -> String {
+    switch value {
+    case nil: return "未设置"
+    case .null: return "已清空"
+    case .bool(let flag): return flag ? "是" : "否"
+    case .array(let values): return values.isEmpty ? "空列表" : values.map { pendingValue($0, key: key) }.joined(separator: "、")
+    case .object(let fields):
+      return fields.keys.sorted().map { "\($0)＝\(pendingValue(fields[$0], key: $0))" }.joined(separator: "、")
+    case .number(let number):
+      if key == "elapsedSeconds", let seconds = Int(exactly: number.rounded(.towardZero)) {
+        if seconds < 60 { return "\(seconds) 秒" }
+        let minutes = "\(seconds / 60) 分钟"
+        return seconds % 60 == 0 ? minutes : "\(minutes) \(seconds % 60) 秒"
+      }
+      return Int(exactly: number).map { String($0) } ?? String(number)
+    case .string(let text):
+      if key == "status" { return pendingStatuses[text] ?? text }
+      if key == "timerMode", text == "pomodoro" { return "番茄钟" }
+      if key == "amountMinor", let amount = FinanceRules.minor(text) { return Money.format(amount) }
+      return text.contains("T") ? pendingTime(text) : text
+    }
   }
 
   // MARK: Practice sessions
@@ -545,7 +844,13 @@ import WidgetKit
     domain: Record, activity: Record? = nil, problem: Record? = nil, solution: Record? = nil,
     event: Record? = nil, focus: Record? = nil, pomodoro: Bool = false
   ) async {
-    guard runningSession == nil else {
+    guard !startingSession else { return }
+    startingSession = true
+    defer { startingSession = false }
+    let persistedRunning = ((try? await store.records(type: "session")) ?? []).contains {
+      !$0.deleted && ["running", "paused"].contains($0.text("status"))
+    }
+    guard runningSession == nil && !persistedRunning else {
       error = "已有一段推进正在计时，请先结束或取消。"
       return
     }
@@ -563,8 +868,13 @@ import WidgetKit
     if let problem { data["problemId"] = .string(problem.id) }
     if let solution { data["solutionId"] = .string(solution.id) }
     if let focus { data["focusId"] = .string(focus.id) }
-    if pomodoro { data["timerMode"] = .string("pomodoro") }
-    await save("session", data)
+    if pomodoro {
+      data["timerMode"] = .string("pomodoro")
+      if isBetaMode { data["pomodoroPauseLimit"] = .string("enabled") }
+    }
+    if await save("session", data) != nil {
+      rememberHomePracticeTarget(domainId: domain.id, activityId: activity?.id ?? "")
+    }
   }
   /// pause · resume · finish · cancel. Elapsed time is folded into segments, never ticked into storage.
   func control(_ session: Record, _ action: String) async {
@@ -573,6 +883,8 @@ import WidgetKit
 
   @discardableResult
   private func writeSessionControl(_ session: Record, _ action: String) async -> Bool {
+    guard changingSessions.insert(session.id).inserted else { return false }
+    defer { changingSessions.remove(session.id) }
     guard let current = try? await store.record(type: "session", id: session.id), !current.deleted,
       current.text("status") == session.text("status"),
       current.text("runningSince") == session.text("runningSince") else { return false }
@@ -583,14 +895,17 @@ import WidgetKit
 
     var data = current.data
     let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 * 1000) / 1000)
-    let deadline = TimeMath.pomodoroDeadline(current)
+    let deadline = TimeMath.nextPomodoroDeadline(current)
     let expired = deadline.map { $0 <= now } ?? false
+    let pauseExpired = expired && paused
     if action == "expire" && !expired { return false }
     let instant = min(now, deadline ?? now)
     let stamp = Clock.stamp(instant)
     if running {
       data["elapsedSeconds"] = .number(expired ? TimeMath.pomodoroSeconds : Clock.elapsed(current, instant))
-      if let start = Clock.parse(current.text("runningSince")), start < instant {
+      if let start = Clock.parse(current.text("runningSince")),
+         start < instant || (action == "pause" && !expired &&
+           current.text("pomodoroPauseLimit") == "enabled" && current.text("runningSince") == stamp) {
         data["segments"] = .array(
           (current.data["segments"]?.strings ?? []).map(JSONValue.string) + [
             .string(current.text("runningSince") + "/" + stamp)
@@ -603,15 +918,16 @@ import WidgetKit
     data["status"] = .string(status)
     if status == "running" { data["runningSince"] = .string(stamp) }
     if ["finished", "cancelled"].contains(status) { data["endedAt"] = .string(stamp) }
+    if pauseExpired { data["pomodoroPauseLimit"] = .string("expired") }
     let saved = await save("session", data, id: current.id, editBase: current) != nil
-    if saved && expired { pomodoroNotice = true }
+    if saved && expired { pomodoroNotice = pauseExpired ? .pauseExpired : .completed }
     return saved
   }
 
   func followPomodoroDeadline() async {
     while !Task.isCancelled {
       let next = all("session").compactMap { session in
-        TimeMath.pomodoroDeadline(session).map { (session, $0) }
+        TimeMath.nextPomodoroDeadline(session).map { (session, $0) }
       }.min { $0.1 < $1.1 }
       guard let (session, deadline) = next else { return }
       do {
@@ -651,83 +967,7 @@ enum Clock {
   }
 }
 
-/// Important-day occurrence rules: lunar dates resolve through the Chinese calendar.
-enum DayRule {
-  static var solar: Calendar {
-    var c = Calendar(identifier: .gregorian)
-    c.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-    return c
-  }
-  static var lunar: Calendar {
-    var c = Calendar(identifier: .chinese)
-    c.timeZone = solar.timeZone
-    return c
-  }
-  static func date(_ record: Record) -> Date? {
-    if record.text("calendar") == "lunar" {
-      return lunarDate(
-        year: Int(record.number("lunarYear")), month: Int(record.number("lunarMonth")),
-        day: Int(record.number("lunarDay")), leap: record.flag("leap"))
-    }
-    return CalendarDays.date(record.text("date"))
-  }
-  static func next(_ record: Record, from: Date = Date()) -> Date? {
-    guard let initial = date(record) else { return nil }
-    if record.text("repeat") == "once" { return initial }
-    let today = solar.startOfDay(for: from)
-    if initial >= today { return initial }
-    let unit =
-      ["weekly": "week", "monthly": "month", "yearly": "year"][record.text("repeat")]
-      ?? record.text("intervalUnit", "day")
-    let step = record.text("repeat") == "custom" ? max(1, Int(record.number("interval"))) : 1
-    if record.text("calendar") != "lunar" || unit == "day" || unit == "week" {
-      return SolarOccurrence.next(from: initial, onOrAfter: today, unit: unit, interval: step, calendar: solar)
-    }
-    let anchorDay = Int(record.number("lunarDay"))
-    if unit == "month" {
-      guard var month = lunar.dateInterval(of: .month, for: initial)?.start else { return nil }
-      let end = solar.date(from: DateComponents(year: 2101, month: 3, day: 1))!
-      while month < end {
-        guard let days = lunar.range(of: .day, in: .month, for: month)?.count,
-              let candidate = lunar.date(byAdding: .day, value: min(anchorDay, days) - 1, to: month)
-        else { return nil }
-        if candidate >= today { return candidate }
-        guard let following = lunar.date(byAdding: .month, value: step, to: month), following > month
-        else { return nil }
-        month = following
-      }
-      return nil
-    }
-    let firstYear = Int(record.number("lunarYear"))
-    let start = firstYear + max(0, (solar.component(.year, from: today) - 1 - firstYear) / step) * step
-    for year in stride(from: start, through: 2100, by: step) {
-      guard let candidate = lunarDate(
-        year: year, month: Int(record.number("lunarMonth")), day: anchorDay,
-        leap: record.flag("leap"), clamp: true) else { continue }
-      if candidate >= today { return candidate }
-    }
-    return nil
-  }
-  private static func lunarDate(year: Int, month: Int, day: Int, leap: Bool, clamp: Bool = false) -> Date? {
-    guard (1900...2100).contains(year), (1...12).contains(month), (1...30).contains(day),
-          let middle = solar.date(from: DateComponents(year: year, month: 7, day: 1))
-    else { return nil }
-    var parts = lunar.dateComponents([.era, .year], from: middle)
-    parts.month = month
-    parts.day = 1
-    parts.isLeapMonth = leap
-    guard let first = lunar.date(from: parts),
-          let days = lunar.range(of: .day, in: .month, for: first)?.count,
-          clamp || day <= days else { return nil }
-    let actual = lunar.dateComponents([.era, .year, .month, .day], from: first)
-    guard actual.era == parts.era, actual.year == parts.year,
-          actual.month == month, actual.day == 1, actual.isLeapMonth == leap else { return nil }
-    return lunar.date(byAdding: .day, value: min(day, days) - 1, to: first)
-  }
-  static func daysUntil(_ record: Record, from: Date = Date()) -> Int? {
-    guard let date = next(record, from: from) else { return nil }
-    return solar.dateComponents([.day], from: solar.startOfDay(for: from), to: date).day
-  }
+extension DayRule {
   static func lunarText(_ date: Date) -> String {
     let parts = lunar.dateComponents([.month, .day], from: date)
     let months = ["正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"]
@@ -791,6 +1031,45 @@ enum Money {
     guard let v = FinanceRules.minor(minor) else { return "" }
     return NSDecimalNumber(decimal: v / 100).stringValue
   }
+}
+
+private struct ServerErrorBody: Decodable {
+  let error: String?
+}
+
+struct TreasuryConnectionItem: Codable, Equatable, Identifiable {
+  let walletId: String
+  let version: Int
+  let provider: String
+  let name: String
+  let deviceName: String?
+  let suffix: String?
+  let state: String
+  let thisDevice: Bool
+  let paused: Bool
+  let scope: [String]
+  let pending: [String]
+  let intervalMinutes: Int?
+  let observedAt: String?
+  let lastSuccessAt: String?
+  let lastAttemptAt: String?
+  let lastResult: String?
+  let nextCheckAt: String?
+  let gapAt: String?
+  var id: String { walletId }
+}
+
+struct TreasuryConnectionsPayload: Codable, Equatable {
+  let workspaceId: String
+  let deviceName: String
+  let connections: [TreasuryConnectionItem]
+}
+
+enum TreasuryConnectionsLoadState: Equatable {
+  case idle
+  case local
+  case loaded(TreasuryConnectionsPayload)
+  case failed(code: String, message: String)
 }
 
 enum Keychain {

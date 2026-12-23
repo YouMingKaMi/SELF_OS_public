@@ -122,6 +122,8 @@ export function MobileExcerpts() {
   function openNew() {
     setSheet("new");
     setText("");
+    setSource("");
+    setAuthor("");
     setLocation("");
     setThought("");
     setTagsRaw("");

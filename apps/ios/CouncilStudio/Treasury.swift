@@ -47,7 +47,7 @@ enum Yuan {
     let n = NSDecimalNumber(decimal: value)
     let f = NumberFormatter()
     f.numberStyle = .decimal
-    f.maximumFractionDigits = 8
+    f.maximumFractionDigits = 12
     return f.string(from: n) ?? n.stringValue
   }
 }
@@ -92,7 +92,7 @@ enum CostMoney {
   static func formatSignedQty(_ value: Decimal) -> String {
     let magnitude = value < 0 ? -value : value
     let prefix = value < 0 ? "−" : (value > 0 ? "+" : "")
-    return prefix + Yuan.quantity(magnitude)
+    return prefix + plainFixed(magnitude)
   }
 
   static func fixed(_ value: Decimal, scale: Int = 12) -> Decimal {
@@ -165,7 +165,7 @@ enum CostMoney {
 }
 
 /// Exchange and brokerage wallets hold assets; 人民币 and 外部投资 wallets hold one balance.
-func isAccount(_ wallet: Record) -> Bool { ["crypto", "stock"].contains(wallet.text("category")) }
+func isAccount(_ wallet: Record) -> Bool { ["crypto", "stock", "bank"].contains(wallet.text("category")) }
 
 struct TreasuryScreen: View {
   @Environment(Studio.self) private var studio
@@ -183,7 +183,8 @@ struct TreasuryScreen: View {
       assets: assets,
       entries: studio.all("walletEntry"),
       actualQuantities: report.assets.mapValues(\.quantity),
-      livePrices: CostMoney.livePrices(for: assets, quotes: studio.quotes)
+      livePrices: CostMoney.livePrices(for: assets, quotes: studio.quotes),
+      valuationPrices: report.assets.compactMapValues(\.price), wallets: studio.all("wallet"), now: Date()
     )
     let total = report.total ?? 0
     let share: (Decimal) -> Double = { total > 0 ? NSDecimalNumber(decimal: $0 / total).doubleValue : 0 }
@@ -211,26 +212,31 @@ struct TreasuryScreen: View {
           }
         }
       }
-      ForEach([("crypto", "加密资产", "bitcoinsign.circle"), ("stock", "股票", "chart.line.uptrend.xyaxis")], id: \.0) { kind in
+      let groups = [("crypto", "加密资产", "bitcoinsign.circle"), ("stock", "股票", "chart.line.uptrend.xyaxis")]
+        + (assets.contains { $0.text("kind") == "fiat" } ? [("fiat", "法币", "banknote")] : [])
+      ForEach(groups, id: \.0) { kind in
         let list = assets.filter { $0.text("kind") == kind.0 }
-        let sum = list.compactMap { report.assets[$0.id]?.value }.reduce(Decimal(), +)
+        let valued = list.compactMap { report.assets[$0.id]?.value }
+        let missing = list.contains { (report.assets[$0.id]?.quantity ?? 0) != 0 && report.assets[$0.id]?.value == nil }
+        let sum = valued.reduce(Decimal(), +)
         let unit = studio.unit(of: list)
-        Card(icon: kind.2, title: kind.1, meta: list.isEmpty ? nil : String(format: "%.1f%%", share(sum) * 100)) {
+        Card(icon: kind.2, title: kind.1, meta: list.isEmpty || missing ? nil : String(format: "%.1f%%", share(sum) * 100)) {
           if list.isEmpty {
             Button { sheet = .search(kind.0) } label: {
               Label("添加第一个标的", systemImage: "plus").font(Ink.meta).foregroundStyle(Ink.text2)
             }.buttonStyle(.plain)
           } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-              Text(Yuan.format(sum, in: unit)).font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
-              if !unit.isYuan { Text("≈ " + Yuan.format(sum)).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3) }
+              Text(missing && valued.isEmpty ? "估值未知" : (missing ? "已估 " : "") + Yuan.format(sum, in: unit))
+                .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
+              if !unit.isYuan && !valued.isEmpty { Text("≈ " + Yuan.format(sum)).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3) }
             }
-            Meter(value: share(sum), height: 3)
+            if !missing { Meter(value: share(sum), height: 3) }
             RowList(items: list) { asset in
               NavigationLink { AssetScreen(assetId: asset.id) } label: {
                 AssetRow(
                   asset: asset, total: report.assets[asset.id], quote: studio.quotes[asset.text("quoteId")],
-                  cost: studio.isBetaMode ? costs[asset.id] : nil, unit: studio.unit(of: asset),
+                  cost: costs[asset.id], unit: studio.unit(of: asset),
                   wallets: report.assets[asset.id]?.byWallet.values.filter { $0 != 0 }.count ?? 0)
               }.buttonStyle(.row)
             }
@@ -238,6 +244,10 @@ struct TreasuryScreen: View {
         }.id(kind.0)
       }
       let accounts = wallets.filter(isAccount)
+      TreasuryConnectionsCard(
+        isEmptyWorkspace: wallets.isEmpty && assets.isEmpty,
+        onCreateManualWallet: { sheet = .account(nil) }
+      )
       Card(icon: "wallet.bifold", title: "钱包与账户", meta: accounts.isEmpty ? nil : "\(accounts.count)") {
         RowList(items: accounts) { wallet in
           NavigationLink { AccountScreen(walletId: wallet.id) } label: {
@@ -258,7 +268,10 @@ struct TreasuryScreen: View {
         .font(.system(size: 12)).foregroundStyle(Ink.text3).padding(.horizontal, 6)
     }
     .studioScreen("国库")
-    .refreshable { await studio.refreshQuotes() }
+    .refreshable {
+      await studio.refreshQuotes()
+      await studio.refreshTreasuryConnections()
+    }
     .task(id: studio.revision("asset")) {
       while !Task.isCancelled {
         await studio.refreshQuotes()
@@ -281,8 +294,21 @@ struct TreasuryScreen: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
       Menu {
+        Menu("添加银行币种") {
+          ForEach(["CNY", "USD", "HKD", "EUR", "JPY", "GBP"], id: \.self) { symbol in
+            Button(symbol) {
+              Task {
+                var values: [String: JSONValue] = ["kind": .string("fiat"), "name": .string(symbol),
+                  "symbol": .string(symbol), "currency": .string(symbol), "quoteId": .string("fx:" + symbol)]
+                if symbol == "CNY" { values["manualPrice"] = .string("1") }
+                _ = await studio.save("asset", values)
+              }
+            }.disabled(assets.contains { $0.text("kind") == "fiat" && $0.text("symbol") == symbol })
+          }
+        }
         Button("添加股票", systemImage: "chart.line.uptrend.xyaxis") { sheet = .search("stock") }
         Button("添加加密货币", systemImage: "bitcoinsign.circle") { sheet = .search("crypto") }
+        Button("添加银行卡 / 多币种账户", systemImage: "creditcard") { sheet = .bank }
         Button("添加交易所 / 钱包 / 券商", systemImage: "wallet.bifold") { sheet = .account(nil) }
         Button("添加人民币钱包", systemImage: "yensign.circle") { sheet = .plain }
       } label: {
@@ -298,11 +324,12 @@ struct TreasuryScreen: View {
 }
 
 enum TreasurySheet: Identifiable {
-  case search(String), account(Record?), plain, holding(walletId: String?, assetId: String?, entry: Record? = nil), costBasis(assetId: String), assetEdit(Record)
+  case search(String), account(Record?), bank, plain, holding(walletId: String?, assetId: String?, entry: Record? = nil), costBasis(assetId: String), assetEdit(Record)
   var id: String {
     switch self {
     case .search(let k): "search-" + k
     case .account(let r): "account-" + (r?.id ?? "new")
+    case .bank: "bank"
     case .plain: "plain"
     case .holding(let w, let a, let e): "holding-\(w ?? "")-\(a ?? "")-\(e?.id ?? "new")"
     case .costBasis(let a): "costBasis-" + a
@@ -318,6 +345,11 @@ enum TreasurySheet: Identifiable {
           ?? EntityForm(
             type: "wallet", defaults: ["category": .string("crypto"), "currency": .string("CNY")],
             fields: ["name", "category"]))
+    case .bank:
+      EntityFormSheet(
+        form: EntityForm(
+          type: "wallet", defaults: ["category": .string("bank"), "currency": .string("CNY")],
+          fields: ["name", "category"]))
     case .plain:
       EntityFormSheet(
         form: EntityForm(
@@ -422,7 +454,8 @@ struct AssetScreen: View {
         assets: [a],
         entries: entries,
         actualQuantities: total.map { [a.id: $0.quantity] } ?? [:],
-        livePrices: CostMoney.livePrices(for: [a], quotes: studio.quotes)
+        livePrices: CostMoney.livePrices(for: [a], quotes: studio.quotes),
+        valuationPrices: total?.price.map { [a.id: $0] } ?? [:], wallets: studio.all("wallet"), now: Date()
       )[a.id]
     }
     let wallets = studio.all("wallet")
@@ -443,12 +476,17 @@ struct AssetScreen: View {
           ("涨跌", quote?.changePercent.map { ($0 >= 0 ? "+" : "") + String(format: "%.2f%%", $0) } ?? "—"),
         ]).cardRow()
       }
-      if studio.isBetaMode, let asset, let cost {
-        Section {
-          AssetCostCard(asset: asset, cost: cost, entries: entries, quote: quote) {
-            sheet = .costBasis(assetId: asset.id)
+      if let asset, asset.text("kind") != "fiat", let cost {
+        let showCostOrEarn = !TreasuryCostRules.isStablecoin(asset) || entries.contains {
+          AssetCostCard.isStablecoinYieldEntry($0, assetId: asset.id)
+        }
+        if showCostOrEarn {
+          Section {
+            AssetCostCard(asset: asset, cost: cost, entries: entries, quote: quote) {
+              sheet = .costBasis(assetId: asset.id)
+            }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
           }
-          .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
         }
       }
       Section {
@@ -487,7 +525,7 @@ struct AssetScreen: View {
         changes: scoped.entryChanges,
         unit: { _ in asset?.text("symbol") ?? "" },
         costCurrency: { _ in asset.map(CostMoney.currency(of:)) ?? "USD" },
-        showCost: studio.isBetaMode,
+        isStablecoin: { _ in asset.map(TreasuryCostRules.isStablecoin) ?? false },
         label: { entry in wallets.first { $0.id == entry.text("walletId") }?.title ?? "钱包" }
       ) {
         sheet = .holding(walletId: $0.text("walletId"), assetId: assetId, entry: $0)
@@ -549,7 +587,7 @@ struct AccountScreen: View {
         changes: scoped.entryChanges,
         unit: { studio.record($0.text("assetId"), in: "asset")?.text("symbol") ?? "" },
         costCurrency: { studio.record($0.text("assetId"), in: "asset").map(CostMoney.currency(of:)) ?? "USD" },
-        showCost: studio.isBetaMode,
+        isStablecoin: { studio.record($0.text("assetId"), in: "asset").map(TreasuryCostRules.isStablecoin) ?? false },
         label: { studio.record($0.text("assetId"), in: "asset")?.title ?? "标的" }
       ) {
         let asset = $0.text("assetId")
@@ -576,7 +614,7 @@ struct FlowSection: View {
   let changes: [String: TreasuryEntryChange]
   let unit: (Record) -> String
   var costCurrency: (Record) -> String = { _ in "USD" }
-  var showCost: Bool = false
+  var isStablecoin: (Record) -> Bool = { _ in false }
   let label: (Record) -> String
   let open: (Record) -> Void
   var body: some View {
@@ -591,12 +629,16 @@ struct FlowSection: View {
         let u = unit(entry)
         let unitSuffix = u.isEmpty ? "" : " " + u
         let costSuffix: String = {
-          guard showCost && entry.text("mode") == "delta" else { return "" }
+          guard !isStablecoin(entry) && entry.text("mode") == "delta" else { return "" }
           let kind = entry.text("costKind")
           if kind == "buy", let amt = CostMoney.parseUnsigned(entry.text("costAmount")) {
             return " · 买入成本 " + CostMoney.format(amt, currency: costCurrency(entry))
           }
-          if kind == "sell" { return " · 按原均价扣减成本" }
+          if kind == "yield" { return " · 零成本收益" }
+          if kind == "sell" {
+            guard let amount = CostMoney.parseUnsigned(entry.text("costAmount")) else { return " · 未记卖出实收" }
+            return " · 卖出实收 " + CostMoney.format(amount, currency: costCurrency(entry))
+          }
           return ""
         }()
         let amountDisplay: (text: String, color: Color, sub: String) = {
@@ -628,7 +670,7 @@ struct FlowSection: View {
             .foregroundStyle(amountDisplay.color)
         }.contentShape(Rectangle()).onTapGesture { open(entry) }.cardRow()
           .swipeActions {
-            Button("删除", systemImage: "trash", role: .destructive) { Task { await studio.remove(entry) } }
+            Button(entry.text("transferPeerId").isEmpty ? "删除" : "撤销关联的两笔流水", systemImage: "trash", role: .destructive) { Task { await studio.remove(entry) } }
           }
       }
       if ordered.count > flowLimit {
@@ -656,7 +698,13 @@ struct HoldingSheet: View {
   @State private var exactAtIso = CostMoney.isoString(Date())
   @State private var atTouched = false
   @State private var buyPrice = ""
-  @State private var recordSell = false
+  @State private var recordSell = true
+  @State private var sellAmount = ""
+  @State private var supplement: Bool?
+  private var onlyCost: Bool {
+    let automatic = walletId.flatMap { studio.record($0, in: "wallet") }?.text("syncAccount").isEmpty == false
+    return entry == nil && (showBuyCost || (showSellCost && recordSell)) && (supplement ?? automatic)
+  }
   @State private var initialized = false
   @FocusState private var focused: Bool
 
@@ -678,7 +726,12 @@ struct HoldingSheet: View {
     guard let q = parsedQty, let iq = initialQtyDec else { return false }
     return q == iq
   }
-  private var showCostFields: Bool { studio.isBetaMode }
+  private var selectedAssetRecord: Record? {
+    assetId.flatMap { studio.record($0, in: "asset") }
+  }
+  private var showCostFields: Bool {
+    !(selectedAssetRecord.map(TreasuryCostRules.skipsCostTracking) ?? false)
+  }
   private var showBuyCost: Bool { showCostFields && mode == "delta" && assetId != nil && (parsedQty ?? 0) > 0 }
   private var showSellCost: Bool { showCostFields && mode == "delta" && assetId != nil && (parsedQty ?? 0) < 0 }
   private var trimmedBuyPrice: String { buyPrice.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -702,6 +755,8 @@ struct HoldingSheet: View {
   private var isServerManaged: Bool { !(entry?.text("costSourceId").isEmpty ?? true) }
   var valid: Bool {
     !isServerManaged && walletId != nil && assetId != nil && parsedQty != nil && buyPriceValid
+      && (!onlyCost || !showBuyCost || buyTotalStr != nil)
+      && (!showSellCost || !recordSell || sellAmount.isEmpty || CostMoney.parseUnsigned(sellAmount) != nil)
   }
   var body: some View {
     let accounts = studio.all("wallet").filter(isAccount)
@@ -756,9 +811,19 @@ struct HoldingSheet: View {
             Text("填入本次买入的 \(currency) 单价会自动滚动更新均价；留空则仅改数量。")
           }.listRowBackground(Ink.raised)
         }
+        if entry == nil && (showBuyCost || (showSellCost && recordSell)) {
+          Section {
+            Toggle("余额已同步，只补成本", isOn: Binding(get: { onlyCost }, set: { supplement = $0 }))
+          } footer: {
+            Text("请核对成交时间，避免重复补记已自动采集的成交。")
+          }.listRowBackground(Ink.raised)
+        }
         if showSellCost {
           Section {
             Toggle("按卖出扣减成本", isOn: $recordSell)
+            if recordSell {
+              TextField("扣费后实收（\(currency)，可选）", text: $sellAmount).keyboardType(.decimalPad)
+            }
           } footer: {
             Text("开启后按原均价同比例扣减成本；如仅钱包间划转请保持关闭。")
           }.listRowBackground(Ink.raised)
@@ -780,14 +845,16 @@ struct HoldingSheet: View {
             data["at"] = .string(atTouched ? CostMoney.isoString(at) : exactAtIso)
             if !reason.isEmpty { data["reason"] = .string(reason) } else { data.removeValue(forKey: "reason") }
             // The price of the moment keeps history valued even without live data later; never carry an old asset's snapshot across switches.
-            if entry == nil, let price = report.assets[assetId]?.price {
+            if entry == nil, !atTouched, let price = report.assets[assetId]?.price {
               data["unitPrice"] = .string(CostMoney.plainFixed(price, scale: 12))
               data["exchangeRate"] = .string("1")
             } else if entry != nil && assetId != initialAssetIdVal {
               data.removeValue(forKey: "unitPrice")
               data.removeValue(forKey: "exchangeRate")
             }
-            if showCostFields {
+            let preserveOriginal = mode == "delta" && sameEntryQty && assetId == initialAssetIdVal &&
+              ((initialCostKind == "yield" && trimmedBuyPrice.isEmpty) || (initialCostKind == "sell" && recordSell && sellAmount == entry?.text("costAmount")))
+            if showCostFields && !preserveOriginal {
               data.removeValue(forKey: "costKind")
               data.removeValue(forKey: "costAmount")
               data.removeValue(forKey: "costQuantity")
@@ -800,6 +867,7 @@ struct HoldingSheet: View {
                 }
               } else if showSellCost && recordSell {
                 data["costKind"] = .string("sell")
+                if !sellAmount.isEmpty { data["costAmount"] = .string(sellAmount) }
                 if preserveCostQuantity && initialCostKind == "sell" {
                   data["costQuantity"] = .string(initialCostQuantity)
                 }
@@ -808,6 +876,7 @@ struct HoldingSheet: View {
               let keepHiddenCost =
                 entry != nil && mode == "delta" && assetId == initialAssetIdVal && sameEntryQty && (
                   (initialCostKind == "buy" && (parsedQty ?? 0) > 0 && !initialCostAmount.isEmpty) ||
+                  (initialCostKind == "yield" && (parsedQty ?? 0) > 0) ||
                   (initialCostKind == "sell" && (parsedQty ?? 0) < 0)
                 )
               if !keepHiddenCost {
@@ -817,6 +886,12 @@ struct HoldingSheet: View {
                 data.removeValue(forKey: "costSourceId")
               }
             }
+            if onlyCost, let parsedQty {
+              data["quantity"] = .string("0")
+              data["costQuantity"] = .string(CostMoney.plainFixed(abs(parsedQty), scale: 12))
+              data.removeValue(forKey: "unitPrice")
+              data.removeValue(forKey: "exchangeRate")
+            }
             Task {
               if await studio.save("walletEntry", data, id: entry?.id, editBase: entry) != nil { dismiss() }
             }
@@ -824,6 +899,7 @@ struct HoldingSheet: View {
         }
       }
     }.studioSheet().presentationDetents([.large])
+      .onChange(of: walletId) { _, _ in supplement = nil }
       .onChange(of: assetId) { _, _ in
         if initialized { buyPrice = "" }
       }
@@ -839,6 +915,7 @@ struct HoldingSheet: View {
           at = Clock.parse(exactAtIso) ?? Date()
           buyPrice = initialBuyPrice
           recordSell = initialCostKind == "sell"
+          if recordSell { sellAmount = entry.text("costAmount") }
         } else {
           let now = Date()
           at = now
@@ -956,7 +1033,7 @@ struct ValueHero: View {
   }
   var body: some View {
     let from = range == 0 ? nil : Date().addingTimeInterval(-Double(range) * 86400)
-    let rate = NSDecimalNumber(decimal: unit.rate).doubleValue
+    let rate = 1.0 // 历史点按当时人民币价格显示
     let sampled = TreasuryRules.trend(report.points, from: from)
     var segment = 0
     let points = sampled.compactMap { point -> DisplayPoint? in
@@ -969,14 +1046,14 @@ struct ValueHero: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(title + (unit.isYuan ? " · 折合人民币" : " · 以\(unit.currency)计价") + (note.map { " · " + $0 } ?? ""))
           .font(Ink.meta).foregroundStyle(Ink.text3)
-        Text(Yuan.format(report.total, in: unit)).font(Ink.figure).monospacedDigit().foregroundStyle(Ink.text)
+        Text((report.unknownWallets > 0 && report.total != nil ? "已估 " : "") + Yuan.format(report.total, in: unit)).font(Ink.figure).monospacedDigit().foregroundStyle(Ink.text)
           .lineLimit(1).minimumScaleFactor(0.5)
-        if !unit.isYuan {
+        if !unit.isYuan && report.total != nil {
           Text("≈ " + Yuan.format(report.total)).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3)
         }
         HStack(spacing: 6) {
           if let change {
-            Text((change >= 0 ? "+" : "−") + Yuan.format(Decimal(abs(change)) * unit.rate, in: unit))
+            Text((change >= 0 ? "+" : "−") + Yuan.format(Decimal(abs(change))))
               .foregroundStyle(change >= 0 ? Ink.live : Ink.danger)
             Text(range == 0 ? "全部时间" : "近 \(range) 天").foregroundStyle(Ink.text3)
           }
@@ -1018,7 +1095,7 @@ struct WalletScreen: View {
     let wallet = studio.record(walletId, in: "wallet")
     let entries = studio.all("walletEntry").filter { $0.text("walletId") == walletId }
     let visibleEntries = entries.filter { !TreasuryCostRules.isCostOnlyEntry($0) && $0.text("costSourceId").isEmpty }
-    let report = TreasuryRules.report(wallets: wallet.map { [$0] } ?? [], entries: entries)
+    let report = TreasuryRules.report(wallets: wallet.map { [$0] } ?? [], entries: entries, now: Date())
     List {
       Section {
         ValueHero(title: wallet?.title ?? "", report: report, range: $range)
@@ -1220,6 +1297,8 @@ struct AssetCostCard: View {
   let quote: Quote?
   let onCalibrate: () -> Void
   @State private var showAllHistory = false
+  @State private var showAllYieldDays = false
+  @State private var showGuide = false
 
   private struct CurvePoint: Identifiable {
     let id: String
@@ -1237,6 +1316,39 @@ struct AssetCostCard: View {
     let badge: String?
   }
 
+  private struct YieldDayItem: Identifiable {
+    let id: String
+    let date: Date
+    let count: Int
+    let quantity: Decimal
+  }
+
+  private struct YieldSummary {
+    let totalCount: Int
+    let totalQuantity: Decimal
+    let sinceDate: Date?
+    let presentValue: Decimal?
+    let days: [YieldDayItem]
+  }
+
+  private func formatDate(_ date: Date, includeTime: Bool) -> String {
+    let cal = CalendarDays.calendar
+    let curYear = cal.component(.year, from: Date())
+    let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+    let y = comps.year ?? curYear
+    let m = comps.month ?? 1
+    let d = comps.day ?? 1
+    let datePart = y != curYear
+      ? String(format: "%04d/%02d/%02d", y, m, d)
+      : String(format: "%02d/%02d", m, d)
+    if !includeTime { return datePart }
+    return String(format: "%@ %02d:%02d", datePart, comps.hour ?? 0, comps.minute ?? 0)
+  }
+
+  private var isZeroBasis: Bool {
+    cost.hasBasis && CostMoney.parseUnsigned(asset.text("costBasisQuantity")) == 0
+  }
+
   private var curvePoints: [CurvePoint] {
     let raw = cost.points
     guard !raw.isEmpty else { return [] }
@@ -1244,14 +1356,15 @@ struct AssetCostCard: View {
     var out: [CurvePoint] = []
     for (idx, p) in raw.enumerated() {
       let next = idx + 1 < raw.count ? raw[idx + 1] : nil
-      if p.kind == .yield, let next, next.kind == .yield, next.at.prefix(10) == p.at.prefix(10) {
+      guard let date = Clock.parse(p.at) else { continue }
+      if p.kind == .yield, let next, next.kind == .yield,
+         let following = Clock.parse(next.at), CalendarDays.calendar.isDate(date, inSameDayAs: following) {
         continue
       }
       guard let avg = p.averageCost else {
         segment += 1
         continue
       }
-      guard let date = Clock.parse(p.at) else { continue }
       out.append(CurvePoint(
         id: "\(idx)-\(p.id)",
         at: date,
@@ -1262,38 +1375,22 @@ struct AssetCostCard: View {
     return out
   }
 
-  private var historyItems: [HistoryItem] {
+  private var tradeHistoryItems: [HistoryItem] {
     let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
-    let basisAtStr = asset.text("costBasisAt")
-    let basisDate = Clock.parse(basisAtStr)
-    let basisQty = CostMoney.parseUnsigned(asset.text("costBasisQuantity"))
-    let basisAmt = CostMoney.parseUnsigned(asset.text("costBasisAmount"))
-    let hasBasis = basisDate != nil && (basisQty ?? 0) > 0 && basisAmt != nil
-
+    let acceptedIds = Set(cost.points.filter { $0.kind != .basis }.map(\.id))
     var items: [HistoryItem] = []
-    var yieldCount = 0
-    var yieldQty = Decimal.zero
-    var latestYieldDate: Date?
 
     let ordered = entries
-      .filter { !$0.deleted && $0.text("assetId") == asset.id && $0.text("mode") == "delta" && !$0.text("costKind").isEmpty }
+      .filter { !$0.deleted && acceptedIds.contains($0.id) && $0.text("costKind") != "yield" }
       .sorted { ($0.text("at"), $0.id) > ($1.text("at"), $1.id) }
 
     for entry in ordered {
       guard let entryDate = Clock.parse(entry.text("at")) else { continue }
-      if let basisDate, hasBasis, entryDate <= basisDate { continue }
       let kind = entry.text("costKind")
       let pure = TreasuryCostRules.isCostOnlyEntry(entry)
       guard let delta = CostMoney.parseDecimal(entry.text("quantity")) else { continue }
       let q = CostMoney.parseUnsigned(entry.text("costQuantity")) ?? (pure ? 0 : abs(delta))
       guard q > 0 else { continue }
-
-      if kind == "yield", pure, CostMoney.parseUnsigned(entry.text("costAmount")) == 0 {
-        yieldCount += 1
-        yieldQty += q
-        if latestYieldDate == nil || entryDate > latestYieldDate! { latestYieldDate = entryDate }
-        continue
-      }
 
       if kind == "buy", pure || delta > 0, let amt = CostMoney.parseUnsigned(entry.text("costAmount")) {
         let unitAvg = CostMoney.fixed(amt / q, scale: 12)
@@ -1301,70 +1398,148 @@ struct AssetCostCard: View {
         items.append(HistoryItem(
           id: entry.id,
           at: entryDate,
-          title: reason.isEmpty ? (pure ? "自动定投买入" : "手动买入") : reason,
+          title: reason.isEmpty ? (pure ? (entry.text("costSourceId").isEmpty ? "补记买入" : "自动定投买入") : "手动买入") : reason,
           subtitle: "+\(Yuan.quantity(q)) \(symbol) · 单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
           amount: CostMoney.format(amt, currency: cost.currency),
           badge: entry.text("costSourceId").isEmpty ? nil : "自动"
         ))
-      } else if kind == "sell", delta < 0 {
+      } else if kind == "sell", pure || delta < 0 {
         let reason = entry.text("reason")
         items.append(HistoryItem(
           id: entry.id,
           at: entryDate,
           title: reason.isEmpty ? "手动卖出" : reason,
           subtitle: "−\(Yuan.quantity(q)) \(symbol) · 按原均价扣减成本",
-          amount: "卖出",
-          badge: nil
+          amount: CostMoney.parseUnsigned(entry.text("costAmount")).map { CostMoney.format($0, currency: cost.currency) } ?? "缺实收",
+          badge: entry.text("costSourceId").isEmpty ? nil : "自动"
         ))
       }
     }
 
-    if yieldCount > 0 {
-      items.insert(HistoryItem(
-        id: "yield-summary-\(asset.id)",
-        at: latestYieldDate,
-        title: "余币宝零成本收益（共 \(yieldCount) 笔）",
-        subtitle: "+\(Yuan.quantity(yieldQty)) \(symbol) · 按 0 成本摊薄均价",
-        amount: CostMoney.format(0, currency: cost.currency),
-        badge: "自动"
-      ), at: 0)
-    }
-
-    if hasBasis, let basisQty, let basisAmt {
-      let unitAvg = CostMoney.fixed(basisAmt / basisQty, scale: 12)
-      items.append(HistoryItem(
-        id: "basis-\(asset.id)",
-        at: basisDate,
-        title: "初始 / 校准成本基线",
-        subtitle: "\(Yuan.quantity(basisQty)) \(symbol) · 均价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
-        amount: CostMoney.format(basisAmt, currency: cost.currency),
-        badge: "基线"
-      ))
+    if cost.hasBasis,
+       let basisQty = CostMoney.parseUnsigned(asset.text("costBasisQuantity")),
+       let basisAmt = CostMoney.parseUnsigned(asset.text("costBasisAmount")) {
+      let basisDate = Clock.parse(asset.text("costBasisAt"))
+      if basisQty == 0 {
+        items.append(HistoryItem(
+          id: "basis-\(asset.id)",
+          at: basisDate,
+          title: "空仓起算点",
+          subtitle: "从 0 \(symbol) 开始统计（含该时刻及之后买入与收益）",
+          amount: CostMoney.format(0, currency: cost.currency),
+          badge: "基线"
+        ))
+      } else {
+        let unitAvg = CostMoney.fixed(basisAmt / basisQty, scale: 12)
+        items.append(HistoryItem(
+          id: "basis-\(asset.id)",
+          at: basisDate,
+          title: "初始 / 校准成本基线",
+          subtitle: "\(Yuan.quantity(basisQty)) \(symbol) · 均价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
+          amount: CostMoney.format(basisAmt, currency: cost.currency),
+          badge: "基线"
+        ))
+      }
     }
 
     return items
   }
 
+  static func isStablecoinYieldEntry(_ entry: Record, assetId: String) -> Bool {
+    !entry.deleted && entry.text("assetId") == assetId && entry.text("costKind") == "yield" &&
+      !entry.text("costSourceId").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+      TreasuryCostRules.isCostOnlyEntry(entry) &&
+      CostMoney.parseUnsigned(entry.text("costAmount")) == 0 &&
+      (CostMoney.parseUnsigned(entry.text("costQuantity")) ?? 0) > 0 &&
+      Clock.parse(entry.text("at")) != nil
+  }
+
+  private func earnYieldSummary(matchingQuote: Quote?) -> YieldSummary {
+    let stablecoin = TreasuryCostRules.isStablecoin(asset)
+    let acceptedIds: Set<String>? = stablecoin
+      ? nil
+      : Set(cost.points.filter { $0.kind == .yield }.map(\.id))
+    if let acceptedIds, acceptedIds.isEmpty {
+      return YieldSummary(totalCount: 0, totalQuantity: 0, sinceDate: nil, presentValue: nil, days: [])
+    }
+    var totalCount = 0
+    var totalQty = Decimal.zero
+    var sinceDate: Date?
+    var grouped: [String: (date: Date, count: Int, qty: Decimal)] = [:]
+
+    for entry in entries {
+      if let acceptedIds {
+        guard !entry.deleted, acceptedIds.contains(entry.id), entry.text("costKind") == "yield" else { continue }
+      } else {
+        guard Self.isStablecoinYieldEntry(entry, assetId: asset.id) else { continue }
+      }
+      guard let q = CostMoney.parseUnsigned(entry.text("costQuantity")), q > 0,
+            let d = Clock.parse(entry.text("at")) else { continue }
+      totalCount += 1
+      totalQty += q
+      if sinceDate == nil || d < sinceDate! { sinceDate = d }
+      let key = CalendarDays.string(d)
+      if var existing = grouped[key] {
+        existing.count += 1
+        existing.qty += q
+        if d > existing.date { existing.date = d }
+        grouped[key] = existing
+      } else {
+        grouped[key] = (d, 1, q)
+      }
+    }
+
+    let presentValue: Decimal? = {
+      guard totalQty > 0, let q = matchingQuote,
+            let raw = Decimal(string: q.price.trimmingCharacters(in: .whitespacesAndNewlines), locale: Locale(identifier: "en_US_POSIX")),
+            raw >= 0 else { return nil }
+      let unitPrice = CostMoney.fixed(raw, scale: 12)
+      if raw > 0 && unitPrice == 0 { return nil }
+      return CostMoney.fixed(totalQty * unitPrice, scale: 12)
+    }()
+    let days = grouped
+      .map { YieldDayItem(id: $0.key, date: $0.value.date, count: $0.value.count, quantity: $0.value.qty) }
+      .sorted { $0.id > $1.id }
+    return YieldSummary(totalCount: totalCount, totalQuantity: totalQty, sinceDate: sinceDate, presentValue: presentValue, days: days)
+  }
+
   var body: some View {
     let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
+    let stablecoin = TreasuryCostRules.isStablecoin(asset)
     let statusInfo: (text: String, color: Color) = {
       switch cost.status {
-      case .reconciled: return ("已核对", Ink.live)
+      case .reconciled: return ("数量相符", Ink.live)
       case .unreconciled: return ("待核对", Ink.amber)
       case .none: return ("未设置", Ink.text3)
       }
     }()
     let matchingQuote = quote?.currency == cost.currency ? quote : nil
-    let points = curvePoints
-    let history = historyItems
+    let points = stablecoin ? [] : curvePoints
+    let history = stablecoin ? [] : tradeHistoryItems
     let visibleHistory = showAllHistory ? history : Array(history.prefix(6))
+    let earn = earnYieldSummary(matchingQuote: matchingQuote)
+    let visibleYieldDays = showAllYieldDays ? earn.days : Array(earn.days.prefix(5))
 
-    Card {
+    let waitingFirstBuy = isZeroBasis && cost.coveredQuantity == 0 && cost.points.count <= 1
+    let showCoveredPnl = cost.status == .unreconciled && !cost.oversold && cost.coveredQuantity > 0
+    let displayedPnl = showCoveredPnl ? cost.coveredUnrealizedPnl : cost.unrealizedPnl
+    let displayedReturnPct = showCoveredPnl ? cost.coveredUnrealizedReturnPct : cost.unrealizedReturnPct
+
+    if !stablecoin {
+      Card {
       HStack(spacing: 8) {
         Image(systemName: "chart.xyaxis.line").font(.system(size: 14, weight: .medium))
           .foregroundStyle(Ink.text2).frame(width: 18)
         Text("成本与均价（\(cost.currency)）").font(Ink.title).foregroundStyle(Ink.text)
         Spacer(minLength: 8)
+        Button { showGuide = true } label: {
+          Image(systemName: "questionmark.circle")
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(Ink.text2)
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("自动化记均价说明")
         Text(statusInfo.text)
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(statusInfo.color)
@@ -1373,7 +1548,7 @@ struct AssetCostCard: View {
       }
 
       if !cost.hasCost {
-        Text("按标的本币（\(cost.currency)）记录平均成本。设置初始均价与持仓后，手动买入与自动定投将自动更新均价并绘制曲线。")
+        Text("按标的本币（\(cost.currency)）记录平均成本。设置起算基线后，仅统计起算点之后的定投买入与余币宝生息，不会混入历史旧账。")
           .font(.system(size: 13)).foregroundStyle(Ink.text3)
         Button(action: onCalibrate) {
           Text("设置成本基线")
@@ -1384,8 +1559,26 @@ struct AssetCostCard: View {
             .background(Ink.text, in: Capsule())
         }.buttonStyle(.plain)
       } else {
+        if cost.missingSalePrices > 0 {
+          Text("已实现盈亏仅统计有售价的卖出，缺少 \(cost.missingSalePrices) 笔售价。").font(Ink.meta).foregroundStyle(Ink.amber)
+        }
+        if let realized = cost.realizedPnl {
+          Text("已实现盈亏 " + CostMoney.format(realized, currency: cost.currency)).font(Ink.meta)
+        }
         if cost.status == .unreconciled {
-          Text("成本待核对：已记录成本覆盖 \(Yuan.quantity(cost.coveredQuantity)) \(symbol)，实际持仓 \(Yuan.quantity(cost.actualQuantity)) \(symbol)（差 \(CostMoney.formatSignedQty(cost.unreconciledDelta)) \(symbol)）。请核对定投或转入记录后再校准基线，系统不会按零成本摊薄。")
+          let alertText: String = {
+            if !cost.oversold && cost.unreconciledDelta == 0 {
+              return "持仓数量相符，交易所仍有未核对的交易或费用。请等下一次完整核对。"
+            }
+            if cost.oversold {
+              return "成本待核对：已记录卖出数量超过当前持仓，已暂停展示浮盈亏，请核对买卖记录后校准基线。"
+            }
+            let tail = showCoveredPnl
+              ? "下方浮盈亏按已覆盖持仓计算；若为漏记现货买卖或跨钱包变动，请补记或校准基线。"
+              : "请核对定投或转入记录后再校准基线，系统不会按零成本摊薄。"
+            return "成本待核对：已记录成本覆盖 \(CostMoney.plainFixed(cost.coveredQuantity)) \(symbol)，实际持仓 \(CostMoney.plainFixed(cost.actualQuantity)) \(symbol)（差 \(CostMoney.formatSignedQty(cost.unreconciledDelta)) \(symbol)）。\(tail)"
+          }()
+          Text(alertText)
             .font(.system(size: 12.5)).foregroundStyle(Ink.text2)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1395,7 +1588,7 @@ struct AssetCostCard: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           VStack(alignment: .leading, spacing: 2) {
             Text("当前均价（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
-            Text(cost.averageCost.map { CostMoney.format($0, currency: cost.currency, unitPrice: true) } ?? "已清仓")
+            Text(cost.averageCost.map { CostMoney.format($0, currency: cost.currency, unitPrice: true) } ?? (waitingFirstBuy ? "待首笔买入" : "已清仓"))
               .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
               .lineLimit(1).minimumScaleFactor(0.6)
           }
@@ -1408,21 +1601,21 @@ struct AssetCostCard: View {
 
         Hairline()
         HStack(alignment: .top, spacing: 0) {
-          costMetric("累计投入", CostMoney.format(cost.totalCost, currency: cost.currency), Ink.text)
+          costMetric("剩余持仓成本", CostMoney.format(cost.totalCost, currency: cost.currency), Ink.text)
           costMetric(
-            "浮盈亏",
-            CostMoney.format(cost.unrealizedPnl, currency: cost.currency, signed: true),
-            cost.unrealizedPnl.map { $0 >= 0 ? Ink.live : Ink.danger } ?? Ink.text3
+            showCoveredPnl ? "已覆盖浮盈亏" : "浮盈亏",
+            CostMoney.format(displayedPnl, currency: cost.currency, signed: true),
+            displayedPnl.map { $0 >= 0 ? Ink.live : Ink.danger } ?? Ink.text3
           )
           costMetric(
-            "收益率",
-            CostMoney.formatPct(cost.unrealizedReturnPct),
-            cost.unrealizedReturnPct.map { $0 >= 0 ? Ink.live : Ink.danger } ?? Ink.text3
+            showCoveredPnl ? "已覆盖收益率" : "收益率",
+            CostMoney.formatPct(displayedReturnPct),
+            displayedReturnPct.map { $0 >= 0 ? Ink.live : Ink.danger } ?? Ink.text3
           )
         }
 
         Hairline()
-        if cost.points.count >= 2 && !points.isEmpty {
+        if points.count >= 2 {
           let segmentCounts = Dictionary(grouping: points, by: \.segment).mapValues(\.count)
           VStack(alignment: .leading, spacing: 6) {
             Text("当前均价曲线（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
@@ -1439,12 +1632,13 @@ struct AssetCostCard: View {
             .frame(height: 136)
           }
         } else {
-          Text(cost.averageCost.map { "已记录起点均价 \(CostMoney.format($0, currency: cost.currency, unitPrice: true))，下一笔买入或定投后自动生成均价曲线。" } ?? "当前已清仓；下次买入或设置基线后重新开始记录均价曲线。")
+          Text(cost.averageCost.map { "已记录当前均价 \(CostMoney.format($0, currency: cost.currency, unitPrice: true))，下一笔买入、定投或生息后自动生成均价曲线。" } ?? (waitingFirstBuy ? "已设空仓起算点；首笔定投或买入入账后自动计算均价与曲线。" : "当前已清仓；下次买入或设置基线后重新开始记录均价曲线。"))
             .font(.system(size: 12.5)).foregroundStyle(Ink.text3)
         }
 
         if !history.isEmpty {
           Hairline()
+          Text("定投 / 买卖记录").font(Ink.micro).foregroundStyle(Ink.text3)
           VStack(spacing: 0) {
             ForEach(Array(visibleHistory.enumerated()), id: \.element.id) { idx, item in
               if idx > 0 { Hairline() }
@@ -1460,7 +1654,7 @@ struct AssetCostCard: View {
                         .background(Ink.raised, in: Capsule())
                     }
                   }
-                  let dateStr = item.at.map { $0.formatted(.dateTime.month().day()) + " · " } ?? ""
+                  let dateStr = item.at.map { formatDate($0, includeTime: true) + " · " } ?? ""
                   Text(dateStr + item.subtitle)
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(1)
                 }
@@ -1472,7 +1666,7 @@ struct AssetCostCard: View {
             }
             if history.count > 6 {
               Hairline()
-              Button(showAllHistory ? "收起明细" : "查看全部成本明细（共 \(history.count) 条）") {
+              Button(showAllHistory ? "收起记录" : "查看全部定投 / 买卖记录（共 \(history.count) 条）") {
                 showAllHistory.toggle()
               }
               .font(Ink.meta).foregroundStyle(Ink.text2)
@@ -1483,9 +1677,73 @@ struct AssetCostCard: View {
         }
 
         Button(action: onCalibrate) {
-          Label("校准成本基线", systemImage: "slider.horizontal.3")
+          Label(cost.hasBasis ? "校准成本基线" : "设置成本基线", systemImage: "slider.horizontal.3")
             .font(Ink.meta).foregroundStyle(Ink.text2)
         }.buttonStyle(.plain).padding(.top, 2)
+      }
+      }
+      .sheet(isPresented: $showGuide) { CostAutomationGuideSheet() }
+    }
+
+    if earn.totalCount > 0 {
+      Card {
+        HStack(spacing: 8) {
+          Image(systemName: "sparkles").font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Ink.live).frame(width: 18)
+          Text("余币宝利息（\(symbol)）").font(Ink.title).foregroundStyle(Ink.text)
+          Spacer(minLength: 8)
+          Text("共 \(earn.totalCount) 笔")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Ink.text2)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Ink.raised, in: Capsule())
+        }
+
+        HStack(alignment: .top, spacing: 0) {
+          costMetric(stablecoin ? "累计余币宝生息" : "起算后累计生息", "+\(CostMoney.plainFixed(earn.totalQuantity, scale: 12)) \(symbol)", Ink.live)
+          costMetric("按现价折合", earn.presentValue.map { CostMoney.format($0, currency: cost.currency) } ?? "—", Ink.text)
+        }
+
+        if let since = earn.sinceDate {
+          Text(stablecoin
+            ? "\(formatDate(since, includeTime: false)) 起按日汇总展示 OKX 余币宝利息收益（稳定币不计持仓均价）。"
+            : "\(formatDate(since, includeTime: false)) 起按 0 成本摊薄上方持仓均价，下方按日汇总展示。")
+            .font(.system(size: 12)).foregroundStyle(Ink.text3)
+        }
+
+        Hairline()
+        VStack(spacing: 0) {
+          ForEach(Array(visibleYieldDays.enumerated()), id: \.element.id) { idx, day in
+            if idx > 0 { Hairline() }
+            HStack(spacing: 8) {
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                  Text(formatDate(day.date, includeTime: false)).font(Ink.row).foregroundStyle(Ink.text)
+                  Text("\(day.count) 笔")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Ink.text3)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Ink.raised, in: Capsule())
+                }
+                Text(stablecoin ? "OKX 余币宝按日汇总" : "余币宝按日汇总 · 0 成本摊薄")
+                  .font(.system(size: 12)).foregroundStyle(Ink.text3)
+              }
+              Spacer()
+              Text("+\(CostMoney.plainFixed(day.quantity, scale: 12))")
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .monospacedDigit().foregroundStyle(Ink.live)
+            }.padding(.vertical, 8)
+          }
+          if earn.days.count > 5 {
+            Hairline()
+            Button(showAllYieldDays ? "收起按日明细" : "查看全部 \(earn.days.count) 天余币宝收益") {
+              showAllYieldDays.toggle()
+            }
+            .font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+          }
+        }
       }
     }
   }
@@ -1499,12 +1757,62 @@ struct AssetCostCard: View {
   }
 }
 
-/// Set, calibrate, or clear an asset's original-currency cost basis.
+private struct CostAutomationGuideSheet: View {
+  @Environment(\.dismiss) private var dismiss
+
+  private let sections: [(title: String, items: [String])] = [
+    ("哪些会自动更新均价", [
+      "设好起算基线后，连接器会自动拉取 OKX 自动定投买入与 OKX 余币宝每小时生息（空仓起算包含该时刻及之后的记录，现有持仓起算仅统计该时刻之后的记录，不会混入历史旧账）。",
+      "余币宝生息按 0 成本计入持仓、摊薄均价，并在独立的「余币宝利息」区域按日汇总展示。",
+      "稳定币（USDT、USDC 等）不统计持仓均价与浮盈亏，仅支持按日自动汇总 OKX 余币宝利息收益。",
+    ]),
+    ("哪些必须手动记录（否则会提示「待核对」）", [
+      "Mac 可选现货成交追踪。只统计已记录的成交，第三币手续费和超出回查窗口的记录需要核对。",
+      "同一标的跨钱包计算总均价。余额已经同步时，补记买卖请勾选「只补成本」，以免重复改变持仓。",
+      "美股、港股与手动资产加减仓：请使用「增减变动」并填写成交单价，不要直接用「覆盖当前数量」改股数，否则系统无法得知成交成本。",
+    ]),
+    ("关于 OKX 余币宝微小尾差", [
+      "OKX 余币宝明细接口仅保留 8 位小数，而余额内部按更高精度复利滚存，约每 6 小时可能比明细累计多 0.00000001。",
+      "出现这种极小差额时，状态会如实标记「待核对」并列出真实差额，但面板仍会继续展示已覆盖持仓的均价、浮盈亏与收益率，不影响日常查看。",
+    ]),
+  ]
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          ForEach(sections, id: \.title) { sec in
+            VStack(alignment: .leading, spacing: 6) {
+              Text(sec.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text)
+              ForEach(sec.items, id: \.self) { item in
+                Text("• " + item).font(.system(size: 13)).foregroundStyle(Ink.text2).fixedSize(horizontal: false, vertical: true)
+              }
+            }
+          }
+        }.padding(18)
+      }
+      .background(Ink.card)
+      .navigationTitle("均价统计与手动记录说明").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("知道了") { dismiss() } }
+      }
+    }.studioSheet().presentationDetents([.medium, .large])
+  }
+}
+
+/// Set, calibrate, or clear an asset's original-currency cost basis (holding snapshot or zero-position start).
 struct CostBasisSheet: View {
+  enum BasisMode: String, CaseIterable, Identifiable {
+    case holding, zero
+    var id: String { rawValue }
+    var title: String { self == .holding ? "从现有持仓开始" : "从空仓开始" }
+  }
+
   @Environment(Studio.self) private var studio
   @Environment(\.dismiss) private var dismiss
   let assetId: String
   @State private var baseAsset: Record?
+  @State private var mode: BasisMode = .holding
   @State private var unitPrice = ""
   @State private var quantity = ""
   @State private var at = Date()
@@ -1521,18 +1829,21 @@ struct CostBasisSheet: View {
   private var priceTrim: String { unitPrice.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var hasExisting: Bool { !(baseAsset?.text("costBasisAt").isEmpty ?? true) }
   private var unchangedCost: Bool {
-    guard hasExisting, !initialAmount.isEmpty,
+    guard mode == .holding, hasExisting, !initialAmount.isEmpty,
           let q = CostMoney.parseUnsigned(qtyTrim),
-          let iq = CostMoney.parseUnsigned(initialQty)
+          let iq = CostMoney.parseUnsigned(initialQty), iq > 0
     else { return false }
     return q == iq && priceTrim == initialUnitPrice
   }
   private var totalAmountStr: String? {
-    unchangedCost ? initialAmount : CostMoney.multiply(qtyTrim, priceTrim)
+    if mode == .zero { return "0" }
+    return unchangedCost ? initialAmount : CostMoney.multiply(qtyTrim, priceTrim)
   }
   private var valid: Bool {
-    guard baseAsset != nil, let q = CostMoney.parseUnsigned(qtyTrim), q > 0 else { return false }
-    return CostMoney.parseUnsigned(priceTrim) != nil && totalAmountStr != nil && !saving
+    guard baseAsset != nil, !saving else { return false }
+    if mode == .zero { return true }
+    guard let q = CostMoney.parseUnsigned(qtyTrim), q > 0 else { return false }
+    return CostMoney.parseUnsigned(priceTrim) != nil && totalAmountStr != nil
   }
 
   var body: some View {
@@ -1545,40 +1856,60 @@ struct CostBasisSheet: View {
     NavigationStack {
       Form {
         Section {
-          TextField("当前平均成本（\(currency)）", text: $unitPrice)
-            .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
-            .keyboardType(.decimalPad).focused($focused)
-          if let totalStr = totalAmountStr, let totalDec = CostMoney.parseUnsigned(totalStr) {
-            Text("折算总投入：" + CostMoney.format(totalDec, currency: currency))
-              .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text3)
-          }
-        } header: {
-          Text((asset?.title ?? "标的") + " · 平均成本（\(currency)）")
+          Picker("起算方式", selection: $mode) {
+            ForEach(BasisMode.allCases) { item in
+              Text(item.title).tag(item)
+            }
+          }.pickerStyle(.segmented)
         }.listRowBackground(Ink.raised)
 
-        Section {
-          HStack {
-            TextField("基准持仓数量（\(symbol)）", text: $quantity)
-              .keyboardType(.decimalPad).monospacedDigit()
-            if actualQuantity > 0 {
-              Button("当前持仓") {
-                let now = Date()
-                quantity = CostMoney.plainFixed(actualQuantity, scale: 12)
-                at = now
-                exactAtIso = CostMoney.isoString(now)
-                atTouched = false
-              }
-              .font(.system(size: 12.5, weight: .medium))
-              .foregroundStyle(Ink.text2)
+        if mode == .holding {
+          Section {
+            TextField("当前平均成本（\(currency)）", text: $unitPrice)
+              .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
+              .keyboardType(.decimalPad).focused($focused)
+            if let totalStr = totalAmountStr, let totalDec = CostMoney.parseUnsigned(totalStr) {
+              Text("折算总成本：" + CostMoney.format(totalDec, currency: currency))
+                .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text3)
             }
-          }
-          DatePicker("基准时间", selection: Binding(
-            get: { at },
-            set: { newDate in at = newDate; atTouched = true }
-          ))
-        } footer: {
-          Text("仅统计基准时间之后的买入、定投与零成本收益，均价严格按 \(currency) 计算。")
-        }.listRowBackground(Ink.raised)
+          } header: {
+            Text((asset?.title ?? "标的") + " · 平均成本（\(currency)）")
+          }.listRowBackground(Ink.raised)
+
+          Section {
+            HStack {
+              TextField("基准持仓数量（\(symbol)）", text: $quantity)
+                .keyboardType(.decimalPad).monospacedDigit()
+              if actualQuantity > 0 {
+                Button("当前持仓") {
+                  quantity = CostMoney.plainFixed(actualQuantity, scale: 12)
+                  if !atTouched {
+                    let now = Date()
+                    at = now
+                    exactAtIso = CostMoney.isoString(now)
+                  }
+                }
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Ink.text2)
+              }
+            }
+            DatePicker("基准时间", selection: Binding(
+              get: { at },
+              set: { newDate in at = newDate; atTouched = true }
+            ), in: ...Date())
+          } footer: {
+            Text("请确认数量、均价与时间属于同一次核对，仅统计该时刻之后的买入、定投与零成本收益。")
+          }.listRowBackground(Ink.raised)
+        } else {
+          Section {
+            DatePicker("起算时间", selection: Binding(
+              get: { at },
+              set: { newDate in at = newDate; atTouched = true }
+            ), in: ...Date())
+          } footer: {
+            Text("从 0 \(symbol) 开始记录，无需手算均价。包含起算时刻及之后的定投、买入与余币宝收益，之前旧账全部忽略。")
+          }.listRowBackground(Ink.raised)
+        }
 
         if hasExisting, let frozen = baseAsset {
           Section {
@@ -1611,9 +1942,17 @@ struct CostBasisSheet: View {
             guard let frozen = baseAsset, let totalStr = totalAmountStr else { return }
             saving = true
             var data = frozen.data
-            data["costBasisAt"] = .string(atTouched ? CostMoney.isoString(at) : exactAtIso)
-            data["costBasisQuantity"] = .string(qtyTrim)
-            data["costBasisAmount"] = .string(totalStr)
+            let resolvedIso: String = {
+              if mode == .zero {
+                let cal = Calendar.current
+                let floored = cal.date(from: cal.dateComponents([.year, .month, .day, .hour, .minute], from: at)) ?? at
+                return CostMoney.isoString(floored)
+              }
+              return atTouched ? CostMoney.isoString(at) : exactAtIso
+            }()
+            data["costBasisAt"] = .string(resolvedIso)
+            data["costBasisQuantity"] = .string(mode == .zero ? "0" : qtyTrim)
+            data["costBasisAmount"] = .string(mode == .zero ? "0" : totalStr)
             Task {
               if await studio.save("asset", data, id: frozen.id, editBase: frozen) != nil { dismiss() }
               saving = false
@@ -1628,12 +1967,18 @@ struct CostBasisSheet: View {
         if !current.text("costBasisAt").isEmpty {
           let qStr = current.text("costBasisQuantity")
           let aStr = current.text("costBasisAmount")
-          let uStr = CostMoney.divide(aStr, qStr)
-          initialQty = qStr
-          initialAmount = aStr
-          initialUnitPrice = uStr
-          quantity = qStr
-          unitPrice = uStr
+          let isZero = CostMoney.parseUnsigned(qStr) == 0
+          mode = isZero ? .zero : .holding
+          if !isZero {
+            let uStr = CostMoney.divide(aStr, qStr)
+            initialQty = qStr
+            initialAmount = aStr
+            initialUnitPrice = uStr
+            quantity = qStr
+            unitPrice = uStr
+          } else if actualQuantity > 0 {
+            quantity = CostMoney.plainFixed(actualQuantity, scale: 12)
+          }
           exactAtIso = current.text("costBasisAt")
           at = Clock.parse(exactAtIso) ?? Date()
         } else {
@@ -1644,7 +1989,7 @@ struct CostBasisSheet: View {
           at = now
           exactAtIso = CostMoney.isoString(now)
         }
-        focused = true
+        if mode == .holding { focused = true }
       }
   }
 }
@@ -1670,7 +2015,11 @@ struct AssetEditSheet: View {
       Form {
         Section {
           TextField("名称", text: $name)
-          TextField("代码", text: $symbol)
+          let locked = !asset.text("quoteId").isEmpty || !asset.text("costBasisAt").isEmpty ||
+            studio.all("walletEntry").contains { $0.text("assetId") == asset.id } ||
+            studio.all("assetPrice").contains { $0.text("assetId") == asset.id }
+          TextField("代码", text: $symbol).disabled(locked)
+          if locked { Text("已有行情、成本或流水。更改代码请新建标的，以保留原账。").font(Ink.meta) }
           TextField("备用价格（人民币，可选）", text: $manualPrice)
             .keyboardType(.decimalPad)
           if !priceValid {
@@ -1720,5 +2069,526 @@ struct AssetEditSheet: View {
         symbol = asset.text("symbol")
         manualPrice = asset.text("manualPrice")
       }
+  }
+}
+
+
+private struct TreasuryConnectionsCard: View {
+  @Environment(Studio.self) private var studio
+  @Environment(\.scenePhase) private var scenePhase
+  let isEmptyWorkspace: Bool
+  let onCreateManualWallet: () -> Void
+
+  private struct PauseIntent: Equatable {
+    let targetPaused: Bool
+    let fromVersion: Int
+  }
+
+  @State private var expanded = false
+  @State private var autoExpanded = false
+  @State private var revokeTarget: TreasuryConnectionItem?
+  @State private var busyWalletId: String?
+  @State private var feedback: [String: (isError: Bool, text: String)] = [:]
+  @State private var pauseIntents: [String: PauseIntent] = [:]
+
+  private func localStamp(_ value: String?) -> String {
+    guard let value, !value.isEmpty, let date = Clock.parse(value) else { return "暂无记录" }
+    return date.formatted(date: .numeric, time: .shortened)
+  }
+
+  private func providerLabel(_ raw: String) -> String {
+    switch raw.lowercased() {
+    case "okx": "欧易 OKX"
+    case "binance": "币安 Binance"
+    default: raw.uppercased()
+    }
+  }
+
+  private func stateDescriptor(_ state: String) -> (label: String, color: Color, hint: String?) {
+    switch state {
+    case "ok": ("最近检查正常", Ink.live, nil)
+    case "stale": ("更新已滞后", Ink.amber, "采集 Mac 可能离线或已退出，离线失败可能无法上报。")
+    case "legacy": ("旧连接", Ink.text3, "旧采集路径不支持新版定时控制与远端撤销；建议回 Mac 客户端重新预览接入。")
+    case "review": ("待复核", Ink.amber, "余额大幅变化、绑定或成本需复核，请回到采集 Mac 重新预览确认。")
+    case "exchange_auth": ("密钥权限异常", Ink.danger, "请检查交易所只读权限或更换只读密钥后重新预览。")
+    case "unavailable": ("最近检查未完成", Ink.amber, "网络或交易所暂时不可用，可稍后自动或手动重试。")
+    case "device_revoked": ("采集设备已取消配对", Ink.danger, "原采集设备配对已失效，请重新配对 Mac 后再次接入。")
+    case "disconnected": ("授权已撤销", Ink.text3, "服务端采集授权已撤销（钱包与历史保留）；如需恢复请回 Mac 客户端重新接入。")
+    case "paused": ("已暂停接收", Ink.text3, "服务端已停止接收自动同步，历史不变；随时可恢复接收。")
+    case "local_paused": ("仅采集端暂停", Ink.amber, "仅采集 Mac 暂停了定时检查，服务端仍允许接收。")
+    case "resuming": ("正在恢复", Ink.text2, "采集 Mac 已恢复定时检查，正在等待下一次核对。")
+    default: (state, Ink.text3, nil)
+    }
+  }
+
+  private func formatScope(_ raw: String) -> (label: String, warn: Bool) {
+    if raw == "partial" { return ("部分来源未覆盖", true) }
+    let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
+    let kind = parts.first ?? raw
+    let sym = parts.count > 1 ? parts[1] : ""
+    let label: String
+    switch kind {
+    case "cost": label = sym.isEmpty ? "定投与生息" : "定投与生息 \(sym)"
+    case "earn": label = sym.isEmpty ? "稳定币利息" : "稳定币利息 \(sym)"
+    case "spot": label = sym.isEmpty ? "现货（已有配置）" : "现货 \(sym)"
+    case "filtered": label = sym.isEmpty ? "过滤未更新" : "过滤未更新 \(sym)"
+    default: label = raw
+    }
+    return (label, kind == "filtered" || kind == "partial")
+  }
+
+  private var loadedPayload: TreasuryConnectionsPayload? {
+    if case .loaded(let payload) = studio.treasuryConnections { return payload }
+    return nil
+  }
+
+  private var attentionCount: Int {
+    guard let list = loadedPayload?.connections else { return 0 }
+    return list.filter { $0.state != "ok" || $0.paused || !$0.pending.isEmpty || $0.gapAt != nil }.count
+  }
+
+  private var pendingWalletKey: String {
+    studio.pending
+      .filter { $0.entityType == "wallet" }
+      .map { "\($0.entityId):\($0.state)" }
+      .joined(separator: "|")
+  }
+
+  private var showBody: Bool {
+    if case .failed = studio.treasuryConnections { return true }
+    return expanded || isEmptyWorkspace
+  }
+
+  var body: some View {
+    Card(icon: "link", title: "交易所连接", meta: headerMeta) {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          Button {
+            withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+          } label: {
+            HStack(spacing: 5) {
+              Image(systemName: showBody ? "chevron.down" : "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+              if let payload = loadedPayload {
+                Text("工作区 \(payload.workspaceId) · \(payload.deviceName)")
+                  .font(.system(size: 11.5, design: .monospaced))
+                  .lineLimit(1)
+              } else if case .local = studio.treasuryConnections {
+                Text("仅本机模式").font(.system(size: 12))
+              } else {
+                Text("查看连接状态").font(.system(size: 12))
+              }
+            }
+            .foregroundStyle(Ink.text2)
+          }
+          .buttonStyle(.plain)
+
+          Spacer()
+
+          Button {
+            Task {
+              feedback.removeAll()
+              await studio.refreshTreasuryConnections()
+            }
+          } label: {
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 12))
+              .foregroundStyle(Ink.text2)
+          }
+          .buttonStyle(.plain)
+          .disabled(studio.treasuryConnectionsLoading)
+          .accessibilityLabel("刷新交易所连接")
+        }
+
+        if showBody {
+          Hairline()
+          switch studio.treasuryConnections {
+          case .idle:
+            Text("正在读取交易所连接状态…").font(Ink.meta).foregroundStyle(Ink.text3)
+
+          case .local:
+            Text("当前为仅本机模式，手工记账照常可用。如需接入欧易或币安，请先配对同步服务，再在已配对的新版 Mac 客户端「国库 → 连接交易所」连接只读密钥；手机端不接收密钥。")
+              .font(.system(size: 12)).foregroundStyle(Ink.text3)
+
+          case .failed(_, let message):
+            VStack(alignment: .leading, spacing: 8) {
+              Text(message).font(.system(size: 12)).foregroundStyle(Ink.danger)
+              Button("重新获取") {
+                Task {
+                  feedback.removeAll()
+                  await studio.refreshTreasuryConnections()
+                }
+              }
+              .font(.system(size: 12, weight: .medium))
+              .buttonStyle(.bordered)
+            }
+
+          case .loaded(let payload):
+            Text("请在新版 Mac 客户端「国库 → 连接交易所」连接欧易或币安只读密钥，手机端不接收密钥。以下状态按本地时间显示，最近成功不代表当前在线。")
+              .font(.system(size: 11.5)).foregroundStyle(Ink.text3)
+
+            if payload.connections.isEmpty {
+              if isEmptyWorkspace {
+                VStack(alignment: .leading, spacing: 8) {
+                  Text("还没有钱包：可前往已配对的 Mac 客户端接入交易所自动核对，或先新建手工钱包自由记账。")
+                    .font(.system(size: 12)).foregroundStyle(Ink.text2)
+                  Button {
+                    onCreateManualWallet()
+                  } label: {
+                    Label("新建手工钱包", systemImage: "plus")
+                      .font(.system(size: 12.5, weight: .medium))
+                  }
+                  .buttonStyle(.bordered)
+                }
+              } else {
+                Text("当前工作区尚未接入交易所；现有手工钱包照常记账。")
+                  .font(.system(size: 12)).foregroundStyle(Ink.text3)
+              }
+            } else {
+              ForEach(Array(payload.connections.enumerated()), id: \.element.id) { index, conn in
+                if index > 0 { Hairline() }
+                connectionRow(conn)
+              }
+            }
+          }
+        }
+      }
+    }
+    .task(id: studio.revision("wallet")) {
+      await studio.refreshTreasuryConnections()
+    }
+    .task {
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(60))
+        if scenePhase == .active {
+          clearStaleFeedback()
+          await studio.refreshTreasuryConnections()
+        }
+      }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active {
+        Task {
+          clearStaleFeedback()
+          await studio.refreshTreasuryConnections()
+        }
+      }
+    }
+    .onChange(of: loadedPayload) { _, payload in
+      guard let target = revokeTarget else { return }
+      let latest = payload?.connections.first { $0.walletId == target.walletId }
+      if latest == nil
+        || latest?.state == "disconnected"
+        || latest?.version != target.version
+        || latest?.deviceName != target.deviceName
+        || latest?.suffix != target.suffix
+      {
+        revokeTarget = nil
+        feedback[target.walletId] = (
+          true,
+          "账户连接状态已更新（设备或版本变化），已关闭旧确认框，请核对最新状态后重新操作。"
+        )
+      }
+    }
+    .onChange(of: attentionCount) { _, count in
+      if !autoExpanded && count > 0 {
+        expanded = true
+        autoExpanded = true
+      }
+    }
+    .onChange(of: pendingWalletKey) { oldKey, _ in
+      reconcilePauseIntents(previousPendingKey: oldKey)
+    }
+    .onChange(of: studio.syncState) { _, _ in
+      reconcilePauseIntents(previousPendingKey: pendingWalletKey)
+    }
+    .confirmationDialog(
+      revokeTarget.map { "撤销「\($0.name)」的服务端采集授权？" } ?? "撤销采集授权",
+      isPresented: Binding(get: { revokeTarget != nil }, set: { if !$0 { revokeTarget = nil } }),
+      titleVisibility: .visible
+    ) {
+      if let target = revokeTarget {
+        Button("确认撤销服务端授权", role: .destructive) {
+          Task { await runDisconnect(target) }
+        }
+      }
+      Button("取消", role: .cancel) {}
+    } message: {
+      if let target = revokeTarget {
+        let device = (target.deviceName ?? "未记录设备") + (target.suffix.map { " · 尾号 \($0)" } ?? "")
+        Text("目标设备：\(device)（v\(target.version)）。撤销后该设备将停止写入，但保留钱包、来源绑定与全部历史记录。注意：删除 Mac 本机钥匙串配置、撤销服务端授权、到交易所作废密钥是三个不同操作。")
+      } else {
+        Text("撤销后该设备将停止写入，但保留钱包、来源绑定与全部历史记录。")
+      }
+    }
+  }
+
+  private var headerMeta: String? {
+    switch studio.treasuryConnections {
+    case .loaded(let payload):
+      if attentionCount > 0 { return "\(payload.connections.count) 个 · \(attentionCount) 待关注" }
+      return "\(payload.connections.count) 个已连"
+    case .failed:
+      return "状态暂不可读"
+    case .local:
+      return "仅本机"
+    case .idle:
+      return nil
+    }
+  }
+
+  @ViewBuilder
+  private func connectionRow(_ conn: TreasuryConnectionItem) -> some View {
+    let desc = stateDescriptor(conn.state)
+    let pendingOp = studio.pending.first { $0.entityType == "wallet" && $0.entityId == conn.walletId }
+    let waitingSync = pendingOp?.state == "queued" || pendingOp?.state == "sending"
+    let hasPendingError = pendingOp?.state == "error" || pendingOp?.state == "conflict"
+    let isBusy = busyWalletId == conn.walletId
+
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text(conn.name)
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(Ink.text)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer()
+        Text(desc.label)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(desc.color)
+      }
+
+      HStack(spacing: 6) {
+        Text(providerLabel(conn.provider) + (conn.suffix.map { " · 尾号 \($0)" } ?? ""))
+        Text("·")
+        Text((conn.deviceName ?? "未记录设备") + (conn.thisDevice ? "（本机）" : ""))
+        if let mins = conn.intervalMinutes {
+          Text("· 每 \(mins) 分钟")
+        }
+      }
+      .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
+
+      if conn.paused && conn.state != "paused" {
+        Text("已暂停接收").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.amber)
+      }
+      if waitingSync {
+        Text("等待同步生效…").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.amber)
+      }
+
+      let scopes = ["余额核对"] + conn.scope.map { formatScope($0).label }
+      Text("范围：" + scopes.joined(separator: " · "))
+        .font(.system(size: 11.5)).foregroundStyle(Ink.text2)
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text("最近成功 \(localStamp(conn.lastSuccessAt)) · 最近尝试 \(localStamp(conn.lastAttemptAt))")
+        Text(
+          "余额采集 \(localStamp(conn.observedAt))"
+            + (conn.nextCheckAt.map { " · 预计下次 \(localStamp($0))" } ?? "")
+        )
+      }
+      .font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.text3)
+
+      if let hint = desc.hint {
+        Text(hint).font(.system(size: 11.5)).foregroundStyle(Ink.text3)
+      }
+
+      if conn.paused && conn.state == "disconnected" {
+        Text("当前既已暂停接收又已撤销授权；重新接入前请先点击「恢复接收」解除停收。")
+          .font(.system(size: 11.5)).foregroundStyle(Ink.amber)
+      }
+
+      if !conn.pending.isEmpty {
+        Text("待复核币种：" + conn.pending.joined(separator: "、"))
+          .font(.system(size: 11.5)).foregroundStyle(Ink.amber)
+      }
+
+      if let gapAt = conn.gapAt, !gapAt.isEmpty {
+        Text("自 \(localStamp(gapAt)) 起可能缺少利息记录")
+          .font(.system(size: 11.5)).foregroundStyle(Ink.amber)
+      }
+
+      if hasPendingError, let op = pendingOp {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(Studio.treasuryErrorMessage(op.error, fallback: "停收设置存在同步冲突，请核对或采用服务器版本。"))
+            .font(.system(size: 11.5)).foregroundStyle(Ink.danger)
+          if op.state == "conflict" {
+            Button("采用服务器版本") {
+              Task { await adoptServerVersion(conn: conn, op: op) }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .buttonStyle(.bordered)
+            .disabled(isBusy)
+          }
+        }
+      }
+
+      if let note = feedback[conn.walletId] {
+        Text(note.text)
+          .font(.system(size: 11.5))
+          .foregroundStyle(note.isError ? Ink.danger : Ink.live)
+      }
+
+      HStack(spacing: 10) {
+        Button(waitingSync ? "等待同步…" : conn.paused ? "恢复接收" : "暂停接收") {
+          Task { await runTogglePause(conn) }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .buttonStyle(.bordered)
+        .disabled(waitingSync || isBusy)
+
+        if conn.state != "disconnected" {
+          Button(isBusy ? "撤销中…" : "撤销授权", role: .destructive) {
+            revokeTarget = conn
+          }
+          .font(.system(size: 12))
+          .buttonStyle(.bordered)
+          .disabled(isBusy)
+        }
+      }
+      .padding(.top, 2)
+    }
+    .padding(.vertical, 4)
+  }
+
+  private func runTogglePause(_ conn: TreasuryConnectionItem) async {
+    feedback[conn.walletId] = (false, "等待同步生效…")
+    let targetPaused = !conn.paused
+    switch await studio.toggleTreasuryWalletPause(walletId: conn.walletId, paused: targetPaused) {
+    case .failed(let err):
+      pauseIntents.removeValue(forKey: conn.walletId)
+      feedback[conn.walletId] = (true, err)
+    case .alreadyMatches:
+      pauseIntents.removeValue(forKey: conn.walletId)
+      verifyPauseOutcome(
+        walletId: conn.walletId,
+        targetPaused: targetPaused,
+        fromVersion: conn.version,
+        serverState: studio.treasuryConnections
+      )
+    case .queued:
+      pauseIntents[conn.walletId] = PauseIntent(targetPaused: targetPaused, fromVersion: conn.version)
+      if [.offline, .unreachable, .unauthorized].contains(studio.syncState) {
+        feedback[conn.walletId] = (true, "当前离线或无法连接同步服务，修改暂存本机，尚未同步到服务器。")
+      }
+    }
+  }
+
+  private func adoptServerVersion(conn: TreasuryConnectionItem, op: PendingOperation) async {
+    busyWalletId = conn.walletId
+    defer { busyWalletId = nil }
+    pauseIntents.removeValue(forKey: conn.walletId)
+    await studio.resolve(op, keep: false)
+    await studio.sync()
+    let latest = await studio.refreshTreasuryConnections()
+    if case .loaded(let payload) = latest,
+      let refreshed = payload.connections.first(where: { $0.walletId == conn.walletId })
+    {
+      feedback[conn.walletId] = (
+        false,
+        refreshed.paused
+          ? "已采用服务器版本：当前为已暂停接收。"
+          : "已采用服务器版本：当前仍在正常接收（未停收）。"
+      )
+    } else {
+      feedback[conn.walletId] = (true, "已放弃冲突修改，但重新读取服务器状态失败，请稍后刷新核对。")
+    }
+  }
+
+  private func clearStaleFeedback() {
+    for key in Array(feedback.keys) where pauseIntents[key] == nil && busyWalletId != key {
+      feedback.removeValue(forKey: key)
+    }
+  }
+
+  private func reconcilePauseIntents(previousPendingKey: String) {
+    let walletOps = Dictionary(
+      studio.pending
+        .filter { $0.entityType == "wallet" }
+        .map { ($0.entityId, $0) },
+      uniquingKeysWith: { _, latest in latest }
+    )
+    // If a conflicted/errored wallet op was cleared outside this card (e.g., Settings), clear stale error feedback & refresh.
+    let prevTokens = Set(previousPendingKey.split(separator: "|").map(String.init))
+    for token in prevTokens {
+      let parts = token.split(separator: ":").map(String.init)
+      guard parts.count == 2, ["error", "conflict"].contains(parts[1]) else { continue }
+      let walletId = parts[0]
+      if walletOps[walletId] == nil && pauseIntents[walletId] == nil {
+        feedback.removeValue(forKey: walletId)
+        Task { await studio.refreshTreasuryConnections() }
+      }
+    }
+
+    for (walletId, intent) in pauseIntents {
+      if let op = walletOps[walletId] {
+        if op.state == "error" || op.state == "conflict" {
+          pauseIntents.removeValue(forKey: walletId)
+          feedback[walletId] = (
+            true,
+            Studio.treasuryErrorMessage(op.error, fallback: "停收设置同步冲突或被拒绝，请先处理冲突。")
+          )
+        } else if [.offline, .unreachable, .unauthorized].contains(studio.syncState) {
+          feedback[walletId] = (true, "当前离线或无法连接同步服务，修改暂存本机，尚未同步到服务器。")
+        }
+        continue
+      }
+      // Outbox operation disappeared: verify against fresh server payload before claiming success.
+      pauseIntents.removeValue(forKey: walletId)
+      Task {
+        let latest = await studio.refreshTreasuryConnections()
+        verifyPauseOutcome(
+          walletId: walletId,
+          targetPaused: intent.targetPaused,
+          fromVersion: intent.fromVersion,
+          serverState: latest
+        )
+      }
+    }
+  }
+
+  private func verifyPauseOutcome(
+    walletId: String,
+    targetPaused: Bool,
+    fromVersion: Int,
+    serverState: TreasuryConnectionsLoadState
+  ) {
+    if let op = studio.pending.first(where: { $0.entityType == "wallet" && $0.entityId == walletId }) {
+      if op.state == "error" || op.state == "conflict" {
+        feedback[walletId] = (true, Studio.treasuryErrorMessage(op.error, fallback: "停收设置同步冲突或被拒绝，请先处理冲突。"))
+      } else {
+        feedback[walletId] = (true, "修改仍在等待同步，尚未确认生效。")
+      }
+      return
+    }
+    if [.offline, .unreachable, .unauthorized, .local, .upgradeRequired].contains(studio.syncState) {
+      feedback[walletId] = (true, "当前未连上同步服务，无法确认服务器停收状态。")
+      return
+    }
+    guard case .loaded(let payload) = serverState else {
+      feedback[walletId] = (true, "未能重新读取服务器状态，无法确认停收设置是否生效。")
+      return
+    }
+    guard let conn = payload.connections.first(where: { $0.walletId == walletId }) else {
+      feedback[walletId] = (true, "未在服务器连接列表中找到该钱包，请刷新核对。")
+      return
+    }
+    let localMatches = studio.record(walletId, in: "wallet")?.flag("syncPaused") == targetPaused
+    if conn.paused == targetPaused && conn.version >= fromVersion && localMatches {
+      feedback[walletId] = (false, targetPaused ? "已暂停接收（已同步生效）" : "已恢复接收（已同步生效）")
+    } else {
+      feedback[walletId] = (
+        true,
+        conn.paused
+          ? "未按预期生效，服务器当前为已暂停接收。"
+          : "未按预期生效，服务器当前仍在正常接收（未停收）。"
+      )
+    }
+  }
+
+  private func runDisconnect(_ conn: TreasuryConnectionItem) async {
+    revokeTarget = nil
+    busyWalletId = conn.walletId
+    defer { busyWalletId = nil }
+    let res = await studio.disconnectTreasuryConnection(walletId: conn.walletId, version: conn.version)
+    feedback[conn.walletId] = (!res.ok, res.message)
   }
 }

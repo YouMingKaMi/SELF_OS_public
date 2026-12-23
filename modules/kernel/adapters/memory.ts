@@ -26,6 +26,10 @@ type OwnerState = {
 const matches = (e: AnyEntity, type: EntityType, filter: Filter) =>
   e.type === type &&
   !e.deleted &&
+  Object.entries(filter.contains ?? {}).every(([key, value]) => {
+    const list = e.data[key];
+    return Array.isArray(list) && list.includes(value);
+  }) &&
   Object.entries(filter.eq ?? {}).every(([key, value]) => e.data[key] === value) &&
   Object.entries(filter.gte ?? {}).every(([key, value]) => e.data[key] != null && e.data[key]! >= value) &&
   Object.entries(filter.lte ?? {}).every(([key, value]) => e.data[key] != null && e.data[key]! <= value);
@@ -75,7 +79,7 @@ export class MemoryStore implements Store {
         async purgeTrash(selection) {
           const rows = [...draft.entities.values()];
           const result = planTrashPurge(selection, rows.map((row) => ({
-            ...trashTarget(row), deleted: row.deleted,
+            ...trashTarget(row), peerId: row.type === "walletEntry" && typeof row.data.transferPeerId === "string" ? row.data.transferPeerId : undefined, deleted: row.deleted,
           })), trashReferences(rows));
           for (const { entityId } of result.purgedItems) {
             draft.entities.delete(entityId);
@@ -91,6 +95,9 @@ export class MemoryStore implements Store {
           return entity?.type === type
             ? (structuredClone(entity) as never)
             : null;
+        },
+        async list(type: EntityType, filter: Filter) {
+          return structuredClone([...draft.entities.values()].filter(e => matches(e, type, filter))) as never[];
         },
         async count(type: EntityType, filter: Filter) {
           return [...draft.entities.values()].filter((e) => matches(e, type, filter)).length;

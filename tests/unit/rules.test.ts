@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryStore, SyncService } from "../../modules/kernel/server.ts";
 import { composeRules } from "../../services/api/compose.ts";
+import { pomodoroSummary, timeSummary } from "../../modules/practice/index.ts";
 import { client } from "../support.ts";
 
 // Every module's rules, composed exactly as the server composes them, over an in-memory store.
@@ -90,11 +91,12 @@ test("tasks: a discarded task must be reopened before it can be completed", asyn
 });
 const pomodoroStart = "2026-12-05T12:00:00.000Z";
 const pomodoroCutoff = "2026-12-05T12:25:00.000Z";
-async function startPomodoro(c: ReturnType<typeof setup>) {
+async function startPomodoro(c: ReturnType<typeof setup>, limited = false) {
   const domain = await c.create("domain", { name: "A" });
   return c.create("session", {
     domainId: domain.id, title: "Run", day: "2026-12-05", startedAt: pomodoroStart,
     runningSince: pomodoroStart, status: "running", timerMode: "pomodoro",
+    ...(limited ? { pomodoroPauseLimit: "enabled" } : {}),
   });
 }
 
@@ -140,6 +142,48 @@ test("practice: cancelling a Pomodoro exactly at its deadline saves 1500 seconds
   assert.equal(session.data.status, "finished");
   assert.equal(session.data.elapsedSeconds, 1500);
   assert.equal(session.data.endedAt, pomodoroCutoff);
+});
+
+test("practice: cumulative pause limit honors the exact boundary and preserves time after it", async () => {
+  const uploadTime = "2026-12-05T13:00:00.000Z";
+  const c = setup(() => new Date(uploadTime));
+  const start = await startPomodoro(c, true);
+  const pause = "2026-12-05T12:01:00.000Z";
+  const resume = "2026-12-05T12:03:00.000Z";
+  const pauseAgain = "2026-12-05T12:04:00.000Z";
+  const segments = [pomodoroStart + "/" + pause, resume + "/" + pauseAgain];
+  const first = await c.update(start, {
+    status: "paused", runningSince: undefined, segments: segments.slice(0, 1), elapsedSeconds: 60,
+  });
+  const running = await c.update(first, { status: "running", runningSince: resume, pomodoroPauseLimit: undefined });
+  assert.equal(running.data.pomodoroPauseLimit, "enabled");
+  const paused = await c.update(running, { status: "paused", runningSince: undefined, segments, elapsedSeconds: 120 });
+  const lastAllowed = "2026-12-05T12:07:00.000Z";
+  const accepted = await c.update(paused, { status: "running", runningSince: lastAllowed });
+  assert.equal(accepted.data.status, "running");
+
+  // The same instant can be followed by another pause, even with an older client that omitted its segment.
+  const command = c.command("session", accepted.id, accepted.version, {
+    ...accepted.data, status: "paused", runningSince: undefined,
+  });
+  const pauseReceipt = await c.send({ ...command, occurredAt: lastAllowed });
+  assert.equal(pauseReceipt.outcome, "accepted");
+  const immediate = pauseReceipt.entity;
+  assert.equal(immediate.type, "session");
+  const expiry = "2026-12-05T12:07:00.001Z";
+  assert.deepEqual(immediate.data.segments, [...segments, lastAllowed + "/" + lastAllowed]);
+  const expired = await c.update<"session">(immediate, { status: "running", runningSince: expiry });
+  assert.equal(expired.data.status, "finished");
+  assert.equal(expired.data.pomodoroPauseLimit, "expired");
+  assert.equal(expired.data.endedAt, expiry);
+  assert.equal(expired.data.runningSince, undefined);
+  assert.equal(timeSummary([expired], Date.parse(uploadTime)).totalSeconds, 120);
+  assert.equal(pomodoroSummary([expired], Date.parse(uploadTime)).totalCompleted, 0);
+  const staleFinish = await c.update(expired, {
+    elapsedSeconds: 1500, endedAt: uploadTime, segments: [...segments, expiry + "/" + uploadTime],
+  });
+  assert.equal(staleFinish.data.endedAt, expiry);
+  assert.equal(timeSummary([staleFinish], Date.parse(uploadTime)).totalSeconds, 120);
 });
 
 test("practice: records sit on one consistent branch and solutions form a tree", async () => {

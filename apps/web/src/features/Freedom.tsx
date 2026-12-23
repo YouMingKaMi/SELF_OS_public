@@ -1,3 +1,4 @@
+import { FreedomTransfer } from "./FreedomTransfer.tsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./freedom.css";
 import { useEntities } from "../data/entities.ts";
@@ -60,10 +61,10 @@ export function Freedom() {
       return ["cny", "external"].includes(category) &&
         roleOf({ id: wallet.id, fallback: category === "cny" ? "stable" : "off" }) === "stable";
     }).map((wallet) => wallet.id)),
-    assets: new Set(assets.filter((asset) => roleOf({ id: asset.id, fallback: "volatile" }) === "stable").map((asset) => asset.id)),
+    assets: new Set(assets.filter((asset) => roleOf({ id: asset.id, fallback: asset.data.kind === "fiat" && asset.data.symbol === "CNY" ? "stable" : "volatile" }) === "stable").map((asset) => asset.id)),
   }), [wallets, assets, settings.roles]);
   const { wallets: walletValues, assets: assetValues, history, selected } =
-    useMemo(() => treasury({ ...book, live, historyOf: selection }), [book, live, selection]);
+    useMemo(() => treasury({ ...book, live, now: new Date().toISOString(), historyOf: selection }), [book, live, selection]);
   const total = selected?.value ?? 0n;
   const startTotal = useMemo(() => {
     const before = businessDayEnd(settings.start);
@@ -83,8 +84,8 @@ export function Freedom() {
     ...assets.map((a) => ({
       id: a.id,
       name: str(a, "name"),
-      group: a.data.kind === "crypto" ? "加密资产" : "股票",
-      fallback: "volatile" as Role,
+      group: a.data.kind === "fiat" ? "法币" : a.data.kind === "crypto" ? "加密资产" : "股票",
+      fallback: (a.data.kind === "fiat" && a.data.symbol === "CNY" ? "stable" : "volatile") as Role,
       value: assetValues[a.id]?.value ?? null,
     })),
   ];
@@ -250,7 +251,7 @@ export function Freedom() {
           )}
           <Panel title="哪些资产算数">
             <div className="freedom-roles">
-              {["人民币", "外部投资", "加密资产", "股票"].map((group) => {
+              {["人民币", "外部投资", "法币", "加密资产", "股票"].map((group) => {
                 const list = items.filter((i) => i.group === group);
                 if (!list.length) return null;
                 return (
@@ -325,6 +326,7 @@ export function Freedom() {
                 显示已经过去的人生
               </label>
             </div>
+          <FreedomTransfer settings={settings} items={items} apply={next => setSettings({ ...settings, ...next })} />
             <small className="freedom-note">记账起点：从这天起算日均，默认是第一笔日常花销那天；之前补录的大件只计入之后每天的份额。点灯起点：这天已有的稳定资产亮蓝灯，之后的净增长亮金灯。设置只保存在这台设备。</small>
           </Panel>
         </div>

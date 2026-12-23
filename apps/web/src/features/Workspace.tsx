@@ -1,6 +1,10 @@
 import { timeSummary } from "../../../../modules/practice/index.ts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./workspace.css";
+import { restoreRecord, missingParents, purgeTargets, lastSyncLabel } from "../data/entities.ts";
+import { BackupReview, importSummary } from "./BackupReview.tsx";
+import { AcademyDirectory, AcademyWorkspace } from "./Academy.tsx";
+import { translateTreasuryError } from "../data/treasury-connections.ts";
 import { Icon } from "../ui/Icon.tsx";
 import {
   feature,
@@ -9,7 +13,7 @@ import {
 } from "../navigation.ts";
 import {
   importWorkspaceBackup,
-  isLocalMode,
+  reviewImport, type ImportReview,
   parseWorkspaceImport,
   purgeTrash,
   useEntities,
@@ -34,6 +38,7 @@ import {
   openAndroidEndpointSettings,
 } from "../ui/android-bridge.ts";
 import {
+  useCurrentPeriod,
   Heading,
   Panel,
   Empty,
@@ -45,8 +50,9 @@ import {
   num,
   perform,
 } from "../ui/shared.tsx";
-import { useTaskSummary } from "./Home.tsx";
+import { rememberResult } from "./discovery-target.ts";
 import { money, net } from "./finance-model.ts";
+import { pendingSummary } from "./pending-summary.ts";
 import { sessionSeconds, duration } from "./PracticeTimer.tsx";
 import {
   FOLDER_FEATURE_KEYS,
@@ -57,6 +63,10 @@ import {
   useReleaseChannel,
   type ResolvedFolder,
 } from "./workspace-config.ts";
+
+const AcademyNotes = React.lazy(() =>
+  import("./Writing.tsx").then((m) => ({ default: m.Documents })),
+);
 
 function FolderModal({
   folder,
@@ -236,8 +246,33 @@ function FolderModal({
   );
 }
 
-export function Departments({ navigate }: { navigate: Navigate }) {
-  const { entities } = useEntities("domain", "activity", "document");
+export function Academy({ navigate, domainId, setDomainId, openPractice }: {
+  navigate: Navigate; domainId: string; setDomainId: (id: string) => void; openPractice: (id: string) => void;
+}) {
+  const { folders } = useDepartmentFolders();
+  const folder = folders.find(f => f.builtinKey === "中科院");
+  if (domainId) return (
+    <AcademyWorkspace key={domainId} domainId={domainId}
+      onBack={() => setDomainId("")} onPractice={() => openPractice(domainId)}>
+      {id => <AcademyNotes kind="note" domainId={domainId} initialNote={id} />}
+    </AcademyWorkspace>
+  );
+  return <>
+    <Heading
+      eyebrow="ACADEMY"
+      title={folder?.name || "中科院"}
+      description="按领域独立演进的个人科技树，汇集资料、节奏与专题模块。"
+    >
+      {folder?.visibleKeys.filter(key => key !== "notes").map(key =>
+        <button key={key} className="ghost" onClick={() => navigate(key)}>{feature(key).name}</button>)}
+      <button className="ghost" onClick={() => navigate("notes")}><Icon name="notes" size={14} />全部笔记</button>
+    </Heading>
+    <AcademyDirectory onOpen={setDomainId} />
+  </>;
+}
+
+export function Departments({ navigate, openAcademy }: { navigate: Navigate; openAcademy: (id?: string) => void }) {
+  const { entities } = useEntities("domain");
   const {
     folders,
     missingBuiltins,
@@ -253,6 +288,12 @@ export function Departments({ navigate }: { navigate: Navigate }) {
   const [editor, setEditor] = useState<ResolvedFolder | "new" | null>(null);
   const [managing, setManaging] = useState(false);
   const current = folders.find((f) => f.id === selected);
+  useEffect(() => {
+    if (current?.builtinKey === "中科院") {
+      setSelected("");
+      openAcademy();
+    }
+  }, [current, openAcademy]);
 
   function confirmAndDelete(folder: ResolvedFolder) {
     if (
@@ -266,6 +307,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
   }
 
   const pinnedCount = folders.filter(isPinned).length;
+  const centers = entities.filter(row => row.type === "domain").sort((a, b) => Number(a.data.order ?? 0) - Number(b.data.order ?? 0));
 
   return (
     <>
@@ -333,53 +375,6 @@ export function Departments({ navigate }: { navigate: Navigate }) {
               </Panel>
             )}
           </div>
-          {current.builtinKey === "中科院" && (
-            <Panel title="领域与资料">
-              <div className="department-grid">
-                {entities
-                  .filter((e) => e.type === "domain")
-                  .map((domain) => (
-                    <section className="domain-card" key={domain.id}>
-                      <h3>{str(domain, "name")}</h3>
-                      <small>
-                        {
-                          entities.filter(
-                            (e) =>
-                              e.type === "document" &&
-                              e.data.domainId === domain.id,
-                          ).length
-                        }{" "}
-                        篇资料 ·{" "}
-                        {
-                          entities.filter(
-                            (e) =>
-                              e.type === "activity" &&
-                              e.data.domainId === domain.id,
-                          ).length
-                        }{" "}
-                        个子领域
-                      </small>
-                      <div className="form-actions">
-                        <button
-                          onClick={() => {
-                            localStorage.setItem(
-                              "pc-next-practice-domain",
-                              JSON.stringify(domain.id),
-                            );
-                            navigate("practice");
-                          }}
-                        >
-                          领域推进 ↗
-                        </button>
-                        <button onClick={() => navigate("notes")}>
-                          资料笔记 ↗
-                        </button>
-                      </div>
-                    </section>
-                  ))}
-              </div>
-            </Panel>
-          )}
         </>
       ) : (
         <>
@@ -423,7 +418,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                   <header>
                     <button
                       className="dept-head"
-                      onClick={() => setSelected(d.id)}
+                      onClick={() => d.builtinKey === "中科院" ? openAcademy() : setSelected(d.id)}
                     >
                       <span className="dept-mark">
                         {resolveFolderIconKey(d.icon) ? (
@@ -434,7 +429,7 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                       </span>
                       <span className="dept-title">
                         <strong>{d.name}</strong>
-                        <small>{d.visibleKeys.length} 个功能</small>
+                        <small>{d.builtinKey === "中科院" ? centers.length + " 个研究中心" : d.visibleKeys.length + " 个功能"}</small>
                       </span>
                     </button>
                     <span className="dept-actions">
@@ -470,13 +465,16 @@ export function Departments({ navigate }: { navigate: Navigate }) {
                     </span>
                   </header>
                   <div className="dept-features">
-                    {d.visibleKeys.map((key) => (
+                    {d.builtinKey === "中科院" ? <>
+                      {centers.slice(0, 4).map(center => <button key={center.id} onClick={() => openAcademy(center.id)}>{str(center, "name")}</button>)}
+                      <button onClick={() => openAcademy()}>全部中心 ↗</button>
+                    </> : d.visibleKeys.map((key) => (
                       <button key={key} onClick={() => navigate(key)}>
                         <Icon name={key} size={13} />
                         {feature(key).name}
                       </button>
                     ))}
-                    {!d.visibleKeys.length && (
+                    {d.builtinKey !== "中科院" && !d.visibleKeys.length && (
                       <button
                         type="button"
                         className="muted"
@@ -521,6 +519,10 @@ export function Departments({ navigate }: { navigate: Navigate }) {
   );
 }
 const typeFeature: Partial<Record<Entity["type"], FeatureKey>> = {
+  task: "tasks",
+  asset: "treasury",
+  walletEntry: "treasury",
+  checklistRun: "checklists",
   focus: "focus",
   document: "notes",
   journal: "chronicle",
@@ -548,6 +550,10 @@ const typeFeature: Partial<Record<Entity["type"], FeatureKey>> = {
   storageItem: "storage",
 };
 const kindName: Record<string, string> = {
+  task: "任务",
+  asset: "标的",
+  walletEntry: "流水",
+  checklistRun: "清单记录",
   focus: "当下焦点",
   document: "文章",
   journal: "记录",
@@ -573,10 +579,22 @@ const kindName: Record<string, string> = {
   achievement: "成就",
 };
 export function Discover({ navigate }: { navigate: Navigate }) {
-  const tasks = useTaskSummary();
+  function openResult(row: Entity) {
+    let key = typeFeature[row.type];
+    if (!key) return;
+    if (row.type === "document") {
+      const kind = str(row, "kind");
+      key = kind === "thought" ? "thoughts" : kind === "monthly" ? "monthly" : "notes";
+      localStorage.setItem("pc-next-selected-doc-" + kind, JSON.stringify(row.id));
+    }
+    if (row.type === "journal" && row.data.kind === "raw") key = "raw";
+    if (["tasks", "expenses", "raw", "chronicle", "ideas", "practice", "treasury", "metrics", "checklists", "habits"].includes(key))
+      rememberResult(key, row);
+    navigate(key);
+  }
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
-  const [month, setMonth] = useState(monthNow());
+  const [month, setMonth] = useCurrentPeriod(monthNow());
   const needle = query.trim().toLowerCase();
   const searchable = useEverything(Boolean(needle));
   const entities = useDatedEntities(month + "-01", month + "-31", "expense", "journal", "progress", "document");
@@ -585,16 +603,15 @@ export function Discover({ navigate }: { navigate: Navigate }) {
     if (!needle) return [];
     const hits: Entity[] = [];
     for (const entity of searchable) {
-      if (!entity.deleted && (kind === "all" || entity.type === kind) &&
+      if (typeFeature[entity.type] && !entity.deleted && (kind === "all" || entity.type === kind) &&
           Object.values(entity.data).some((value) => String(value).toLowerCase().includes(needle))) {
         hits.push(entity);
-        if (hits.length === 100) break;
+        if (hits.length === 101) break;
       }
     }
     return hits;
   }, [searchable, needle, kind]);
   const daily = useMemo(() => timeSummary(sessions, Date.now()).daily, [sessions, month]);
-  const taskMatches = needle ? tasks.filter((t) => t.title.toLowerCase().includes(needle)) : [];
   const expense = entities
     .filter((e) => e.type === "expense" && str(e, "day").startsWith(month))
     .reduce((n, e) => n + net(e), 0n);
@@ -618,6 +635,7 @@ export function Discover({ navigate }: { navigate: Navigate }) {
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="all">全部内容</option>
               {[
+                ["task", "任务"],
                 ["document", "文章"],
                 ["journal", "每日记录"],
                 ["memoir", "回忆录"],
@@ -640,35 +658,9 @@ export function Discover({ navigate }: { navigate: Navigate }) {
           {needle ? (
             <>
               <div className="search-results">
-                {taskMatches.map((t) => (
-                    <button key={t.id} onClick={() => navigate("tasks")}>
-                      <small>任务</small>
-                      <strong>{t.title}</strong>
-                    </button>
-                  ))}
-                {matches.map((e) => (
-                  <button
-                    key={e.id}
-                    onClick={() => {
-                      let key = typeFeature[e.type] ?? "home";
-                      if (e.type === "document") {
-                        const docKind = str(e, "kind");
-                        key =
-                          docKind === "thought"
-                            ? "thoughts"
-                            : docKind === "monthly"
-                              ? "monthly"
-                              : "notes";
-                        localStorage.setItem(
-                          "pc-next-selected-doc-" + docKind,
-                          JSON.stringify(e.id),
-                        );
-                      }
-                      if (e.type === "journal")
-                        key = e.data.kind === "raw" ? "raw" : "chronicle";
-                      navigate(key);
-                    }}
-                  >
+                {matches.length > 100 && <p>仅显示前 100 条，请缩小搜索范围。</p>}
+                {matches.slice(0, 100).map((e) => (
+                  <button key={e.id} onClick={() => openResult(e)}>
                     <small>
                       {kindName[e.type] ?? e.type} ·{" "}
                       {str(e, "day", e.updatedAt.slice(0, 10))}
@@ -684,7 +676,7 @@ export function Discover({ navigate }: { navigate: Navigate }) {
                   </button>
                 ))}
               </div>
-              {!matches.length && !taskMatches.length && (
+              {!matches.length && (
                   <Empty text="没有找到相关记录" />
                 )}
             </>
@@ -742,7 +734,7 @@ export function Discover({ navigate }: { navigate: Navigate }) {
                 <div key={e.id}>
                   <button
                     className="row-main"
-                    onClick={() => navigate(typeFeature[e.type] ?? "home")}
+                    onClick={() => openResult(e)}
                   >
                     <strong>
                       {str(e, "title", str(e, "body").slice(0, 100))}
@@ -788,9 +780,11 @@ export function Settings({
   const { unhideBuiltinIfNeeded } = useDepartmentFolders();
   const [overview, setOverview] = useState<WorkspaceOverview>({ live: 0, deleted: 0, trash: [] });
   const pending = usePending();
+  const { entities: pendingRecords } = useEntities(...new Set(pending.map((p) => p.entityType)));
   const conflicts = pending.filter(
     (p) => p.state === "conflict" || p.state === "error",
   );
+  const queued = pending.filter((p) => p.state === "queued" || p.state === "sending");
   const { message } = useSyncStatus(true);
   const [trash, setTrash] = useState(false);
   const [purgingId, setPurgingId] = useState<string | null>(null);
@@ -798,6 +792,7 @@ export function Settings({
   const [exporting, setExporting] = useState(false);
   const [backupImporting, setBackupImporting] = useState(false);
   const [backupMsg, setBackupMsg] = useState("");
+  const [review, setReview] = useState<ImportReview | null>(null);
   const backupInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
@@ -833,7 +828,7 @@ export function Settings({
   }
   async function handleRestore(e: Entity) {
     setTrashMsg("");
-    await perform(put(e.type, e.data, e));
+    await perform(restoreRecord(e));
     if (e.type === "department") {
       await perform(unhideBuiltinIfNeeded(e.id));
     }
@@ -844,13 +839,13 @@ export function Settings({
       "title",
       str(e, "name", str(e, "text", str(e, "body")).slice(0, 40)),
     );
-    if (!window.confirm(`确定彻底删除「${label || kindName[e.type] || e.type}」吗？\n彻底删除后无法恢复，并将同步从所有设备移除。`)) {
+    if (!window.confirm(`确定彻底删除${purgeTargets(e).length === 2 ? "整笔划转（两条流水）" : ""}「${label || kindName[e.type] || e.type}」吗？\n彻底删除后无法恢复，并将同步从所有设备移除。`)) {
       return;
     }
     setPurgingId(e.id);
     setTrashMsg("");
     try {
-      const res = await purgeTrash([{ entityType: e.type, entityId: e.id }]);
+      const res = await purgeTrash(purgeTargets(e));
       setTrashMsg(formatPurgeSummary(res));
       setOverview(await readWorkspaceOverview(trash));
     } catch (err) {
@@ -902,8 +897,8 @@ export function Settings({
       >
         <p className="muted-note">
           {isBeta
-            ? "当前为测试版模式：已开放「当下焦点」「日程与时间线」「书摘金句」等实验功能。随时可切回正式版，已有数据完整保留。"
-            : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「日程与时间线」「书摘金句」等实验功能。"}
+            ? "当前为测试版模式：已开放「当下焦点」「书摘金句」等实验功能。随时可切回正式版，已有数据完整保留。"
+            : "当前为正式版模式：仅显示已稳定打磨的核心模块。切换至「测试版」可随时体验「当下焦点」「书摘金句」等实验功能。"}
         </p>
       </Panel>
       <div className="columns even settings">
@@ -922,7 +917,7 @@ export function Settings({
           </div>
           <div className="settings-line">
             <span>本机待发送</span>
-            <strong>{pending.length} 条</strong>
+            <strong>{queued.length} 条</strong>
           </div>
           {isAndroidApp() && (
             <div className="settings-line">
@@ -961,24 +956,8 @@ export function Settings({
               if (!file) return;
               setBackupImporting(true);
               setBackupMsg("");
-              void file
-                .text()
-                .then((text) => {
-                  const parsed = parseWorkspaceImport(text);
-                  const confirmed = window.confirm(
-                    `将合并导入 ${parsed.liveCount} 条有效记录（导出时间：${parsed.exportedAt.slice(0, 16).replace("T", " ")}）。确认继续？`,
-                  );
-                  if (!confirmed) return null;
-                  return importWorkspaceBackup(parsed, "merge");
-                })
-                .then((res) => {
-                  if (!res) return;
-                  setBackupMsg(
-                    isLocalMode()
-                      ? `已导入 ${res.imported} 条、更新 ${res.updated} 条`
-                      : `已加入同步队列：新增 ${res.imported} 条、更新 ${res.updated} 条`,
-                  );
-                })
+              setReview(null);
+              void file.text().then(parseWorkspaceImport).then(reviewImport).then(setReview)
                 .catch((err) => {
                   setBackupMsg(
                     err instanceof Error ? err.message : "导入失败，请检查文件格式",
@@ -987,6 +966,23 @@ export function Settings({
                 .finally(() => setBackupImporting(false));
             }}
           />
+          {review && (
+            <div>
+              <p>备份时间 · {review.backup.exportedAt.slice(0, 16).replace("T", " ")}</p>
+              <BackupReview review={review} onChange={setReview} />
+              <div className="form-actions">
+                <button disabled={backupImporting} onClick={() => setReview(null)}>取消</button>
+                <button disabled={backupImporting} onClick={() => {
+                  setBackupImporting(true);
+                  void importWorkspaceBackup(review.backup, "merge", review, () => setBackupMsg("已入队，正在核对同步结果…")).then(res => {
+                    setReview(null);
+                    setBackupMsg(importSummary(res));
+                  }).catch(err => setBackupMsg(err instanceof Error ? err.message : "导入失败"))
+                    .finally(() => setBackupImporting(false));
+                }}>确认导入</button>
+              </div>
+            </div>
+          )}
           {backupMsg && <p className="muted-note">{backupMsg}</p>}
         </Panel>
         <Panel
@@ -1015,6 +1011,7 @@ export function Settings({
               ["已删除", String(overview.deleted)],
             ]}
           />
+          <p className="muted-note">备份仅含本机已下载资料。上次成功同步 {lastSyncLabel()}。统计日期按上海时间。配对码仅供本人设备使用。</p>
           {trashMsg && <p className="muted-note">{trashMsg}</p>}
           {trash && (
             <div className="dense-list">
@@ -1034,6 +1031,11 @@ export function Settings({
                       ) || e.id.slice(0, 8)}
                     </span>
                     <div className="trash-row-actions">
+                      {missingParents(e, overview.trash).map(parent => (
+                        <button key={parent.id} disabled={purgingId !== null} onClick={() => void handleRestore(parent)}>
+                          先恢复 · {str(parent, "name", str(parent, "title", kindName[parent.type] ?? parent.type))}
+                        </button>
+                      ))}
                       <button
                         type="button"
                         disabled={purgingId !== null}
@@ -1068,40 +1070,28 @@ export function Settings({
                 Boolean(p.batchId) &&
                 batchMembers.some((op) => op.entityType === "idea") &&
                 batchMembers.some((op) => op.entityType === "journal");
+              const summary = pendingSummary(p, pendingRecords.find((row) => row.id === p.entityId)?.data);
               return (
                 <div key={p.operationId}>
-                  <h3>
-                    {String(
-                      p.data?.title ??
-                        p.data?.name ??
-                        p.data?.body ??
-                        p.entityType,
-                    ).slice(0, 100)}
-                  </h3>
+                  <h3>{summary.title}</h3>
+                  <p>{summary.metadata}</p>
                   <p>
                     {isTransferBatch
                       ? "另一端已修改原文，此次「想法 ↔ 原料」迁移未生效。请先采用服务器版本，再打开最新原文重新选段。"
                       : p.recoveryDraft
                         ? p.error
                         : p.state === "error"
-                          ? "无法提交：" + p.error
+                          ? "无法提交：" + translateTreasuryError(p.error, String(p.error ?? "同步未通过校验"))
                           : "另一端已经修改这条记录，本机版本仍被保留。"}
                   </p>
-                  {p.recoveryDraft && (
+                  <blockquote>
+                    <strong>本机改动</strong>
+                    {summary.local.map((line, index) => <div key={index}>{line}</div>)}
+                  </blockquote>
+                  {summary.server && (
                     <blockquote>
-                      {p.recoveryDraft.deleted ? "删除记录" :
-                        String(p.recoveryDraft.data.body ?? p.recoveryDraft.data.title ??
-                          p.recoveryDraft.data.name ?? p.recoveryDraft.type)}
-                    </blockquote>
-                  )}
-                  {p.server && (
-                    <blockquote>
-                      {String(
-                        p.server.data.body ??
-                          p.server.data.title ??
-                          p.server.data.name ??
-                          "",
-                      )}
+                      <strong>服务器当前 · {summary.server.metadata}</strong>
+                      {summary.server.lines.map((line, index) => <div key={index}>{line}</div>)}
                     </blockquote>
                   )}
                   {!isTransferBatch && (
@@ -1114,6 +1104,25 @@ export function Settings({
                       ? "采用服务器版本（之后重新选段）"
                       : "采用服务器版本 / 放弃本机修改"}
                   </button>
+                </div>
+              );
+            })}
+          </div>
+        </Panel>
+      )}
+      {queued.length > 0 && (
+        <Panel title="本机待发送">
+          <div className="conflict-list queued-list">
+            {queued.map((p) => {
+              const summary = pendingSummary(p, pendingRecords.find((row) => row.id === p.entityId)?.data);
+              return (
+                <div key={p.operationId}>
+                  <h3>{summary.title}</h3>
+                  <p>{summary.metadata} · {p.state === "sending" ? "正在发送" : "等待同步"}</p>
+                  <blockquote>
+                    <strong>本机改动</strong>
+                    {summary.local.map((line, index) => <div key={index}>{line}</div>)}
+                  </blockquote>
                 </div>
               );
             })}

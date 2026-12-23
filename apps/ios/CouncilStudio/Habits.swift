@@ -9,6 +9,7 @@ struct HabitLine: View {
   let day: String
   @State private var typing = false
   @State private var typed = ""
+  @State private var inputDay = ""
   var records: [Record] { studio.habitRecords }
   var body: some View {
     let records = records
@@ -51,6 +52,7 @@ struct HabitLine: View {
             }.accessibilityLabel("减少 " + habit.title)
             // Tap the number to type an exact value, decimals included (3.6 km).
             Button {
+              inputDay = day
               typed = value.map { String($0) } ?? ""
               typing = true
             } label: {
@@ -71,10 +73,14 @@ struct HabitLine: View {
               Button("取消", role: .cancel) {}
               Button("保存") {
                 let text = typed.replacingOccurrences(of: "，", with: ".").replacingOccurrences(of: ",", with: ".")
-                if let v = Double(text.trimmingCharacters(in: .whitespaces)), v >= 0 { save(v, log: log, rule: rule) }
+                if let v = Double(text.trimmingCharacters(in: .whitespaces)), v.isFinite, v >= 0 {
+                  let entry = HabitRules.log(habit: habit, day: inputDay, records: records)
+                  let plan = HabitRules.rule(habit: habit, day: inputDay, records: records)
+                  save(v, log: entry, rule: plan, forDay: inputDay)
+                }
               }
             } message: {
-              Text("今天的数值" + (HabitRules.unit(habit: habit, rule: rule).isEmpty ? "" : "（\(HabitRules.unit(habit: habit, rule: rule))）"))
+              Text((inputDay == Day.today ? "今天" : inputDay) + "的数值" + (HabitRules.unit(habit: habit, rule: rule).isEmpty ? "" : "（\(HabitRules.unit(habit: habit, rule: rule))）"))
             }
         }
       }
@@ -111,10 +117,10 @@ struct HabitLine: View {
   func number(_ value: Double) -> String {
     value == value.rounded() ? String(Int(value)) : String(format: "%g", (value * 100).rounded() / 100)
   }
-  func save(_ value: Double, items: [String]? = nil, log: Record?, rule: Record?) {
+  func save(_ value: Double, items: [String]? = nil, log: Record?, rule: Record?, forDay: String? = nil) {
     var data: [String: JSONValue] = log?.data ?? [:]
     data["habitId"] = .string(habit.id)
-    data["day"] = .string(day)
+    data["day"] = .string(forDay ?? day)
     data["value"] = .number(value)
     if let items { data["items"] = .array(items.map(JSONValue.string)) }
     if data["hidden"] == nil { data["hidden"] = .bool(false) }
@@ -124,6 +130,7 @@ struct HabitLine: View {
 }
 
 struct HabitsScreen: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
   @State private var day = Day.today
   @State private var month = String(Day.today.prefix(7))
@@ -149,6 +156,12 @@ struct HabitsScreen: View {
               .contextMenu {
                 Button("查看本月", systemImage: "chart.bar") { selected = habit.id }
                 Button("编辑计划", systemImage: "slider.horizontal.3") { editing = habit }
+                if studio.isBetaMode && !studio.all("habitLog").contains(where: { $0.text("habitId") == habit.id }) {
+                  Button("删除误建习惯", systemImage: "trash", role: .destructive) {
+                    let rules = studio.all("habitRule").filter { $0.text("habitId") == habit.id }
+                    Task { _ = await studio.removeTogether(rules + [habit]) }
+                  }
+                }
                 Button(
                   habit.text("status") == "paused" ? "恢复计划" : "暂停计划",
                   systemImage: habit.text("status") == "paused" ? "play" : "pause"
@@ -174,6 +187,10 @@ struct HabitsScreen: View {
         .font(Ink.meta).foregroundStyle(Ink.text3).frame(maxWidth: .infinity)
     }
     .studioScreen("习惯")
+    .onChange(of: businessDay) { previous, current in
+      day = BusinessDate.following(day, from: previous, to: current)
+      month = BusinessDate.following(month, from: previous, to: current)
+    }
     .toolbar {
       Button {
         adding = true
@@ -188,6 +205,7 @@ struct HabitsScreen: View {
 
 /// A month at a glance: completion heat calendar on a real weekday grid, then the daily values.
 struct MonthCard: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
   let habit: Record
   @Binding var month: String
@@ -198,8 +216,8 @@ struct MonthCard: View {
     let summary = HabitRules.month(habit: habit, month: month, records: records)
     let lead = (CalendarDays.date(month + "-01").map { CalendarDays.calendar.component(.weekday, from: $0) } ?? 1) - 1
     let values = days.map { HabitRules.value(habit: habit, day: $0, records: records) }
-    let kind = HabitRules.kind(habit: habit, rule: HabitRules.rule(habit: habit, day: days.last ?? Day.today, records: records))
-    let elapsed = days.filter { $0 <= Day.today }
+    let kind = HabitRules.kind(habit: habit, rule: HabitRules.rule(habit: habit, day: days.last ?? businessDay, records: records))
+    let elapsed = days.filter { $0 <= businessDay }
     let planned = elapsed.filter { HabitRules.isScheduled(habit: habit, day: $0, records: records) }
     let mixedUnits = summary.quantityTotals.count > 1
     let quantity = summary.quantityTotals.first
@@ -279,7 +297,7 @@ struct MonthCard: View {
   }
   /// Completed days in a row, ending today (or yesterday if today is not done yet).
   func streak(records: [Record]) -> Int {
-    var cursor = HabitRules.isComplete(habit: habit, day: Day.today, records: records) ? Day.today : Day.shift(Day.today, -1)
+    var cursor = HabitRules.isComplete(habit: habit, day: businessDay, records: records) ? businessDay : Day.shift(businessDay, -1)
     var count = 0
     while HabitRules.isComplete(habit: habit, day: cursor, records: records) && count < 3660 {
       count += 1
@@ -291,6 +309,7 @@ struct MonthCard: View {
 
 /// Checklist habits: one row per item, one cell per day.
 struct ItemMatrix: View {
+  @Environment(\.businessDay) private var businessDay
   let habit: Record
   let days: [String]
   let records: [Record]
@@ -298,9 +317,9 @@ struct ItemMatrix: View {
     let logs = Dictionary(
       days.compactMap { d in HabitRules.log(habit: habit, day: d, records: records).map { (d, $0.data["items"]?.strings ?? []) } },
       uniquingKeysWith: { a, _ in a })
-    let planned = HabitRules.items(habit: habit, rule: HabitRules.rule(habit: habit, day: days.last ?? Day.today, records: records))
+    let planned = HabitRules.items(habit: habit, rule: HabitRules.rule(habit: habit, day: days.last ?? businessDay, records: records))
     let items = planned + Array(Set(logs.values.flatMap { $0 })).filter { !planned.contains($0) }.sorted()
-    let elapsed = max(1, days.filter { $0 <= Day.today }.count)
+    let elapsed = max(1, days.filter { $0 <= businessDay }.count)
     VStack(alignment: .leading, spacing: 9) {
       Text("各项打卡").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
       ForEach(items, id: \.self) { item in
@@ -316,7 +335,7 @@ struct ItemMatrix: View {
             ForEach(days, id: \.self) { d in
               RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(logs[d]?.contains(item) == true ? Ink.text : Color.white.opacity(0.08))
-                .frame(height: 12).opacity(d > Day.today ? 0.4 : 1)
+                .frame(height: 12).opacity(d > businessDay ? 0.4 : 1)
             }
           }
         }

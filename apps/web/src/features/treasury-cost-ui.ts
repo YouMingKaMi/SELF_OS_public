@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { saveEdit, type AnyEntity as Entity, type Data } from "../data/entities.ts";
-import { str } from "../ui/shared.tsx";
+import { businessMinute, str, today } from "../ui/shared.tsx";
 import {
   formatDecimal,
   isCostOnlyEntry,
+  isStablecoinAsset,
   parseDecimal,
+  parseQuote,
   type TreasuryCost,
 } from "../../../../modules/treasury/index.ts";
 
@@ -68,13 +70,15 @@ export function formatReturnPct(scaled: bigint | null | undefined): string {
   return `${prefix}${Math.abs(num).toFixed(2)}%`;
 }
 
+export function formatQuantity(scaled: bigint | null | undefined): string {
+  if (scaled == null) return "未知";
+  const [whole, fraction] = formatDecimal(scaled, 12).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction ? grouped + "." + fraction : grouped;
+}
+
 export function formatSignedQty(scaled: bigint): string {
-  const abs = scaled < 0n ? -scaled : scaled;
-  const num = Number(formatDecimal(abs, 12));
-  const text = Number.isFinite(num)
-    ? num.toLocaleString("zh-CN", { maximumFractionDigits: 8 })
-    : formatDecimal(abs, 12);
-  return (scaled < 0n ? "−" : scaled > 0n ? "+" : "") + text;
+  return (scaled < 0n ? "−" : scaled > 0n ? "+" : "") + formatQuantity(scaled < 0n ? -scaled : scaled);
 }
 
 /** Single-pass signed decimal normalization: drops one leading `+` without allowing spaces after it. */
@@ -144,24 +148,79 @@ export function isValidLocalDateTime(local: string): boolean {
   return Boolean(local.trim()) && Number.isFinite(Date.parse(local));
 }
 
-/** Shared cost-basis editor draft (frozen editBase, exact timestamp & unchanged total preservation). */
+export type CostBasisMode = "holding" | "zero";
+
+export const COST_AUTOMATION_GUIDE: readonly {
+  title: string;
+  items: readonly string[];
+}[] = [
+  {
+    title: "记账四种方式怎么选",
+    items: [
+      "买入：加仓时填成交单价或实付总金额（含手续费），系统自动摊算新均价；若为股票拆股、送股、分红再投或链上手动领息，勾选「0 成本增股」即可按 0 成本摊薄均价。",
+      "卖出：减仓按当前均价同比例扣减剩余成本；可选填卖出单价或扣费后实得总额，系统自动累计「已实现盈亏」（清仓后仍保留）。",
+      "划转：把同一标的从一个钱包/交易所转到另一个时使用，系统原子记一出一入，不影响成本均价。",
+      "校对余额：仅用于修正盘点数量差额，不计入买卖成本；日常加减仓请用「买入 / 卖出」。",
+    ],
+  },
+  {
+    title: "哪些会自动同步、哪些免计均价",
+    items: [
+      "按连接设置采集欧易定投、生息或现货成交。空仓起算含该时刻，已有持仓只统计之后的交易。",
+      "收益仅含已记录成交。数量相符也可能缺少往返买卖或费用。同步过余额后请选「只补成本」。",
+      "法币现金（CNY / USD / HKD 等）与稳定币（USDT / USDC 等）不统计持仓均价与浮盈亏；稳定币仍支持按日汇总 OKX 余币宝利息收益。",
+    ],
+  },
+  {
+    title: "什么时候会提示「待核对」",
+    items: [
+      "同一标的跨钱包合并算总均价；若某钱包发生了未记录成本的现货买卖、充提或直接覆盖余额，导致成本覆盖数量与实际持仓不一致时，会亮起「待核对」并标出真实差额。",
+      "出现差额时仍会展示已覆盖持仓的均价与浮盈亏，补记对应买卖或点「校准基线」即可恢复「数量相符」。",
+    ],
+  },
+];
+
+export function formatCostDate(
+  iso: string,
+  options?: { includeTime?: boolean },
+): string {
+  const instant = Date.parse(iso);
+  if (!Number.isFinite(instant)) return iso.slice(0, 10);
+  const local = businessMinute(instant);
+  const start = local.slice(0, 4) === today().slice(0, 4) ? 5 : 0;
+  const datePart = local.slice(start, 10).replaceAll("-", "/");
+  return options?.includeTime ? datePart + " " + local.slice(11) : datePart;
+}
+
+export function isZeroCostBasis(asset: Entity, cost: TreasuryCost): boolean {
+  if (!cost.hasBasis) return false;
+  return parseDecimal(str(asset, "costBasisQuantity")) === 0n;
+}
+
+/** Shared cost-basis editor draft (holding snapshot vs zero-position clean slate). */
 export function useCostBasisDraft(asset: Entity, actualQuantity: bigint) {
   const [baseAsset] = useState<Entity>(() => asset);
   const currency = costCurrencyOf(baseAsset);
   const symbol = str(baseAsset, "symbol") || str(baseAsset, "name");
   const initialBasisAt = str(baseAsset, "costBasisAt");
   const hasExisting = Boolean(initialBasisAt);
-  const initialQty = hasExisting
-    ? str(baseAsset, "costBasisQuantity")
-    : actualQuantity > 0n
-      ? formatDecimal(actualQuantity, 12)
-      : "";
-  const initialAmount = hasExisting ? str(baseAsset, "costBasisAmount") : "";
-  const initialUnitPrice = hasExisting ? divideCostDecimal(initialAmount, initialQty) : "";
-  const initialQtyScaled = hasExisting && isValidUnsignedDecimal(initialQty)
-    ? parseDecimal(initialQty)
+  const rawInitialQty = hasExisting ? str(baseAsset, "costBasisQuantity") : "";
+  const initialQtyScaled = hasExisting && isValidUnsignedDecimal(rawInitialQty)
+    ? parseDecimal(rawInitialQty)
     : null;
+  const initialMode: CostBasisMode =
+    hasExisting && initialQtyScaled === 0n ? "zero" : "holding";
+  const initialQty =
+    hasExisting && initialQtyScaled !== 0n
+      ? rawInitialQty
+      : actualQuantity > 0n
+        ? formatDecimal(actualQuantity, 12)
+        : "";
+  const initialAmount = hasExisting && initialQtyScaled !== 0n ? str(baseAsset, "costBasisAmount") : "";
+  const initialUnitPrice =
+    hasExisting && initialQtyScaled !== 0n ? divideCostDecimal(initialAmount, initialQty) : "";
 
+  const [mode, setMode] = useState<CostBasisMode>(initialMode);
   const [exactAtIso, setExactAtIso] = useState(() =>
     hasExisting ? initialBasisAt : new Date().toISOString(),
   );
@@ -178,24 +237,31 @@ export function useCostBasisDraft(asset: Entity, actualQuantity: bigint) {
   const priceTrim = unitPrice.trim();
   const parsedQty = isValidUnsignedDecimal(qtyTrim) ? parseDecimal(qtyTrim) : null;
   const unchangedCost =
+    mode === "holding" &&
     hasExisting &&
     parsedQty !== null &&
     initialQtyScaled !== null &&
+    initialQtyScaled > 0n &&
     parsedQty === initialQtyScaled &&
     priceTrim === initialUnitPrice &&
     Boolean(initialAmount);
-  const totalAmountStr = unchangedCost
-    ? initialAmount
-    : multiplyCostDecimal(qtyTrim, priceTrim);
+  const totalAmountStr =
+    mode === "zero"
+      ? "0"
+      : unchangedCost
+        ? initialAmount
+        : multiplyCostDecimal(qtyTrim, priceTrim);
   const totalScaled = totalAmountStr ? parseDecimal(totalAmountStr) : null;
-  const atValid = !atTouched || isValidLocalDateTime(atLocal);
+  const atValid = !atTouched || (isValidLocalDateTime(atLocal) && Date.parse(atLocal) <= Date.now());
   const valid =
-    parsedQty !== null &&
-    parsedQty > 0n &&
-    isValidUnsignedDecimal(priceTrim) &&
-    totalAmountStr !== null &&
-    atValid &&
-    !saving;
+    mode === "zero"
+      ? atValid && !saving
+      : parsedQty !== null &&
+        parsedQty > 0n &&
+        isValidUnsignedDecimal(priceTrim) &&
+        totalAmountStr !== null &&
+        atValid &&
+        !saving;
 
   function onChangeAtLocal(nextLocal: string) {
     setAtLocal(nextLocal);
@@ -203,11 +269,12 @@ export function useCostBasisDraft(asset: Entity, actualQuantity: bigint) {
   }
 
   function fillCurrentHolding() {
-    const nowIso = new Date().toISOString();
     setQuantity(formatDecimal(actualQuantity, 12));
-    setExactAtIso(nowIso);
-    setAtLocal(toLocalDateTimeValue(nowIso));
-    setAtTouched(false);
+    if (!atTouched) {
+      const nowIso = new Date().toISOString();
+      setExactAtIso(nowIso);
+      setAtLocal(toLocalDateTimeValue(nowIso));
+    }
   }
 
   async function save(): Promise<boolean> {
@@ -215,11 +282,12 @@ export function useCostBasisDraft(asset: Entity, actualQuantity: bigint) {
     setSaving(true);
     setError("");
     try {
-      const resolvedAt = atTouched ? fromLocalDateTimeValue(atLocal) : exactAtIso;
+      const resolvedAt =
+        mode === "zero" || atTouched ? fromLocalDateTimeValue(atLocal) : exactAtIso;
       const edited = buildCostBasisData(baseAsset.data, {
         at: resolvedAt,
-        quantity: qtyTrim,
-        amount: totalAmountStr,
+        quantity: mode === "zero" ? "0" : qtyTrim,
+        amount: mode === "zero" ? "0" : totalAmountStr,
       });
       await saveEdit("asset", baseAsset.id, baseAsset.data, edited);
       return true;
@@ -249,6 +317,8 @@ export function useCostBasisDraft(asset: Entity, actualQuantity: bigint) {
     currency,
     symbol,
     hasExisting,
+    mode,
+    setMode,
     unitPrice,
     setUnitPrice,
     quantity,
@@ -280,40 +350,28 @@ export function costCurvePoints(cost: TreasuryCost): CostChartPoint[] {
   const raw = cost.points;
   if (!raw.length) return [];
 
-  const selected: typeof raw = [];
-  for (let i = 0; i < raw.length; i++) {
-    const p = raw[i];
-    const next = raw[i + 1];
-    if (
-      p.kind === "yield" &&
-      next &&
-      next.kind === "yield" &&
-      next.at.slice(0, 10) === p.at.slice(0, 10)
-    ) {
-      continue;
-    }
-    selected.push(p);
-  }
-
+  const dated = raw.map(p => {
+    const instant = Date.parse(p.at);
+    const local = Number.isFinite(instant) ? businessMinute(instant) : "";
+    return { p, local, day: local.slice(0, 10) };
+  });
+  const selected = dated.filter(({ p, day }, i) => {
+    const next = dated[i + 1];
+    return !(day && p.kind === "yield" && next?.p.kind === "yield" && next.day === day);
+  });
+  const nowYear = today().slice(0, 4);
   const dayCounts = new Map<string, number>();
-  for (const p of selected) {
-    const d = new Date(p.at);
-    const key = Number.isFinite(d.getTime())
-      ? `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
-      : p.at.slice(0, 10);
-    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
-  }
+  for (const { day } of selected) dayCounts.set(day, (dayCounts.get(day) ?? 0) + 1);
 
-  return selected.map((p) => {
+  return selected.map(({ p, local, day }) => {
     const y = p.averageCost === null ? null : Number(formatDecimal(p.averageCost, 12));
-    const d = new Date(p.at);
     let label = p.at.slice(5, 10);
-    if (Number.isFinite(d.getTime())) {
-      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-      const base = `${d.getMonth() + 1}月${d.getDate()}日`;
-      label = (dayCounts.get(key) ?? 0) > 1
-        ? `${base} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
-        : base;
+    if (day) {
+      const [year, month, date] = day.split("-");
+      const base = year !== nowYear
+        ? `${year}/${Number(month)}/${Number(date)}`
+        : `${Number(month)}月${Number(date)}日`;
+      label = (dayCounts.get(day) ?? 0) > 1 ? base + " " + local.slice(11) : base;
     }
     return {
       x: p.at,
@@ -326,47 +384,27 @@ export function costCurvePoints(cost: TreasuryCost): CostChartPoint[] {
 export type CostHistoryRow = {
   id: string;
   at: string;
-  kind: "basis" | "buy" | "sell" | "yield-summary";
   title: string;
   subtitle: string;
   amountText: string;
   badge?: string;
 };
 
-/** Build a compact, read-only cost event list (hourly Earn yields aggregated into one summary row). */
-export function buildCostHistory(
+/** Build trade/DCA/baseline rows strictly from the events accepted by `treasuryCosts` (excludes Simple Earn yields). */
+export function buildCostTradeHistory(
   asset: Entity,
   entries: Entity[],
-  currency: string,
+  cost: TreasuryCost,
 ): CostHistoryRow[] {
   const symbol = str(asset, "symbol") || str(asset, "name");
-  const basisAt = str(asset, "costBasisAt");
-  const basisQty = parseDecimal(str(asset, "costBasisQuantity"));
-  const basisAmount = parseDecimal(str(asset, "costBasisAmount"));
-  const basisTime = Date.parse(basisAt);
-  const hasBasis =
-    Number.isFinite(basisTime) &&
-    basisQty !== null &&
-    basisQty > 0n &&
-    basisAmount !== null &&
-    basisAmount >= 0n;
-
+  const acceptedIds = new Set(
+    cost.points.filter((p) => p.kind !== "basis").map((p) => p.id),
+  );
   const rows: CostHistoryRow[] = [];
-  let yieldCount = 0;
-  let yieldQtyTotal = 0n;
-  let latestYieldAt = "";
 
   const relevant = entries
-    .filter((e) => {
-      if (e.deleted || e.data.assetId !== asset.id || e.data.mode !== "delta" || !e.data.costKind) {
-        return false;
-      }
-      const t = Date.parse(str(e, "at"));
-      if (!Number.isFinite(t)) return false;
-      if (hasBasis && t <= basisTime) return false;
-      return true;
-    })
-    .sort((a, b) => str(b, "at").localeCompare(str(a, "at")) || b.id.localeCompare(a.id));
+    .filter((e) => !e.deleted && acceptedIds.has(e.id) && !(e.data.costKind === "yield" && isCostOnlyEntry(e)))
+    .sort((a, b) => Date.parse(str(b, "at")) - Date.parse(str(a, "at")) || b.id.localeCompare(a.id));
 
   for (const e of relevant) {
     const kind = e.data.costKind;
@@ -376,14 +414,6 @@ export function buildCostHistory(
     const q = parseDecimal(str(e, "costQuantity")) ?? (pure ? 0n : delta < 0n ? -delta : delta);
     if (q <= 0n) continue;
 
-    if (kind === "yield" && pure && parseDecimal(str(e, "costAmount")) === 0n) {
-      yieldCount += 1;
-      yieldQtyTotal += q;
-      const at = str(e, "at");
-      if (at > latestYieldAt) latestYieldAt = at;
-      continue;
-    }
-
     if (kind === "buy" && (pure || delta > 0n)) {
       const amount = parseDecimal(str(e, "costAmount"));
       if (amount === null || amount < 0n) continue;
@@ -392,49 +422,320 @@ export function buildCostHistory(
       rows.push({
         id: e.id,
         at: str(e, "at"),
-        kind: "buy",
-        title: reason || (pure ? "自动定投买入" : "手动买入"),
-        subtitle: `+${formatDecimal(q, 8)} ${symbol} · 单价 ${formatCostScaled(unitAvg, currency, { unitPrice: true })}`,
-        amountText: formatCostScaled(amount, currency),
+        title: reason || (str(e, "costSourceId").includes(":spot:") ? "现货买入" : e.data.costSourceId ? "自动定投买入" : pure ? "补记买入" : "手动买入"),
+        subtitle: `+${formatDecimal(q, 8)} ${symbol} · 单价 ${formatCostScaled(unitAvg, cost.currency, { unitPrice: true })}`,
+        amountText: formatCostScaled(amount, cost.currency),
         badge: e.data.costSourceId ? "自动" : undefined,
       });
-    } else if (kind === "sell" && delta < 0n) {
+    } else if (kind === "sell" && (delta < 0n || pure)) {
+      const reason = str(e, "reason");
+      const proceeds = parseDecimal(str(e, "costAmount"));
+      const unitAvg = proceeds !== null && proceeds >= 0n ? (proceeds * SCALE) / q : null;
+      rows.push({
+        id: e.id,
+        at: str(e, "at"),
+        title: reason || (e.data.costSourceId ? "现货卖出" : pure ? "补记卖出" : "手动卖出"),
+        subtitle: unitAvg !== null
+          ? `−${formatDecimal(q, 8)} ${symbol} · 卖出单价 ${formatCostScaled(unitAvg, cost.currency, { unitPrice: true })}`
+          : `−${formatDecimal(q, 8)} ${symbol} · 按原均价扣减成本`,
+        amountText: proceeds !== null && proceeds >= 0n ? formatCostScaled(proceeds, cost.currency) : "卖出",
+      });
+    } else if (kind === "yield" && !pure && delta > 0n) {
       const reason = str(e, "reason");
       rows.push({
         id: e.id,
         at: str(e, "at"),
-        kind: "sell",
-        title: reason || "手动卖出",
-        subtitle: `−${formatDecimal(q, 8)} ${symbol} · 按原均价扣减成本`,
-        amountText: "卖出",
+        title: reason || "0 成本增股 / 分红",
+        subtitle: `+${formatDecimal(q, 8)} ${symbol} · 按 0 成本摊薄均价`,
+        amountText: `${costSign(cost.currency)}0.00`,
+        badge: "零成本",
       });
     }
   }
 
-  if (yieldCount > 0) {
-    rows.unshift({
-      id: `yield-summary:${asset.id}`,
-      at: latestYieldAt,
-      kind: "yield-summary",
-      title: `余币宝零成本收益（共 ${yieldCount} 笔）`,
-      subtitle: `+${formatDecimal(yieldQtyTotal, 8)} ${symbol} · 按 0 成本摊薄均价`,
-      amountText: `${costSign(currency)}0.00`,
-      badge: "自动",
-    });
-  }
-
-  if (hasBasis && basisQty && basisAmount !== null) {
-    const unitAvg = (basisAmount * SCALE) / basisQty;
-    rows.push({
-      id: `basis:${asset.id}`,
-      at: basisAt,
-      kind: "basis",
-      title: "初始 / 校准成本基线",
-      subtitle: `${formatDecimal(basisQty, 8)} ${symbol} · 均价 ${formatCostScaled(unitAvg, currency, { unitPrice: true })}`,
-      amountText: formatCostScaled(basisAmount, currency),
-      badge: "基线",
-    });
+  if (cost.hasBasis) {
+    const basisAt = str(asset, "costBasisAt");
+    const basisQty = parseDecimal(str(asset, "costBasisQuantity"));
+    const basisAmount = parseDecimal(str(asset, "costBasisAmount"));
+    if (basisQty !== null && basisAmount !== null) {
+      if (basisQty === 0n) {
+        rows.push({
+          id: `basis:${asset.id}`,
+          at: basisAt,
+          title: "空仓起算点",
+          subtitle: `从 0 ${symbol} 开始统计（含该时刻及之后买入与收益）`,
+          amountText: `${costSign(cost.currency)}0.00`,
+          badge: "基线",
+        });
+      } else {
+        const unitAvg = (basisAmount * SCALE) / basisQty;
+        rows.push({
+          id: `basis:${asset.id}`,
+          at: basisAt,
+          title: "初始 / 校准成本基线",
+          subtitle: `${formatDecimal(basisQty, 8)} ${symbol} · 均价 ${formatCostScaled(unitAvg, cost.currency, { unitPrice: true })}`,
+          amountText: formatCostScaled(basisAmount, cost.currency),
+          badge: "基线",
+        });
+      }
+    }
   }
 
   return rows;
+}
+
+export type EarnYieldDayRow = {
+  dayKey: string;
+  dateIso: string;
+  count: number;
+  quantity: bigint;
+};
+
+export type EarnYieldSummary = {
+  totalCount: number;
+  totalQuantity: bigint;
+  sinceAt: string;
+  presentValueScaled: bigint | null;
+  days: EarnYieldDayRow[];
+};
+
+/**
+ * Build a dedicated daily-grouped Simple Earn summary.
+ * Non-stablecoins read strictly from accepted post-baseline `cost.points`;
+ * stablecoins skip cost replay and aggregate all server-synced `costKind === "yield"` entries for the asset.
+ */
+export function buildEarnYieldSummary(
+  asset: Entity,
+  entries: Entity[],
+  cost: TreasuryCost,
+  matchingQuotePrice?: string,
+): EarnYieldSummary {
+  const stablecoin = isStablecoinAsset(asset);
+  const acceptedIds = stablecoin
+    ? null
+    : new Set(cost.points.filter((p) => p.kind === "yield").map((p) => p.id));
+  if (acceptedIds && acceptedIds.size === 0) {
+    return {
+      totalCount: 0,
+      totalQuantity: 0n,
+      sinceAt: "",
+      presentValueScaled: null,
+      days: [],
+    };
+  }
+
+  let totalCount = 0;
+  let totalQuantity = 0n;
+  let sinceAt = "";
+  const byDay = new Map<string, EarnYieldDayRow>();
+
+  for (const e of entries) {
+    if (e.deleted || e.data.costKind !== "yield") continue;
+    if (acceptedIds) {
+      if (!acceptedIds.has(e.id)) continue;
+    } else {
+      if (
+        e.data.assetId !== asset.id ||
+        !str(e, "costSourceId").trim() ||
+        !isCostOnlyEntry(e) ||
+        parseDecimal(str(e, "costAmount")) !== 0n
+      ) {
+        continue;
+      }
+    }
+    const q = parseDecimal(str(e, "costQuantity"));
+    if (q === null || q <= 0n) continue;
+    const at = str(e, "at");
+    const instant = Date.parse(at);
+    if (!Number.isFinite(instant)) continue;
+    totalCount += 1;
+    totalQuantity += q;
+    if (!sinceAt || instant < Date.parse(sinceAt)) sinceAt = at;
+
+    const dayKey = businessMinute(instant).slice(0, 10);
+    const existing = byDay.get(dayKey);
+    if (existing) {
+      existing.count += 1;
+      existing.quantity += q;
+      if (instant > Date.parse(existing.dateIso)) existing.dateIso = at;
+    } else {
+      byDay.set(dayKey, { dayKey, dateIso: at, count: 1, quantity: q });
+    }
+  }
+
+  const price = matchingQuotePrice ? parseQuote(matchingQuotePrice) : null;
+  const presentValueScaled =
+    price !== null && price >= 0n && totalQuantity > 0n
+      ? (totalQuantity * price) / SCALE
+      : null;
+
+  const days = [...byDay.values()].sort((a, b) => b.dayKey.localeCompare(a.dayKey));
+  return { totalCount, totalQuantity, sinceAt, presentValueScaled, days };
+}
+
+const ONE_YUAN_SCALED_PRODUCT = SCALE * SCALE;
+const AUTO_SYNC_MATCH_TOLERANCE = 1_000_000n; // 1e-6 (covers minor Simple Earn rounding between syncs)
+
+/**
+ * Identify tiny automated balance ticks (< ¥1 CNY) on holding `set` snapshots so they don't flood
+ * asset/wallet flow lists. Never hides opening (0/null → +), closing (+ → 0), manual deltas, or
+ * entries with a custom user note.
+ */
+export function isMicroSyncFlowEntry(
+  entry: Entity,
+  change: { previous: bigint | null; after: bigint; delta: bigint | null } | undefined,
+  fallbackPriceCny?: bigint | null,
+): boolean {
+  if (entry.data.mode !== "set" || !entry.data.assetId) return false;
+  if (!change || change.previous === null || change.previous === 0n || change.after === 0n || change.delta === null) {
+    return false;
+  }
+  const reason = str(entry, "reason").trim();
+  if (reason !== "" && reason !== "自动同步") return false;
+  const price = parseDecimal(str(entry, "unitPrice")) ?? fallbackPriceCny ?? null;
+  if (price === null || price <= 0n) return false;
+  const absDelta = change.delta < 0n ? -change.delta : change.delta;
+  return absDelta * price < ONE_YUAN_SCALED_PRODUCT;
+}
+
+export type AutoDcaRow = {
+  id: string;
+  at: string;
+  walletId: string;
+  title: string;
+  subtitle: string;
+  amountText: string;
+};
+
+/** Accepted post-baseline OKX recurring buy rows for a specific asset, newest first. */
+export function buildAutoDcaRows(
+  asset: Entity,
+  entries: Entity[],
+  cost: TreasuryCost,
+): AutoDcaRow[] {
+  const symbol = str(asset, "symbol") || str(asset, "name");
+  const acceptedBuyIds = new Set(
+    cost.points.filter((p) => p.kind === "buy").map((p) => p.id),
+  );
+  if (acceptedBuyIds.size === 0) return [];
+
+  return entries
+    .filter(
+      (e) =>
+        !e.deleted &&
+        acceptedBuyIds.has(e.id) &&
+        e.data.costKind === "buy" &&
+        Boolean(str(e, "costSourceId").trim()) && !str(e, "costSourceId").includes(":spot:"),
+    )
+    .sort((a, b) => Date.parse(str(b, "at")) - Date.parse(str(a, "at")) || b.id.localeCompare(a.id))
+    .flatMap((e) => {
+      const q = parseDecimal(str(e, "costQuantity"));
+      const amount = parseDecimal(str(e, "costAmount"));
+      if (q === null || q <= 0n || amount === null || amount < 0n) return [];
+      const unitAvg = (amount * SCALE) / q;
+      const reason = str(e, "reason");
+      return [
+        {
+          id: e.id,
+          at: str(e, "at"),
+          walletId: str(e, "walletId"),
+          title: reason && reason !== "自动同步" ? reason : "自动定投买入",
+          subtitle: `+${formatDecimal(q, 8)} ${symbol} · 单价 ${formatCostScaled(unitAvg, cost.currency, { unitPrice: true })}`,
+          amountText: formatCostScaled(amount, cost.currency),
+        },
+      ];
+    });
+}
+
+/**
+ * Find `mode: "set"` balance snapshot IDs on an auto-synced wallet whose delta is already fully
+ * explained by accepted post-baseline auto DCA (+ Earn) entries in the same sync window, so the
+ * asset's trade+DCA flow does not show duplicate rows for the same DCA purchase.
+ */
+export function buildAutoSyncMatchedSetIds(
+  assetId: string,
+  entries: Entity[],
+  cost: TreasuryCost,
+  entryChanges: Readonly<Record<string, { previous: bigint | null; after: bigint; delta: bigint | null }>>,
+): Set<string> {
+  const matched = new Set<string>();
+  const acceptedAutoIds = new Set(
+    cost.points.filter((p) => p.kind === "buy" || p.kind === "yield").map((p) => p.id),
+  );
+  if (acceptedAutoIds.size === 0) return matched;
+
+  const autoEventsByWallet = new Map<string, { time: number; kind: "buy" | "yield"; qty: bigint }[]>();
+  for (const e of entries) {
+    if (e.deleted || !acceptedAutoIds.has(e.id) || !str(e, "costSourceId").trim()) continue;
+    const kind = e.data.costKind;
+    if (kind !== "buy" && kind !== "yield") continue;
+    const q = parseDecimal(str(e, "costQuantity"));
+    const t = Date.parse(str(e, "at"));
+    if (q === null || q <= 0n || !Number.isFinite(t)) continue;
+    const wid = str(e, "walletId");
+    const list = autoEventsByWallet.get(wid) ?? [];
+    list.push({ time: t, kind, qty: q });
+    autoEventsByWallet.set(wid, list);
+  }
+  if (autoEventsByWallet.size === 0) return matched;
+
+  const setsByWallet = new Map<string, { id: string; time: number; reason: string }[]>();
+  for (const e of entries) {
+    if (e.deleted || e.data.assetId !== assetId || isCostOnlyEntry(e) || e.data.mode !== "set") continue;
+    const wid = str(e, "walletId");
+    if (!autoEventsByWallet.has(wid)) continue;
+    const t = Date.parse(str(e, "at"));
+    if (!Number.isFinite(t)) continue;
+    const list = setsByWallet.get(wid) ?? [];
+    list.push({ id: e.id, time: t, reason: str(e, "reason").trim() });
+    setsByWallet.set(wid, list);
+  }
+
+  for (const [wid, sets] of setsByWallet) {
+    sets.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
+    const events = autoEventsByWallet.get(wid) ?? [];
+    let prevTime = -Infinity;
+    for (const s of sets) {
+      const ch = entryChanges[s.id];
+      if (
+        (s.reason === "" || s.reason === "自动同步") &&
+        ch &&
+        ch.previous !== null &&
+        ch.previous > 0n &&
+        ch.after > 0n &&
+        ch.delta !== null &&
+        ch.delta > 0n
+      ) {
+        let autoSum = 0n;
+        let hasBuy = false;
+        for (const ev of events) {
+          if (ev.time > prevTime && ev.time <= s.time) {
+            autoSum += ev.qty;
+            if (ev.kind === "buy") hasBuy = true;
+          }
+        }
+        const diff = ch.delta > autoSum ? ch.delta - autoSum : autoSum - ch.delta;
+        if (hasBuy && diff <= AUTO_SYNC_MATCH_TOLERANCE) {
+          matched.add(s.id);
+        }
+      }
+      prevTime = s.time;
+    }
+  }
+  return matched;
+}
+
+export function formatBasisSummary(asset: Entity, cost: TreasuryCost): string | null {
+  if (!cost.hasBasis) return null;
+  const symbol = str(asset, "symbol") || str(asset, "name");
+  const basisAt = str(asset, "costBasisAt");
+  const basisQty = parseDecimal(str(asset, "costBasisQuantity"));
+  const basisAmount = parseDecimal(str(asset, "costBasisAmount"));
+  if (basisQty === null || basisAmount === null) return null;
+  const when = formatCostDate(basisAt, { includeTime: true });
+  if (basisQty === 0n) {
+    return `空仓起算点：${when} · 从 0 ${symbol} 起算（含该时刻及之后买入与收益）`;
+  }
+  const unitAvg = (basisAmount * SCALE) / basisQty;
+  return `起算基线：${when} · ${formatDecimal(basisQty, 8)} ${symbol} · 均价 ${formatCostScaled(unitAvg, cost.currency, { unitPrice: true })}`;
 }

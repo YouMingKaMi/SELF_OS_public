@@ -337,9 +337,15 @@ struct TodayScheduleCard: View {
 // MARK: - Schedule Main Screen
 
 struct ScheduleScreen: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
-  @State private var selectedDay = Day.today
+  @State private var selectedDay: String
   @State private var viewMode = "compact" // "compact" | "grid"
+
+  init(initialDay: String? = nil) {
+    let day = (initialDay?.isEmpty == false) ? initialDay! : Day.today
+    _selectedDay = State(initialValue: day)
+  }
   @State private var showTrace = false
   @State private var addingEvent = false
   @State private var draftHour: String? = nil
@@ -374,7 +380,7 @@ struct ScheduleScreen: View {
   }
 
   var body: some View {
-    let today = Day.today
+    let today = businessDay
     let week = ScheduleClock.weekDays(containing: selectedDay)
     let allEvents = studio.all("calendarEvent")
     let allTasks = studio.all("task")
@@ -549,6 +555,10 @@ struct ScheduleScreen: View {
       }
     }
     .studioScreen("日程")
+    .onChange(of: businessDay) { previous, current in
+      guard !addingEvent && !showTimeBlock else { return }
+      selectedDay = BusinessDate.following(selectedDay, from: previous, to: current)
+    }
     .toolbar(.hidden, for: .tabBar)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1039,6 +1049,7 @@ struct CalendarEventEditorSheet: View {
   @State private var tone: ScheduleTone = .default
   @State private var location = ""
   @State private var focusId = ""
+  @State private var initialFocusId = ""
   @State private var repeatKind = "none"
   @State private var repeatInterval = 1
   @State private var repeatWeekdays: Set<String> = []
@@ -1116,7 +1127,7 @@ struct CalendarEventEditorSheet: View {
           }
         }.listRowBackground(Ink.raised)
 
-        Section("色标与联动") {
+        Section(studio.isFeatureEnabled(.focus) ? "色标与联动" : "色标") {
           HStack(spacing: 12) {
             ForEach(ScheduleTone.allCases) { t in
               Button {
@@ -1131,7 +1142,7 @@ struct CalendarEventEditorSheet: View {
             }
           }.padding(.vertical, 4)
 
-          if !focuses.isEmpty {
+          if studio.isFeatureEnabled(.focus) && !focuses.isEmpty {
             Picker("关联当下焦点", selection: $focusId) {
               Text("不关联").tag("")
               ForEach(focuses) { f in Text(f.title).tag(f.id) }
@@ -1226,7 +1237,9 @@ struct CalendarEventEditorSheet: View {
     }
     tone = ScheduleTone.of(data["tone"]?.stringValue ?? "")
     location = data["location"]?.stringValue ?? ""
-    focusId = data["focusId"]?.stringValue ?? ""
+    let loadedFocus = data["focusId"]?.stringValue ?? ""
+    focusId = loadedFocus
+    initialFocusId = loadedFocus
     note = data["note"]?.stringValue ?? ""
 
     // Load series repeat rule from root if editing a recurring occurrence
@@ -1261,8 +1274,10 @@ struct CalendarEventEditorSheet: View {
       "tone": .string(tone.rawValue),
       "location": location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .null : .string(location.trimmingCharacters(in: .whitespacesAndNewlines)),
       "note": note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .null : .string(note.trimmingCharacters(in: .whitespacesAndNewlines)),
-      "focusId": focusId.isEmpty ? .null : .string(focusId),
     ]
+    if studio.isFeatureEnabled(.focus), (editingOccurrence == nil ? !focusId.isEmpty : focusId != initialFocusId) {
+      data["focusId"] = focusId.isEmpty ? .null : .string(focusId)
+    }
     if !stripRecurrence {
       if repeatKind == "none" {
         data["repeat"] = .string("none")

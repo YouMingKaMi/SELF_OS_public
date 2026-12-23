@@ -17,4 +17,15 @@ final class BusinessDateTests: XCTestCase {
     XCTAssertEqual(BusinessDate.day(morning), "2027-01-01")
     XCTAssertEqual(BusinessDate.nextMidnight(after: morning), next)
   }
+
+  func testOpenScreensAdvanceAfterSleepAndRetainHistoricalSelections() {
+    func next(_ key: String) -> String {
+      BusinessDate.following(key, from: "2026-12-31", to: "2027-01-03")
+    }
+    XCTAssertEqual(next("2026-12-31"), "2027-01-03")
+    XCTAssertEqual(next("2026-12"), "2027-01")
+    XCTAssertEqual(next("2026-12-30"), "2026-12-30")
+    XCTAssertEqual(next("2026-11"), "2026-11")
+    XCTAssertEqual(next("2027-07-01"), "2027-07-01")
+  }
 }

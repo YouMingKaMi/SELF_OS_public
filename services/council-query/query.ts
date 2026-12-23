@@ -180,6 +180,22 @@ function inSection(row: AnyEntity, section: string) {
   return true;
 }
 
+// Keep the same public projection for keyword matching and responses. Connector
+// binding metadata is operational state, even when a reader has access to wallets.
+const publicWalletFields = new Set([
+  "name", "category", "asset", "currency", "unitPrice", "exchangeRate",
+  "syncObservedAt", "syncSuccessAt", "syncHealth", "syncPaused", "syncUnverified", "syncGapAt",
+]);
+function readableData(row: AnyEntity): AnyEntity["data"] {
+  if (row.type === "wallet")
+    return Object.fromEntries(Object.entries(row.data).filter(([key]) => publicWalletFields.has(key)));
+  if (row.type === "walletEntry" && row.data.costSourceId !== undefined) {
+    const { costSourceId: _source, ...data } = row.data;
+    return data;
+  }
+  return row.data;
+}
+
 function page(
   rows: AnyEntity[],
   offset: number,
@@ -194,7 +210,7 @@ function page(
       typeof row.data.body === "string" ? row.data.body.length : 0;
     let data = daysOnly
       ? { day: row.data.day, complete: row.data.complete }
-      : row.data;
+      : readableData(row);
     if (!daysOnly && originalLength > 16_000)
       data = {
         ...data,
@@ -294,7 +310,7 @@ export function filterRecords(
           typeof row.data.habitId === "string" &&
           ids.includes(row.data.habitId))) &&
       (!query ||
-        Object.values(row.data).some((value) =>
+        Object.values(readableData(row)).some((value) =>
           String(value ?? "")
             .toLowerCase()
             .includes(query),

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import "./mobile-writing.css";
+import { AcademyToday } from "../Academy.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { arr, monthNow, perform, str, today } from "../../ui/shared.tsx";
 import { downloadFile } from "../../ui/download.ts";
@@ -12,6 +13,7 @@ import {
 } from "../../ui/document-draft.ts";
 import { useDocumentSearch } from "../../data/document-search.ts";
 import { documentMarkdownParts, documentsMarkdown } from "../document-export.ts";
+import { useMarkdownNoteImport } from "../document-import.ts";
 import {
   applyPatch,
   fieldPatch,
@@ -143,10 +145,13 @@ function sanitizeDocData(kind: DocKind, raw: Data): Data {
 }
 
 export function MobileDocuments({
-  kind,
+  kind, domainId, initialNote,
 }: {
+  initialNote?: string;
   kind: "monthly" | "note" | "thought";
+  domainId?: string;
 }) {
+  const newDraftKey = domainId ? kind + ":" + domainId + ":new" : kind + ":new";
   const { entities } = useEntities("document");
   const { entities: domains } = useEntities("domain");
 
@@ -157,15 +162,17 @@ export function MobileDocuments({
   const [creating, setCreating] = useState(false);
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const [toast, setToast] = useState("");
+  const markdownImport = useMarkdownNoteImport(() => setQuery(""),
+    domainId ?? (domainFilter !== "all" && domainFilter !== "__none__" ? domainFilter : undefined));
 
   // Reset open document if kind switches
   useEffect(() => {
-    setOpenDocId(null);
+    setOpenDocId(initialNote ?? null);
     setCreating(false);
     setQuery("");
     setDomainFilter("all");
     setTagFilter("all");
-  }, [kind]);
+  }, [kind, initialNote]);
 
   const kindTitle = KIND_TITLES[kind];
 
@@ -179,13 +186,13 @@ export function MobileDocuments({
 
   const allDocs = useMemo(() => {
     return entities
-      .filter((e) => !e.deleted && e.data.kind === kind)
+      .filter((e) => !e.deleted && e.data.kind === kind && (!domainId || e.data.domainId === domainId))
       .sort(
         (a, b) =>
           docSortKey(b, kind).localeCompare(docSortKey(a, kind)) ||
           b.updatedAt.localeCompare(a.updatedAt),
       );
-  }, [entities, kind]);
+  }, [entities, kind, domainId]);
 
   const matches = useDocumentSearch(entities, query.trim());
 
@@ -269,8 +276,8 @@ export function MobileDocuments({
     window.setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 2000);
   }
 
-  function startNewDocument() {
-    const draftKey = `${kind}:new`;
+  function startNewDocument(review = false) {
+    const draftKey = newDraftKey;
     if (!readDocumentDraft(draftKey)) {
       const m = monthNow();
       const base: Data =
@@ -285,11 +292,12 @@ export function MobileDocuments({
           : {
               kind,
               day: today(),
-              title: "",
+              title: review ? today() + " · 复盘" : "",
               body: "",
               ...(kind === "note" && domainFilter !== "all" && domainFilter !== "__none__"
                 ? { domainId: domainFilter, source: "unknown" }
                 : {}),
+              ...(domainId ? { domainId, source: review ? "original" : "unknown" } : {}),
               ...(kind === "thought" && tagFilter !== "all"
                 ? { tags: [tagFilter] }
                 : {}),
@@ -303,7 +311,7 @@ export function MobileDocuments({
   async function exportAllMarkdown() {
     if (!allDocs.length) return;
     const d = today();
-    await downloadFile(`${kindTitle}-${d}.md`, "text/markdown;charset=utf-8", async (write) => {
+    const outcome = await downloadFile(`${kindTitle}-${d}.md`, "text/markdown", async (write) => {
       let chunk = "";
       for (const part of documentMarkdownParts(allDocs, kindTitle, d)) {
         chunk += part;
@@ -314,7 +322,8 @@ export function MobileDocuments({
       }
       if (chunk) await write(chunk);
     });
-    flash(`已导出 ${allDocs.length} 篇`);
+    if (outcome === "android") flash("请在系统窗口选择保存位置");
+    else if (outcome === "saved") flash(`已导出 ${allDocs.length} 篇`);
   }
 
   const listMenuItems: ActionSheetItem[] = useMemo(() => {
@@ -322,7 +331,7 @@ export function MobileDocuments({
       {
         label: kind === "monthly" ? "新建月报" : "新建文章",
         icon: "plus",
-        onClick: startNewDocument,
+        onClick: () => startNewDocument(),
       },
     ];
     if (allDocs.length > 0) {
@@ -351,7 +360,8 @@ export function MobileDocuments({
   if (creating) {
     return (
       <MobileDocumentDetail
-        key={`${kind}:new`}
+        key={newDraftKey}
+        domainId={domainId}
         kind={kind}
         doc={null}
         domains={domains}
@@ -367,10 +377,18 @@ export function MobileDocuments({
     );
   }
 
+  if (domainId && openDocId !== null && !activeDoc) {
+    return (
+      <MobileSubPage title="资料笔记" onBack={() => setOpenDocId(null)}>
+        <InkEmpty text="这篇文章已移出当前领域" />
+      </MobileSubPage>
+    );
+  }
   if (openDocId !== null) {
     return (
       <MobileDocumentDetail
         key={openDocId}
+        domainId={domainId}
         kind={kind}
         doc={activeDoc}
         domains={domains}
@@ -387,6 +405,9 @@ export function MobileDocuments({
   return (
     <InkScreen>
       <MobileToolbar>
+        {kind === "note" && (
+          <InkNavIcon icon="upload" label={markdownImport.busy ? "正在导入" : "导入 Markdown"} onClick={markdownImport.pick} />
+        )}
         {allDocs.length > 0 && (
           <InkNavIcon
             icon="ellipsis"
@@ -397,17 +418,32 @@ export function MobileDocuments({
         <InkNavIcon
           icon="plus"
           label={kind === "monthly" ? "新建月报" : "新建文章"}
-          onClick={startNewDocument}
+          onClick={() => startNewDocument()}
         />
       </MobileToolbar>
 
+      {kind === "note" && (
+        <>
+          <input {...markdownImport.inputProps} />
+          {markdownImport.message && <small role="status">{markdownImport.message}</small>}
+        </>
+      )}
+
+      {domainId && (
+        <div className="academy-actions">
+          <AcademyToday domainId={domainId} />
+          <button className="mk-pill solid" onClick={() => startNewDocument(true)}>
+            {readDocumentDraft(newDraftKey) ? "继续草稿" : "写今日复盘"}
+          </button>
+        </div>
+      )}
       <InkSearch
         value={query}
         onChange={setQuery}
         placeholder="搜索标题或正文…"
       />
 
-      {kind === "note" && domainChips.length > 1 && (
+      {kind === "note" && !domainId && domainChips.length > 1 && (
         <InkChipBar
           size="sm"
           value={domainFilter}
@@ -504,7 +540,7 @@ export function MobileDocuments({
               <button
                 type="button"
                 className="mk-pill solid"
-                onClick={startNewDocument}
+                onClick={() => startNewDocument()}
               >
                 <Icon name="plus" size={15} />
                 <span>{kind === "monthly" ? "写本月月报" : "开始写作"}</span>
@@ -529,7 +565,7 @@ export function MobileDocuments({
 /* ─────────────────────────── Pushed Document Reader & Editor ─────────────────────────── */
 
 function MobileDocumentDetail({
-  kind,
+  kind, domainId,
   doc,
   domains,
   domainNameById,
@@ -539,6 +575,7 @@ function MobileDocumentDetail({
   onDeleted,
 }: {
   kind: DocKind;
+  domainId?: string;
   doc: Entity | null;
   domains: readonly Entity[];
   domainNameById: Map<string, string>;
@@ -548,7 +585,7 @@ function MobileDocumentDetail({
   onDeleted: () => void;
 }) {
   const isNew = doc === null;
-  const draftKey = `${kind}:${isNew ? "new" : doc.id}`;
+  const draftKey = isNew && domainId ? kind + ":" + domainId + ":new" : `${kind}:${isNew ? "new" : doc.id}`;
   const savedDraft = useDocumentDraft(draftKey);
 
   const [editing, setEditing] = useState(initialEditing);
@@ -642,6 +679,7 @@ function MobileDocumentDetail({
       return;
     }
     const clean = sanitizeDocData(kind, draft);
+    if (domainId && isNew) clean.domainId = domainId;
     setSaving(true);
     try {
       const currentDraftSnap = readDocumentDraft(draftKey);
@@ -670,7 +708,7 @@ function MobileDocumentDetail({
 
   function handleBack() {
     if (isNew) {
-      if (!editTitle.trim() && !editBody.trim()) {
+      if (!editBody.trim() && (!editTitle.trim() || (domainId && editTitle === editDay + " · 复盘"))) {
         clearDocumentDraft(draftKey);
         onBack();
         return;
@@ -764,10 +802,11 @@ function MobileDocumentDetail({
     if (!doc) return;
     const safeName = (str(doc, "title") || KIND_TITLES[kind]).replace(/[\\/:*?"<>|]/g, "-");
     const md = documentsMarkdown([doc], str(doc, "title") || KIND_TITLES[kind], today());
-    await downloadFile(`${safeName}.md`, "text/markdown;charset=utf-8", async (write) => {
+    const outcome = await downloadFile(`${safeName}.md`, "text/markdown", async (write) => {
       await write(md);
     });
-    flash("已导出 .md");
+    if (outcome === "android") flash("请在系统窗口选择保存位置");
+    else if (outcome === "saved") flash("已导出 .md");
   }
 
   const pageTitle = isNew
@@ -927,6 +966,7 @@ function MobileDocumentDetail({
                   <select
                     className="mw-meta-select"
                     aria-label="资料领域"
+                    disabled={Boolean(domainId)}
                     value={editDomainId}
                     onChange={(e) => {
                       const nextDomain = e.target.value;
@@ -1097,6 +1137,7 @@ function MobileDocumentDetail({
                   <select
                     className="mk-form-select"
                     value={metaDomainId}
+                    disabled={Boolean(domainId)}
                     onChange={(e) => setMetaDomainId(e.target.value)}
                   >
                     <option value="">不属于领域</option>

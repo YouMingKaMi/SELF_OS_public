@@ -1,26 +1,72 @@
-const CACHE='council-task-shell-v1';
-// Let the previous worker serve its build until its clients close.
-self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(PRECACHE))));
-self.addEventListener('activate',event=>event.waitUntil((async()=>{
- const stale=(await caches.keys()).filter(name=>name.startsWith('council-task-shell-')&&name!==CACHE);
- await Promise.all(stale.map(name=>caches.delete(name)));
- await self.clients.claim();
-})()));
-self.addEventListener('fetch',event=>{
- const url=new URL(event.request.url);
- if(event.request.method!=='GET'||url.origin!==self.location.origin||url.pathname.startsWith('/v1/'))return;
- event.respondWith((async()=>{
-  const cache=await caches.open(CACHE);
-  // Pages: network first, so a new deploy shows at once; the cached shell only when offline. API requests never enter this cache.
-  if(event.request.mode==='navigate'){
-   // Keep the cached HTML from this build paired with the files it references.
-   try{return await fetch(event.request);}
-   catch{return (await cache.match('/'))??Response.error();}
+const CACHE = "council-task-shell-v1";
+
+// Leave the active build intact until all of its clients close.
+self.addEventListener("install", (event) =>
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await cache.addAll(
+        PRECACHE.map((path) => new Request(path, { cache: "reload" })),
+      );
+      // A deployment can switch the HTML between downloading this worker and its
+      // resources. Never activate a shell whose entry point is missing offline.
+      const shell = await cache.match("/", { ignoreVary: true });
+      if (!shell || !(await shell.text()).includes('src="' + ENTRY + '"')) {
+        await caches.delete(CACHE);
+        throw new Error("OFFLINE_BUILD_CHANGED");
+      }
+    })(),
+  ),
+);
+
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    (async () => {
+      const stale = (await caches.keys()).filter(
+        (name) => name.startsWith("council-task-shell-") && name !== CACHE,
+      );
+      await Promise.all(stale.map((name) => caches.delete(name)));
+      await self.clients.claim();
+    })(),
+  ),
+);
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (
+    request.method !== "GET" ||
+    url.origin !== self.location.origin ||
+    /^\/(?:v1|ai|\.well-known)(?:\/|$)/.test(url.pathname)
+  )
+    return;
+  if (request.mode === "navigate") {
+    event.respondWith(
+      (async () => {
+        let response;
+        try {
+          response = await fetch(request);
+          if (response.status < 500) return response;
+        } catch {
+          /* The installed shell remains usable without the network. */
+        }
+        const cache = await caches.open(CACHE);
+        return (
+          (await cache.match("/", { ignoreVary: true })) ??
+          response ??
+          Response.error()
+        );
+      })(),
+    );
+  } else if (PRECACHE.includes(url.pathname)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE);
+        return (
+          (await cache.match(url.pathname, { ignoreVary: true })) ??
+          fetch(request)
+        );
+      })(),
+    );
   }
-  if(PRECACHE.includes(url.pathname)){
-   const cached=await cache.match(url.pathname,{ignoreVary:true});
-   if(cached)return cached;
-  }
-  return fetch(event.request);
- })());
 });

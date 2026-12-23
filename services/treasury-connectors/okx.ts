@@ -1,8 +1,8 @@
 import { createHmac } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import type { TreasuryCostEvent, TreasuryEarnYield } from "../../packages/contracts/treasury-sync.ts";
+import type { EarnCheck, TreasuryCostEvent, TreasuryEarnYield } from "../../packages/contracts/treasury-sync.ts";
 import { formatDecimal, parseDecimal } from "../../modules/treasury/index.ts";
-import { Balances, exchangeScale, filterHoldingsByMinUsd, isPositiveDecimal, parseExchangeDecimal, record, records } from "./balances.ts";
+import { type ExchangeHolding, Balances, exchangeScale, filterHoldingsByMinUsd, isPositiveDecimal, parseExchangeDecimal, record, records } from "./balances.ts";
 import { endpointOrigin, environmentProxy, httpJson, HttpStatusError } from "./http.ts";
 
 export type OkxOptions = {
@@ -12,11 +12,18 @@ export type OkxOptions = {
   baseUrl?: string;
   proxy?: string;
   minValueUsd?: string;
+  onFiltered?: (symbols: string[], balances: ExchangeHolding[]) => void;
   includeTradingEquity?: boolean;
   onStakingUnavailable?: () => void;
 };
 
-export type OkxSyncOptions = OkxOptions & { accountId: string; costSymbols: readonly string[]; sinceMs?: number };
+export type OkxSyncOptions = OkxOptions & {
+  accountId: string;
+  costSymbols: readonly string[];
+  costSinceBySymbol?: Readonly<Record<string, number>>;
+  earnSymbols?: readonly string[];
+  auditFrom?: Record<string, string>;
+};
 
 class OkxApiError extends Error {
   readonly code: string;
@@ -30,7 +37,7 @@ const balance = (value: unknown) => value === "" ? "0" : value;
 
 const usdQuotes = ["USDT", "USDC", "USD"];
 
-function okxClient(options: OkxOptions, request: typeof httpJson) {
+export function okxClient(options: OkxOptions, request: typeof httpJson) {
   const origin = endpointOrigin(options.baseUrl ?? "https://www.okx.com");
   const proxy = options.proxy ?? environmentProxy();
 
@@ -68,7 +75,7 @@ export async function fetchOkxBalances(options: OkxOptions, request = httpJson) 
   return readBalances(options, okxClient(options, request), new Set());
 }
 
-async function readBalances(options: OkxOptions, { query, spotTickers }: OkxClient, tracked: ReadonlySet<string>) {
+async function readBalances(options: OkxOptions, { query, spotTickers }: OkxClient, tracked: ReadonlySet<string>, audit?: Map<string, Record<string, unknown>>) {
   const [funding, trading, savings, staking] = await Promise.all([
     query("/api/v5/asset/balances"),
     query("/api/v5/account/balance"),
@@ -77,11 +84,15 @@ async function readBalances(options: OkxOptions, { query, spotTickers }: OkxClie
       const unsupported = (error instanceof HttpStatusError && !error.fromProxy && error.status === 404) ||
         (error instanceof OkxApiError && ["50038", "51735"].includes(error.code));
       if (!unsupported) throw error;
-      if (tracked.size) throw new Error("OKX 链上赚币余额不可读取，已中止成本同步", { cause: error });
+      if (tracked.size) throw new Error("OKX 链上赚币余额不可读取，已中止同步", { cause: error });
       options.onStakingUnavailable?.();
       return [];
     }),
   ]);
+  if (audit) for (const row of savings) {
+    const symbol = String(row.ccy);
+    audit.set(symbol, audit.has(symbol) ? {} : row);
+  }
   const amounts = new Balances();
   for (const row of funding) amounts.add(row.ccy, balance(row.bal));
   for (const row of trading) {
@@ -112,10 +123,14 @@ async function readBalances(options: OkxOptions, { query, spotTickers }: OkxClie
   const usdPrices = new Map([...prices].map(([symbol, { price }]) => [symbol, price]));
   if (![...usdPrices.values()].some(isPositiveDecimal)) throw new Error(tickerError);
   const retained = new Set(filterHoldingsByMinUsd(holdings, usdPrices, options.minValueUsd).map(({ symbol }) => symbol));
+  const hidden = holdings.filter(row => !tracked.has(row.symbol) && !retained.has(row.symbol));
+  options.onFiltered?.(hidden.map(row => row.symbol), hidden);
   return holdings.filter(({ symbol }) => tracked.has(symbol) || retained.has(symbol));
 }
 
-const dayMs = 86_400_000;
+const hourMs = 3_600_000;
+const dayMs = 24 * hourMs;
+const earnUnit = exchangeScale / 100_000_000n;
 const pageSize = 100;
 const costScale = 1_000_000_000_000n;
 const recurring = "/api/v5/tradingBot/recurring";
@@ -174,24 +189,32 @@ async function* pages(
 
 export async function fetchOkxSyncData(options: OkxSyncOptions, request = httpJson) {
   const client = okxClient(options, request);
-  const tracked = new Set(options.costSymbols.map((symbol) => symbol.trim().toUpperCase()));
-  const sinceMs = options.sinceMs ?? 0;
-  if (!Number.isSafeInteger(sinceMs) || sinceMs < 0) throw malformed();
-  const from = Math.max(0, sinceMs - dayMs);
+  const costSymbols = new Set(options.costSymbols.map((symbol) => symbol.trim().toUpperCase()));
+  const earnSymbols = new Set((options.earnSymbols ?? []).map((symbol) => symbol.trim().toUpperCase()));
+  const tracked = new Set([...costSymbols, ...earnSymbols]);
+  const fromBySymbol = new Map<string, number>();
+  for (const symbol of costSymbols) {
+    const since = options.costSinceBySymbol?.[symbol];
+    if (since === undefined || earnSymbols.has(symbol)) continue;
+    if (!Number.isSafeInteger(since)) throw malformed();
+    fromBySymbol.set(symbol, Math.max(0, since - dayMs));
+  }
   const costEvents: TreasuryCostEvent[] = [];
   const earnYields: TreasuryEarnYield[] = [];
+  const checks = new Map<string, EarnCheck>();
   const inFlight = new Set<string>();
   const unpricedFees = new Set<string>();
 
-  if (tracked.size) {
-    if (!/^[\w.-]{1,32}$/.test(options.accountId) || [...tracked].some((symbol) => !/^[A-Z0-9]{1,32}$/.test(symbol)))
-      throw malformed();
+  if (tracked.size && (!/^[\w.-]{1,32}$/.test(options.accountId) ||
+      [...tracked].some((symbol) => !/^[A-Z0-9]{1,32}$/.test(symbol)))) throw malformed();
+  if (fromBySymbol.size) {
+    const from = Math.min(...fromBySymbol.values());
     const plans = new Set<string>();
     for (const suffix of ["orders-algo-pending", "orders-algo-history"]) {
       for await (const row of pages(client.query, recurring + "/" + suffix, "algoId")) {
         const coins = records(row.recurringList);
         if (coins.some(({ ccy }) => typeof ccy !== "string" || !ccy)) throw malformed();
-        if (!coins.some(({ ccy }) => tracked.has(String(ccy)))) continue;
+        if (!coins.some(({ ccy }) => fromBySymbol.has(String(ccy)))) continue;
         // History is paginated by creation ID. Recently stopped older plans can appear on later pages.
         if (suffix === "orders-algo-history" && milliseconds(row.uTime || row.cTime) < from) continue;
         plans.add(identifier(row.algoId));
@@ -202,15 +225,20 @@ export async function fetchOkxSyncData(options: OkxSyncOptions, request = httpJs
       for await (const row of pages(client.query, recurring + "/sub-orders", "ordId", { algoId })) {
         if (typeof row.instId !== "string" || !row.instId.includes("-")) throw malformed();
         const [symbol, quote] = row.instId.split("-");
-        if (!tracked.has(symbol) || row.side === "sell") continue;
+        const symbolFrom = fromBySymbol.get(symbol);
+        if (symbolFrom === undefined) continue;
+        const time = milliseconds(row.uTime || row.cTime);
+        if (time < symbolFrom) continue;
+        if (row.side === "sell") {
+          inFlight.add(symbol);
+          continue;
+        }
         if (row.side !== "buy") throw malformed();
         if (["live", "partially_filled", "cancelling"].includes(String(row.state))) {
           inFlight.add(symbol);
           continue;
         }
         if (row.state !== "filled" && row.state !== "canceled" && row.state !== "cancelled") throw malformed();
-        const time = milliseconds(row.uTime || row.cTime);
-        if (time < from) continue;
         const filled = exactAmount(row.accFillSz || "0");
         if (filled === 0n && row.state !== "filled") continue;
         const price = exactAmount(row.avgPx);
@@ -233,8 +261,12 @@ export async function fetchOkxSyncData(options: OkxSyncOptions, request = httpJs
         });
       }
     }
+  }
 
-    const earnFrom = Math.max(from, Date.now() - 31 * dayMs);
+  const earnWindowStart = Date.now() - 31 * dayMs;
+  const earnFromBySymbol = new Map(fromBySymbol);
+  for (const symbol of earnSymbols) earnFromBySymbol.set(symbol, earnWindowStart);
+  if (earnFromBySymbol.size) {
     let previousEarnRequest = -Infinity;
     const readEarnPage: OkxClient["query"] = async (path) => {
       // A month of hourly earnings exceeds OKX's six-requests-per-second limit.
@@ -243,28 +275,122 @@ export async function fetchOkxSyncData(options: OkxSyncOptions, request = httpJs
       previousEarnRequest = Date.now();
       return client.query(path);
     };
-    for (const symbol of tracked) {
-      const earningsByTime = new Map<number, bigint>();
+    for (const [symbol, symbolFrom] of earnFromBySymbol) {
+      const checkpoint = options.auditFrom?.[symbol];
+      const earnFrom = Math.max(checkpoint ? Date.parse(checkpoint) : symbolFrom, earnWindowStart);
+      const earningsByTime = new Map<number, { time: number; reported: bigint; principal: bigint | null; tiers: number }>();
       for await (const row of pages(readEarnPage, "/api/v5/finance/savings/lending-history", "ts", { ccy: symbol })) {
         if (row.ccy !== symbol) throw malformed();
         const time = milliseconds(row.ts);
         if (time < earnFrom) break;
+        if (checkpoint && time <= earnFrom) break;
         const earnings = exactAmount(row.earnings);
-        if (earnings > 0n) earningsByTime.set(time, (earningsByTime.get(time) ?? 0n) + earnings);
+        if (checkpoint && earnings < 0n) throw malformed();
+        const previous = earningsByTime.get(time);
+        const principal = parseExchangeDecimal(row.amt);
+        earningsByTime.set(time, {
+          time, tiers: (previous?.tiers ?? 0) + 1,
+          reported: (previous?.reported ?? 0n) + (earnings > 0n ? earnings : 0n),
+          // Multiple tiers may repeat the account principal. Distinct or missing values cannot prove it.
+          principal: principal !== null && principal > 0n && (!previous || previous.principal === principal)
+            ? principal : null,
+        });
       }
-      for (const [time, total] of earningsByTime) {
+      const hourly = [...earningsByTime.values()].sort((a, b) => a.time - b.time);
+      if (checkpoint) {
+        checks.set(symbol, { symbol, from:checkpoint, ...(hourly.length ? {firstAt:new Date(hourly[0].time).toISOString()} : {}), savings:"0", cumulative:"0", subscribed:"0", traded:"0",
+          tiers:hourly.reduce((total,h) => total+h.tiers,0),
+          reported:asContract(hourly.reduce((total,h) => total+h.reported,0n)) });
+        continue;
+      }
+      for (let index = hourly.length - 1; index >= 0; index--) {
+        const { time, reported, principal, tiers } = hourly[index];
+        let total = reported;
+        const next = hourly[index + 1];
+        const truncated = reported % earnUnit === 0n;
+        if (truncated && principal !== null && next && next.principal !== null) {
+          const elapsed = next.time - time;
+          const change = next.principal - principal;
+          if (elapsed >= 45 * 60_000 && elapsed <= 75 * 60_000 &&
+              change >= reported && change < reported + BigInt(tiers) * earnUnit) total = change;
+        }
+        if (total === 0n) continue;
         const quantity = asContract(total);
         // Report precision below the contract unit as unresolved rather than recording fabricated zero-cost quantity.
         if (quantity === "0") throw new Error("OKX 收益低于国库支持的数量精度");
         earnYields.push({
           symbol, at: new Date(time).toISOString(), quantity,
           sourceId: "okx:earn:" + options.accountId + ":" + symbol + ":" + time,
+          ...(tiers > 1 && truncated ? { truncation: { reported: asContract(reported), tiers } } : {}),
         });
       }
     }
   }
 
   const at = new Date().toISOString();
-  const holdings = await readBalances(options, client, tracked);
-  return { at, holdings, costEvents, earnYields, inFlight: [...inFlight], unpricedFees: [...unpricedFees] };
+  const components = new Map<string, Record<string, unknown>>();
+  const holdings = await readBalances(options, client, tracked, components);
+  for (const check of checks.values()) {
+    try {
+      const saving = components.get(check.symbol);
+      if (!saving || options.includeTradingEquity) throw malformed();
+      check.savings = asContract(exactAmount(saving.amt));
+      check.cumulative = asContract(exactAmount(saving.earnings));
+      await verifyBills(client, check, Date.parse(at));
+    } catch {
+      // Missing proof never authorizes interest. A separate complete balance can still advance.
+      check.incomplete = true;
+    }
+  }
+  return { at, holdings, costEvents, earnYields, earnChecks:[...checks.values()],
+    ...(earnFromBySymbol.size ? { earnWindowStart: new Date(earnWindowStart).toISOString() } : {}), inFlight: [...inFlight], unpricedFees: [...unpricedFees] };
+}
+
+// Inspect both sides of a funding transfer. Do not infer external movements from
+// the net balance or assume the first page covers the requested interval.
+async function verifyBills(client: OkxClient, check: EarnCheck, end: number) {
+  const start = Date.parse(check.from);
+  if (!Number.isFinite(start) || start > end || end - start > 28 * dayMs) throw malformed();
+  let traded = 0n, subscribed = 0n;
+  const transfers: bigint[] = [];
+  for (const trading of [false,true]) {
+    const path = trading ? "/api/v5/account/bills-archive" : "/api/v5/asset/bills";
+    const search = new URLSearchParams({ccy:check.symbol,limit:"100"});
+    const seen = new Set<string>();
+    let last = Infinity;
+    for (let page=0; ; page++) {
+      if (page >= 30) throw malformed();
+      if (page) await setTimeout(250);
+      const rows = await client.query(path + "?" + search);
+      for (const r of rows) {
+        const ts = milliseconds(r.ts);
+        const id = identifier(r.billId);
+        if (r.ccy !== check.symbol || ts > end || ts > last || seen.has(id)) throw malformed();
+        seen.add(id);
+        last = ts;
+        if (ts <= start) break;
+        const change = exactAmount(r.balChg);
+        if (trading) {
+          if (r.type === "2" && r.instType === "SPOT" && ["1","2"].includes(String(r.subType)) &&
+              String(r.instId).startsWith(check.symbol+"-")) traded += change;
+          else if (r.type === "1" && ((r.from === "18" && r.to === "6" && change < 0n) ||
+                    (r.from === "6" && r.to === "18" && change > 0n))) {
+            const i = transfers.indexOf(-change);
+            if (i < 0) throw malformed();
+            transfers.splice(i,1);
+          } else throw malformed();
+        } else if ((r.type === "75" && change < 0n) || (r.type === "76" && change > 0n)) {
+          subscribed -= change;
+        } else if ((r.type === "130" && change > 0n) || (r.type === "131" && change < 0n)) transfers.push(change);
+        else throw malformed();
+      }
+      if (rows.length < 100 || last <= start) break;
+      // A timestamp page can split simultaneous bills. Refuse an ambiguous boundary.
+      if (!trading) throw malformed();
+      search.set("after",identifier(rows.at(-1)!.billId));
+    }
+  }
+  if (transfers.length) throw malformed();
+  check.traded = asContract(traded);
+  check.subscribed = asContract(subscribed);
 }

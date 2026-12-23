@@ -1,3 +1,4 @@
+import { FreedomTransfer } from "../FreedomTransfer.tsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./mobile-freedom.css";
 import { useEntities } from "../../data/entities.ts";
@@ -195,7 +196,7 @@ export function MobileFreedom() {
         assets
           .filter(
             (asset) =>
-              roleOf({ id: asset.id, fallback: "volatile" }) === "stable",
+              roleOf({ id: asset.id, fallback: asset.data.kind === "fiat" && asset.data.symbol === "CNY" ? "stable" : "volatile" }) === "stable",
           )
           .map((asset) => asset.id),
       ),
@@ -242,8 +243,8 @@ export function MobileFreedom() {
       ...assets.map((a) => ({
         id: a.id,
         name: str(a, "name"),
-        group: a.data.kind === "crypto" ? "加密资产" : "股票",
-        fallback: "volatile" as Role,
+        group: a.data.kind === "fiat" ? "法币" : a.data.kind === "crypto" ? "加密资产" : "股票",
+        fallback: (a.data.kind === "fiat" && a.data.symbol === "CNY" ? "stable" : "volatile") as Role,
         value: assetValues[a.id]?.value ?? null,
       })),
     ],
@@ -909,7 +910,7 @@ export function MobileFreedom() {
       <InkSectionLabel title="资产归类" aside={`${items.length} 项`} />
       <InkCard>
         {items.length > 0 ? (
-          ["人民币", "外部投资", "加密资产", "股票"].map((group) => {
+          ["人民币", "外部投资", "法币", "加密资产", "股票"].map((group) => {
             const list = items.filter((i) => i.group === group);
             if (!list.length) return null;
             return (
@@ -1098,6 +1099,7 @@ export function MobileFreedom() {
           </div>
         </div>
 
+          <FreedomTransfer settings={settings} items={items} apply={next => setSettings({ ...settings, ...next })} />
         <p className="mf-sheet-note">
           记账起点：从这天起算日均，默认是第一笔日常花销那天。点灯起点：这天已有的稳定资产亮蓝灯，之后的净增长亮金灯。设置与桌面端共享本地偏好。
         </p>

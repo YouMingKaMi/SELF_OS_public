@@ -15,6 +15,28 @@ export function pomodoroDeadline(session: TimeSession) {
   return start + Math.round(Math.max(0, pomodoroSeconds - recordedSeconds(d)) * 1000);
 }
 
+/** First millisecond over the shared pause budget. Closed pauses are the gaps between focus segments. */
+export function pomodoroPauseDeadline(session: TimeSession) {
+  const d = session.data;
+  if (!isPomodoro(session) || d.pomodoroPauseLimit !== "enabled" || d.status !== "paused") return;
+  let lastEnd: number | undefined;
+  let pausedMs = 0;
+  for (const segment of Array.isArray(d.segments) ? d.segments : []) {
+    if (typeof segment !== "string") continue;
+    const [start, end] = segment.split("/").map(Date.parse);
+    // An immediate pause can leave a zero-length focus segment marking the pause instant.
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    if (lastEnd !== undefined) pausedMs += Math.max(0, start - lastEnd);
+    lastEnd = Math.max(lastEnd ?? end, end);
+  }
+  const pausedAt = lastEnd ?? Date.parse(String(d.startedAt ?? ""));
+  if (Number.isFinite(pausedAt)) return pausedAt + Math.max(0, 5 * 60_000 - pausedMs + 1);
+}
+
+export function nextPomodoroDeadline(session: TimeSession) {
+  return pomodoroDeadline(session) ?? pomodoroPauseDeadline(session);
+}
+
 function recordedSeconds(data: TimeSession["data"]) {
   const elapsed = Number(data.elapsedSeconds);
   return Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;

@@ -20,7 +20,7 @@ import { usePreference } from "../ui/shared.tsx";
 
 import { getReleaseChannel, setReleaseChannel, subscribeReleaseChannel } from "../data/release-channel.ts";
 
-const betaFeatures: ReadonlySet<string> = new Set(["focus", "schedule", "excerpts"]);
+const betaFeatures: ReadonlySet<string> = new Set(["focus", "excerpts"]);
 
 export function useReleaseChannel() {
   const channel = useSyncExternalStore(

@@ -48,12 +48,14 @@ enum JournalKind: String {
 }
 
 struct JournalScreen: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
   let kind: JournalKind
   var initialFocus: JournalTransferTarget? = nil
   @State private var day = Day.today
   @State private var month = String(Day.today.prefix(7))
   @State private var draft = ""
+  @State private var saving = false
   @State private var status = "pending"
   @State private var editing: Record?
   @State private var transferring: Record?
@@ -191,6 +193,11 @@ struct JournalScreen: View {
     }
     .toolbar(.hidden, for: .tabBar)
     .studioScreen(kind.title)
+    .onChange(of: businessDay) { previous, current in
+      guard draft.isEmpty && !saving else { return }
+      day = BusinessDate.following(day, from: previous, to: current)
+      month = BusinessDate.following(month, from: previous, to: current)
+    }
     .toolbar {
       if kind == .chronicle {
         ToolbarItem(placement: .topBarTrailing) {
@@ -298,8 +305,9 @@ struct JournalScreen: View {
     }
   }
   func save() {
+    guard !saving else { return }
     let text = draft
-    draft = ""
+    saving = true
     var data: [String: JSONValue] = ["body": .string(text), "day": .string(day)]
     if kind == .idea {
       data["status"] = .string("pending")
@@ -308,7 +316,10 @@ struct JournalScreen: View {
       data["kind"] = .string(kind.rawValue)
       data["complete"] = .bool(false)
     }
-    Task { await studio.save(kind.type, data) }
+    Task {
+      defer { saving = false }
+      if await studio.save(kind.type, data) != nil, draft == text { draft = "" }
+    }
   }
 }
 

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { treasury, treasuryTrend, formatDecimal, parseDecimal, holdingValueCents } from "../index.ts";
 
 const row = (id: string, data: Record<string, unknown>, at = "") => ({ id, updatedAt: at || "2026-01-01T00:00:00Z", data });
@@ -153,4 +154,17 @@ test("treasury: chart sampling retains the opening, extremes, missing intervals 
   for (const [index, value] of [[1_112, -505n], [1_150, null], [1_177, 80_000n]] as const) {
     assert.ok(sampled.some((point) => point.at === rows[index].at && point.value === value));
   }
+});
+
+test("treasury: trend uses a fixed ten-minute window within a Shanghai calendar day", () => {
+  type Point = [string, number | null];
+  const vector: { from: string; points: Point[]; expected: Point[] } = JSON.parse(
+    readFileSync(new URL("./trend-vectors.json", import.meta.url), "utf8"),
+  );
+  const points = vector.points.map(([at, value]) => ({ at, value: BigInt(value ?? 0),
+    ...(value === null ? { partial: true as const } : {}),
+  }));
+  assert.deepEqual(treasuryTrend(points, vector.from), vector.expected.map(([at, value]) => ({
+    at, value: value === null ? null : BigInt(value),
+  })));
 });

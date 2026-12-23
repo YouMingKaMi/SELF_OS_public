@@ -5,6 +5,7 @@ import SwiftUI
 // MARK: - Metrics
 
 struct MetricsScreen: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
   @State private var day = Day.today
   @State private var month = String(Day.today.prefix(7))
@@ -34,6 +35,10 @@ struct MetricsScreen: View {
       if let focus { MetricMonth(metric: focus, month: $month, logs: logs[focus.id] ?? []) }
     }
     .studioScreen("每日指标")
+    .onChange(of: businessDay) { previous, current in
+      day = BusinessDate.following(day, from: previous, to: current)
+      month = BusinessDate.following(month, from: previous, to: current)
+    }
     .toolbar {
       Button {
         form = EntityForm(type: "metric", defaults: ["minimum": .number(0), "maximum": .number(10)])
@@ -151,54 +156,53 @@ struct MetricMonth: View {
 
 struct DaysScreen: View {
   @Environment(Studio.self) private var studio
+  @Environment(\.businessDay) private var today
   @State private var editing: Record?
   @State private var adding = false
   var body: some View {
-    let days = studio.all("importantDay").map { ($0, DayRule.daysUntil($0)) }
-      .sorted { ($0.1 ?? 99999) < ($1.1 ?? 99999) }
+    let agenda = DayRule.agenda(studio.all("importantDay"), from: CalendarDays.date(today) ?? Date())
+    let days = agenda.upcoming
     Page {
-      if let first = days.first, let n = first.1 {
+      if let first = days.first {
+        let n = first.days
         Card {
           VStack(alignment: .leading, spacing: 6) {
             Text("下一个").font(Ink.meta).foregroundStyle(Ink.text3)
-            Text(first.0.title).font(.system(size: 22, weight: .bold)).foregroundStyle(Ink.text)
+            Text(first.record.title).font(.system(size: 22, weight: .bold)).foregroundStyle(Ink.text)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text(n == 0 ? "就是今天" : "\(n)").font(.system(size: 64, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(n == 0 ? Ink.amber : Ink.text)
               if n > 0 { Text("天后").font(Ink.body).foregroundStyle(Ink.text2) }
             }
-            if let next = DayRule.next(first.0) {
-              Text(CalendarDays.string(next) + " · " + DayRule.lunarText(next)).font(Ink.meta)
-                .foregroundStyle(Ink.text3)
+            Text(CalendarDays.string(first.date) + " · " + DayRule.lunarText(first.date)).font(Ink.meta)
+              .foregroundStyle(Ink.text3)
+          }
+        }.onTapGesture { editing = first.record }
+      }
+      if days.count > 1 || !agenda.invalid.isEmpty {
+        Card {
+          VStack(spacing: 0) {
+            ForEach(days.dropFirst()) { item in
+              if item.id != days.dropFirst().first?.id { Hairline() }
+              dayRow(item.record, date: item.date, remaining: item.days)
+            }
+            ForEach(agenda.invalid) { item in
+              if days.count > 1 || item.id != agenda.invalid.first?.id { Hairline() }
+              dayRow(item, date: nil, remaining: nil)
             }
           }
-        }.onTapGesture { editing = first.0 }
+        }
+      } else if days.isEmpty {
+        Card { EmptyNote(text: agenda.ended.isEmpty ? "生日、纪念日与想记住的日子" : "近期没有要到来的日子") }
       }
-      Card {
-        VStack(spacing: 0) {
-          ForEach(Array(days.dropFirst().enumerated()), id: \.element.0.id) { index, item in
-            if index > 0 { Hairline() }
-            Button {
-              editing = item.0
-            } label: {
-              HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
-                  Text(item.0.title).font(Ink.row).foregroundStyle(Ink.text)
-                  Text(
-                    (DayRule.next(item.0).map { CalendarDays.string($0) } ?? "日期待检查") + " · "
-                      + (item.0.text("calendar") == "lunar" ? "农历" : "公历") + " · " + Words.of(item.0.text("repeat"))
-                  ).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-                }
-                Spacer()
-                if let n = item.1 {
-                  Text(n == 0 ? "今天" : "\(n)").font(Ink.figureSmall).monospacedDigit()
-                    .foregroundStyle(n <= Int(item.0.number("remindDays")) ? Ink.amber : Ink.text)
-                  if n > 0 { Text("天").font(Ink.meta).foregroundStyle(Ink.text3) }
-                }
-              }.padding(.vertical, 11)
-            }.buttonStyle(.row)
-          }
-          if days.count <= 1 { EmptyNote(text: days.isEmpty ? "生日、纪念日与想记住的日子" : "只有这一个日子") }
+      if !agenda.ended.isEmpty {
+        Card {
+          DisclosureGroup("已结束（\(agenda.ended.count)）") {
+            ForEach(agenda.ended) { item in
+              Hairline()
+              dayRow(item, date: DayRule.date(item), remaining: nil)
+            }
+          }.font(Ink.row)
         }
       }
     }
@@ -212,6 +216,26 @@ struct DaysScreen: View {
     }
     .sheet(item: $editing) { DayEditor(record: $0) }
     .sheet(isPresented: $adding) { DayEditor(record: nil) }
+  }
+
+  private func dayRow(_ item: Record, date: Date?, remaining: Int?) -> some View {
+    Button { editing = item } label: {
+      HStack(alignment: .center) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(item.title).font(Ink.row).foregroundStyle(Ink.text)
+          Text(
+            (date.map(CalendarDays.string) ?? "日期待检查") + " · "
+              + (item.text("calendar") == "lunar" ? "农历" : "公历") + " · " + Words.of(item.text("repeat"))
+          ).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+        }
+        Spacer()
+        if let n = remaining {
+          Text(n == 0 ? "今天" : "\(n)").font(Ink.figureSmall).monospacedDigit()
+            .foregroundStyle(n <= Int(item.number("remindDays")) ? Ink.amber : Ink.text)
+          if n > 0 { Text("天").font(Ink.meta).foregroundStyle(Ink.text3) }
+        }
+      }.padding(.vertical, 11)
+    }.buttonStyle(.row)
   }
 }
 
@@ -238,6 +262,7 @@ struct DayEditor: View {
             Text("农历").tag(true)
           }.pickerStyle(.segmented)
           DatePicker("日期", selection: $date, displayedComponents: .date)
+            .environment(\.timeZone, DayRule.solar.timeZone)
           if lunar { LabeledContent("对应农历", value: DayRule.lunarText(date)) }
         }.listRowBackground(Ink.raised)
         Section {
@@ -310,14 +335,56 @@ struct DayEditor: View {
 // MARK: - Checklists
 
 struct ChecklistsScreen: View {
+  @Environment(\.businessDay) private var businessDay
   @Environment(Studio.self) private var studio
-  @State private var selected = ""
+  private let initialChecklistId: String?
+  @State private var selected: String
   @State private var editing: Record?
   @State private var adding = false
-  var templates: [Record] { studio.all("checklist") }
-  var current: Record? { templates.first { $0.id == selected } ?? templates.first }
+  @State private var archived = false
+  @State private var archivedExpanded = false
+  @State private var appliedInitialTarget = false
+
+  init(initialChecklistId: String? = nil) {
+    self.initialChecklistId = initialChecklistId
+    _selected = State(initialValue: initialChecklistId ?? "")
+  }
+
+  private var allTemplates: [Record] { studio.all("checklist") }
+  private var activeTemplates: [Record] { allTemplates.filter { !$0.flag("archived") } }
+  private var archivedTemplates: [Record] { allTemplates.filter { $0.flag("archived") } }
+  var templates: [Record] {
+    studio.isBetaMode ? (archived ? archivedTemplates : activeTemplates) : activeTemplates
+  }
+  private var targetedArchived: Record? {
+    guard !studio.isBetaMode, !selected.isEmpty else { return nil }
+    return archivedTemplates.first { $0.id == selected }
+  }
+  var current: Record? {
+    if targetedArchived != nil { return nil }
+    return templates.first { $0.id == selected } ?? templates.first
+  }
+
+  private func applyInitialTargetIfReady() {
+    guard !appliedInitialTarget, let id = initialChecklistId, !id.isEmpty else { return }
+    guard let matched = allTemplates.first(where: { $0.id == id }) else { return }
+    appliedInitialTarget = true
+    if matched.flag("archived") {
+      if studio.isBetaMode {
+        archived = true
+      } else {
+        archivedExpanded = true
+      }
+    }
+  }
+
+  private func setChecklistArchived(_ item: Record, _ flag: Bool) async {
+    var next = item.data
+    next["archived"] = .bool(flag)
+    _ = await studio.save("checklist", next, id: item.id, editBase: item)
+  }
   var body: some View {
-    let day = Day.today
+    let day = businessDay
     let run = current.flatMap { list in
       studio.all("checklistRun").filter { $0.text("checklistId") == list.id && $0.text("day") == day }
         .sorted { lhs, rhs in
@@ -328,8 +395,27 @@ struct ChecklistsScreen: View {
     }
     let state = ChecklistRules.state(current, run: run)
     Page {
+      if studio.isBetaMode {
+        HStack {
+          Button(archived ? "使用中" : "已归档") { archived.toggle() }
+          if let current {
+            Button(archived ? "取消归档" : "归档模板") { Task { await setChecklistArchived(current, !archived) } }
+            Button("删除模板", role: .destructive) { Task { await studio.remove(current) } }
+          }
+        }.buttonStyle(.chip)
+      }
       ChipBar(options: templates.map { ($0.id, $0.title) }, selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 }))
-      if let current {
+      if let targetedArchived {
+        Card {
+          VStack(alignment: .leading, spacing: 10) {
+            Text("「\(targetedArchived.title)」当前已归档").font(Ink.title).foregroundStyle(Ink.text)
+            Text("恢复后即可在正式版正常勾选与编辑。").font(Ink.meta).foregroundStyle(Ink.text3)
+            Button("恢复这份清单") {
+              Task { await setChecklistArchived(targetedArchived, false) }
+            }.buttonStyle(.pillProminent)
+          }
+        }
+      } else if let current {
         Card {
           HStack(alignment: .firstTextBaseline) {
             Text("\(state.checked.count)").font(Ink.figure).monospacedDigit()
@@ -369,7 +455,34 @@ struct ChecklistsScreen: View {
       } else {
         Card { EmptyNote(text: "创建出门、洗澡或睡前清单", icon: "list.bullet.clipboard") }
       }
+      if !studio.isBetaMode && !archivedTemplates.isEmpty {
+        Card {
+          DisclosureGroup("已归档清单（\(archivedTemplates.count)）", isExpanded: $archivedExpanded) {
+            VStack(spacing: 0) {
+              ForEach(Array(archivedTemplates.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Hairline() }
+                HStack(spacing: 12) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(Ink.row).foregroundStyle(Ink.text2)
+                    Text("\(ChecklistRules.state(item, run: nil).items.count) 项").font(.system(size: 12)).foregroundStyle(Ink.text3)
+                  }
+                  Spacer()
+                  Button("恢复") {
+                    Task {
+                      await setChecklistArchived(item, false)
+                      selected = item.id
+                    }
+                  }.buttonStyle(.chip)
+                }.padding(.vertical, 10)
+              }
+            }
+          }
+          .font(Ink.meta).foregroundStyle(Ink.text2)
+        }
+      }
     }
+    .onAppear { applyInitialTargetIfReady() }
+    .onChange(of: allTemplates.map(\.id)) { _, _ in applyInitialTargetIfReady() }
     .studioScreen("准备清单")
     .toolbar {
       Menu {

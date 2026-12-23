@@ -20,7 +20,17 @@ export const referenceFields = (Object.entries(schema) as [EntityType, EntitySpe
   ([source, spec]) => Object.entries(spec.fields).flatMap(([field, metadata]) =>
     metadata.kind === "ref" ? [{ source, field, target: metadata.target as EntityType }] : []),
 );
-type TrashRow = PurgeTrashTarget & { deleted: boolean };
+// These parents are directly removable from ordinary editors. Preserve live children.
+export const guardedParents: ReadonlySet<EntityType> = new Set(["domain", "category", "wallet", "asset", "activity", "checklist"]);
+export function assertRemovable(rows: Iterable<AnyEntity>, type: EntityType, id: string) {
+  if (!guardedParents.has(type)) return;
+  const children = new Set<string>();
+  for (const { source, target } of trashReferences(rows))
+    if (!source.deleted && target.entityType === type && target.entityId === id) children.add(source.entityId);
+  if (children.size) throw new Error("还有 " + children.size + " 条记录使用此项，请先移走关联记录或更改归属。");
+}
+
+type TrashRow = PurgeTrashTarget & { deleted: boolean; peerId?: string };
 export type TrashReference = { source: TrashRow; target: PurgeTrashTarget };
 
 const refsByType = new Map<EntityType, typeof referenceFields>();
@@ -57,6 +67,14 @@ export function planTrashPurge(
     else skipped.push({ ...item, reason: row ? "NOT_DELETED" : "NOT_FOUND" });
   }
 
+  // Transfers are a single deletion unit. Keep both when a client selects just one.
+  for (const [key, item] of candidates) {
+    const peerId = existing.get(key)?.peerId;
+    if (!peerId) continue;
+    const peer = trashKey({ entityType: "walletEntry", entityId: peerId });
+    if (!candidates.has(peer) || existing.get(peer)?.peerId !== item.target.entityId)
+      item.reason = "REFERENCED_BY_TRASHED_RECORD";
+  }
   const outgoing = new Map<string, string[]>();
   for (const { source, target } of references) {
     const targetKey = trashKey(target);

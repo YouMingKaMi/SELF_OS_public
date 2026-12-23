@@ -112,6 +112,7 @@
       "\"elapsed_seconds\"": "double precision",
       "\"running_since\"": "timestamptz",
       "\"timer_mode\"": "text CHECK (\"timer_mode\" IN ('pomodoro'))",
+      "\"pomodoro_pause_limit\"": "text CHECK (\"pomodoro_pause_limit\" IN ('enabled', 'expired'))",
       "\"status\"": "text NOT NULL CHECK (\"status\" IN ('running', 'paused', 'finished', 'cancelled'))",
       "\"note\"": "text",
       "\"manual\"": "boolean",
@@ -202,6 +203,7 @@
   },
   "preparation_checklists": {
     "columns": {
+      "\"archived\"": "boolean",
       "\"name\"": "text NOT NULL",
       "\"items\"": "jsonb",
       "\"item_ids\"": "jsonb"
@@ -352,7 +354,8 @@
       "\"name\"": "text NOT NULL",
       "\"parent_id\"": "uuid",
       "\"necessary\"": "boolean",
-      "\"default_child_id\"": "uuid"
+      "\"default_child_id\"": "uuid",
+      "\"show_meal_types\"": "boolean"
     },
     "foreignKeys": {
       "expense_categories_parent_id_fk": "FOREIGN KEY (owner_id, \"parent_id\") REFERENCES expense_categories(owner_id, id)",
@@ -412,11 +415,27 @@
   "treasury_wallets": {
     "columns": {
       "\"name\"": "text NOT NULL",
-      "\"category\"": "text NOT NULL CHECK (\"category\" IN ('cny', 'external', 'crypto', 'stock'))",
+      "\"category\"": "text NOT NULL CHECK (\"category\" IN ('cny', 'external', 'crypto', 'stock', 'bank'))",
       "\"asset\"": "text",
       "\"currency\"": "text NOT NULL",
       "\"unit_price\"": "numeric",
-      "\"exchange_rate\"": "numeric"
+      "\"exchange_rate\"": "numeric",
+      "\"sync_observed_at\"": "timestamptz",
+      "\"sync_name\"": "text",
+      "\"sync_account\"": "text",
+      "\"sync_identity\"": "text",
+      "\"sync_collector\"": "text",
+      "\"sync_grant\"": "text",
+      "\"sync_suffix\"": "text",
+      "\"sync_minutes\"": "integer",
+      "\"sync_attempt_at\"": "timestamptz",
+      "\"sync_success_at\"": "timestamptz",
+      "\"sync_health\"": "text",
+      "\"sync_paused\"": "boolean",
+      "\"sync_scope\"": "jsonb",
+      "\"sync_unverified\"": "jsonb",
+      "\"sync_earn_from\"": "timestamptz",
+      "\"sync_gap_at\"": "timestamptz"
     },
     "foreignKeys": {},
     "indexes": {}
@@ -425,7 +444,7 @@
     "columns": {
       "\"name\"": "text NOT NULL",
       "\"symbol\"": "text",
-      "\"kind\"": "text NOT NULL CHECK (\"kind\" IN ('crypto', 'stock'))",
+      "\"kind\"": "text NOT NULL CHECK (\"kind\" IN ('crypto', 'stock', 'fiat'))",
       "\"quote_id\"": "text",
       "\"currency\"": "text",
       "\"manual_price\"": "numeric",
@@ -463,7 +482,8 @@
       "\"cost_kind\"": "text CHECK (\"cost_kind\" IN ('buy', 'sell', 'yield'))",
       "\"cost_quantity\"": "numeric",
       "\"cost_amount\"": "numeric",
-      "\"cost_source_id\"": "text"
+      "\"cost_source_id\"": "text",
+      "\"transfer_peer_id\"": "text"
     },
     "foreignKeys": {
       "treasury_entries_wallet_id_fk": "FOREIGN KEY (owner_id, \"wallet_id\") REFERENCES treasury_wallets(owner_id, id)",

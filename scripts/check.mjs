@@ -334,11 +334,79 @@ for (const route of documentedRoutes)
   for (const child of Object.values(value)) refs(child);
 })(contract);
 
+// ---------- 6. Test host isolation ----------
+const testPath = /^(?:tests\/|modules\/[^/]+\/tests\/|apps\/ios\/CouncilCore\/Tests\/)/;
+const hostPath = /(?:^|[\s"'=])(?:file:\/\/)?\/Applications\/SELF OS\.app(?=$|[/\s"'])|(?:^|[\s"'=/])(?:Library\/LaunchAgents|\.config\/selfos-treasury)(?=$|[/\s"'])/;
+const fileMutation = /^(?:writeFile|appendFile|createWriteStream|mkdir|rm|rmdir|unlink|truncate|chmod|chown|utimes)(?:Sync)?$/;
+const fileDestination = /^(?:cp|copyFile|link|symlink)(?:Sync)?$/;
+const processCall = /^(?:exec|execFile|spawn|fork)(?:Sync)?$/;
+const swiftPathArgument = '(?:\\w+:\\s*)?(?:URL\\(\\s*(?:fileURLWithPath|string):\\s*)?"HOST_PATH"';
+const swiftFirstPath = new RegExp(
+  "\\b(?:write|createFile|createDirectory|removeItem|moveItem|replaceItemAt|createSymbolicLink|open)\\s*\\(\\s*" + swiftPathArgument,
+);
+const swiftSecondPath = new RegExp(
+  "\\b(?:copyItem|moveItem|replaceItemAt|linkItem|setAttributes)\\s*\\(\\s*(?:[^(),;]|\\([^()]*\\))*?,\\s*" + swiftPathArgument,
+);
+const hostIsolationMessage = "test must not access the system clipboard or modify or launch a protected host path";
+for (const file of files) {
+  if (!testPath.test(rel(file)) || !/\.(?:[cm]?[jt]sx?|swift)$/.test(file)) continue;
+  const sourceText = read(file);
+
+  if (file.endsWith(".swift")) {
+    // Keep host paths as tokens, while ignoring comments and other strings.
+    const code = sourceText.replace(
+      /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g,
+      (token) => token.startsWith('"') && hostPath.test(token.slice(1, -1)) ? '"HOST_PATH"' : "",
+    );
+    if (
+      /\bNSPasteboard\s*\.\s*general\b/.test(code) ||
+      swiftFirstPath.test(code) || swiftSecondPath.test(code) ||
+      /\bexecutableURL\s*=\s*URL\(\s*fileURLWithPath:\s*"HOST_PATH"/.test(code) ||
+      /\barguments\s*=\s*\[[^\]]*"HOST_PATH"/.test(code)
+    ) fail(file, hostIsolationMessage);
+    continue;
+  }
+
+  const source = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest);
+  function hasHostPath(node) {
+    return (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node))
+      ? hostPath.test(node.text)
+      : Boolean(ts.forEachChild(node, (child) => hasHostPath(child) || undefined));
+  }
+  function touchesHost(node) {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) &&
+        node.expression.text === "NSPasteboard" && node.name.text === "general") return true;
+    if (ts.isCallExpression(node)) {
+      const { expression, arguments: args } = node;
+      const name = ts.isPropertyAccessExpression(expression) ? expression.name.text : expression.getText(source);
+      if (fileMutation.test(name) && args[0] && hasHostPath(args[0])) return true;
+      if (fileDestination.test(name) && args[1] && hasHostPath(args[1])) return true;
+      if (/^rename(?:Sync)?$/.test(name) && args.slice(0, 2).some(hasHostPath)) return true;
+      if (/^open(?:Sync)?$/.test(name) && args[0] && args[1] && hasHostPath(args[0]) &&
+          !/^(?:["'](?:r|rs|sr)["']|0|(?:\w+\.)*O_RDONLY)$/.test(args[1].getText(source))) return true;
+      if (processCall.test(name) && args.slice(0, 2).some(hasHostPath)) return true;
+    }
+    return ts.forEachChild(node, (child) => touchesHost(child) || undefined);
+  }
+  if (touchesHost(source)) fail(file, hostIsolationMessage);
+}
+
+// ---------- 7. Root instructions ----------
+for (const [name, limit] of [["AGENTS.md", 3500], ["GEMINI.md", 2500]]) {
+  const file = path.join(root, name);
+  const bytes = fs.statSync(file, { throwIfNoEntry: false })?.size;
+  if (bytes !== undefined && bytes > limit)
+    fail(file, "root instructions exceed " + limit + " B (" + bytes + " B)");
+}
+const duplicateInstructions = path.join(root, "work/dual-agent-collaboration.md");
+if (files.includes(duplicateInstructions))
+  fail(duplicateInstructions, "duplicate collaboration instructions belong in AGENTS.md or GEMINI.md");
+
 if (problems.length) {
   console.error(problems.join("\n"));
   console.error(`\n${problems.length} architecture violation(s).`);
   process.exit(1);
 }
 console.log(
-  `Architecture checks passed: ${graph.size} source files, ${reached.size} reachable from the web entry, ${owners.size} modules, ${operations.size} API operations, Markdown links.`,
+  `Architecture checks passed: ${graph.size} source files, ${reached.size} reachable from the web entry, ${owners.size} modules, ${operations.size} API operations, Markdown links, test host isolation, root instruction limits.`,
 );

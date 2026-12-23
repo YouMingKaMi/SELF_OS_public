@@ -181,7 +181,11 @@ test(
           "WebKit",
           path.join(root, "apps/macos/SelfOSMacCore.swift"),
           path.join(root, "apps/macos/SelfOSMacApp.swift"),
+          path.join(root, "apps/macos/SelfOSMacTreasury.swift"),
           path.join(root, "apps/macos/SelfOSMacPractice.swift"),
+          path.join(root, "apps/macos/AppLockCore.swift"),
+          path.join(root, "apps/macos/AppLockReviewer.swift"),
+          path.join(root, "apps/macos/AppLockBridge.swift"),
           path.join(root, "apps/macos/SelfOSMacVerify.swift"),
           "-o",
           verifyBin,
@@ -246,6 +250,10 @@ test(
       });
       assert.equal(skipRes.status, 0, skipRes.stderr);
       assert.equal(fs.existsSync(path.join(skipOut, "Contents/MacOS/SelfOSMac")), true);
+      const helper=path.join(skipOut, "Contents/Helpers/SelfOSAppLock");
+      execFileSync("codesign", ["--verify","--strict",helper]);
+      const job=path.join(skipOut,"Contents/Library/LaunchAgents/org.personalcouncil.next.mac.applock.plist");
+      assert.equal(execFileSync("plutil", ["-extract","BundleProgram","raw",job], {encoding:"utf8"}).trim(),"Contents/Helpers/SelfOSAppLock");
       assert.equal(skipRes.stdout.includes("synthetic.example"), false, "Install log must omit full endpoint URL");
       execFileSync("codesign", ["--verify", "--deep", "--strict", skipOut]);
 

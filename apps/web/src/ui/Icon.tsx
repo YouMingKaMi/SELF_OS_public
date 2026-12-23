@@ -300,6 +300,12 @@ const paths: Record<string, React.ReactNode> = {
       <path d="m16 16 5 5" />
     </>
   ),
+  appLock: (
+    <>
+      <rect x="4.5" y="10" width="15" height="11" rx="3" />
+      <path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2" />
+    </>
+  ),
   settings: (
     <>
       <path d="M4 7h16M4 17h16" />
@@ -509,7 +515,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
       aria-hidden="true"
       focusable="false"
     >
-      {paths[name] ?? paths.notes}
+      {paths[name === "academy" ? "dept-academy" : name] ?? paths.notes}
     </svg>
   );
 }

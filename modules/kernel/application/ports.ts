@@ -11,6 +11,7 @@ import type { PurgeTrashResponse, PurgeTrashTarget } from "../../../packages/con
 /** Live (not deleted) rows of one type matching every condition. */
 export type Filter = {
   eq?: Record<string, Value>;
+  contains?: Record<string, string>;
   /** Inclusive lower bound, e.g. `{ day: "2026-11-01" }`. */
   gte?: Record<string, Value>;
   lte?: Record<string, Value>;
@@ -20,6 +21,7 @@ export type Filter = {
 export type Reader = {
   /** Returns tombstones too; check `deleted`. */
   get<T extends EntityType>(type: T, id: string): Promise<Entity<T> | null>;
+  list<T extends EntityType>(type: T, filter: Filter): Promise<Entity<T>[]>;
   count(type: EntityType, filter: Filter): Promise<number>;
   latest<T extends EntityType>(
     type: T,
@@ -35,6 +37,9 @@ export type Reader = {
  */
 export type EntityRule<T extends EntityType> = {
   /** Rows reserved for trusted server plans, including edits and deletion. */
+  /** Inspect the final transaction state after every member has been saved, before commit. */
+  checkFinal?(row: Entity<T>, reader: Reader): Promise<void>;
+  serverFields?: readonly string[];
   serverManaged?(data: EntityData<T>): boolean;
   /** Preserve live dependencies before tombstoning. A restore runs the ordinary write rules. */
   checkDelete?(current: Entity<T>, reader: Reader): Promise<void>;
@@ -53,6 +58,8 @@ export type EntityRule<T extends EntityType> = {
   check?(
     input: {
       id: string;
+      now: string;
+      planned?: boolean;
       data: EntityData<T>;
       current: Entity<T> | null;
       /** Live targets of every `ref` field present in `data`, by field name. */

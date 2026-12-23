@@ -1,0 +1,51 @@
+[
+  {
+    "name": "multiple pauses share five minutes, including an immediate pause",
+    "data": {
+      "status": "paused",
+      "timerMode": "pomodoro",
+      "pomodoroPauseLimit": "enabled",
+      "startedAt": "2026-12-05T12:00:00.125Z",
+      "segments": [
+        "2026-12-05T12:00:00.125Z/2026-12-05T12:01:00.125Z",
+        "2026-12-05T12:03:00.625Z/2026-12-05T12:04:00.625Z",
+        "2026-12-05T12:06:00.125Z/2026-12-05T12:06:00.125Z"
+      ],
+      "elapsedSeconds": 120
+    },
+    "deadline": "2026-12-05T12:07:00.126Z",
+    "timeSeconds": 120
+  },
+  {
+    "name": "first pause without a focus segment uses the start time",
+    "data": {
+      "status": "paused",
+      "timerMode": "pomodoro",
+      "pomodoroPauseLimit": "enabled",
+      "startedAt": "2026-12-05T12:00:00.125Z"
+    },
+    "deadline": "2026-12-05T12:05:00.126Z",
+    "timeSeconds": 0
+  },
+  {
+    "name": "a legacy paused Pomodoro keeps its existing behavior",
+    "data": {
+      "status": "paused",
+      "timerMode": "pomodoro",
+      "segments": ["2026-12-05T12:00:00Z/2026-12-05T12:01:00Z"]
+    },
+    "timeSeconds": 60
+  },
+  {
+    "name": "an expired Pomodoro preserves time and never counts as completed",
+    "data": {
+      "status": "finished",
+      "timerMode": "pomodoro",
+      "pomodoroPauseLimit": "expired",
+      "day": "2026-12-05",
+      "elapsedSeconds": 1500,
+      "segments": ["2026-12-05T12:00:00Z/2026-12-05T12:25:00Z"]
+    },
+    "timeSeconds": 1500
+  }
+]

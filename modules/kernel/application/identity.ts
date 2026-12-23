@@ -116,6 +116,12 @@ export class IdentityService {
     return { owner: device.owner, device: device.id, kind: device.kind };
   }
 
+  /** Resolve the parent of an independently authenticated, restricted grant. Never a login. */
+  async activeDevice(id: string): Promise<Caller | null> {
+    const row = uuid.test(id) && await this.store.device(id);
+    return row && !row.revokedAt ? { owner: row.owner, device: row.id, kind: row.kind } : null;
+  }
+
   devices(owner?: string) {
     return this.store.devices(owner);
   }

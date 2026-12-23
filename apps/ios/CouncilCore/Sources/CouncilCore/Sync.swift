@@ -117,9 +117,9 @@ public actor SyncCoordinator {
       let (data, status) = try await request(
         base, path: "/v1/commands", token: token, device: device, body: body)
       try Self.checkScope(data, status)
-      if [400, 409].contains(status) {
+      if [400, 409, 413].contains(status) {
         // The server understood and refused: keep the edit, show it, never retry it blindly.
-        let message =
+        let message = status == 413 ? "这条内容过大，请缩小后重试" :
           (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
           ?? "数据需要检查"
         try await store.mark(op, state: "error", error: message)
@@ -129,8 +129,14 @@ public actor SyncCoordinator {
       guard status == 200 else { throw SyncError.response(status) }
       let receipt = try JSONDecoder().decode(Receipt.self, from: data)
       if receipt.outcome == "accepted", let record = receipt.entity {
+        let submitted = try JSONDecoder().decode(Command.self, from: op.data)
+        guard record.id == op.entityId, record.type == op.entityType, record.version > submitted.baseVersion
+        else { throw SyncError.invalidResponse }
         try await store.accept(op, record: record)
       } else if receipt.outcome == "conflict" {
+        if let row = receipt.current, row.id != op.entityId || row.type != op.entityType {
+          throw SyncError.invalidResponse
+        }
         try await store.conflict(op, current: receipt.current)
         blocked.insert(op.entityId)
       } else {
@@ -152,8 +158,9 @@ public actor SyncCoordinator {
     let (data, status) = try await request(
       base, path: "/v1/command-batches", token: token, device: device, body: body)
     try Self.checkScope(data, status)
-    if [400, 409].contains(status) {
-      let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"]
+    if [400, 409, 413].contains(status) {
+      let message = status == 413 ? "这批内容过大，请缩小后重试" :
+        (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"]
         as? String ?? "这批修改需要检查"
       try await store.rejectBatch(id, message: message)
       return false
@@ -163,33 +170,48 @@ public actor SyncCoordinator {
     if receipt.outcome == "accepted", let effects = receipt.effects {
       let records = effects.compactMap(\.entity)
       guard records.count == operations.count,
-        zip(records, operations).allSatisfy({ $0.0.id == $0.1.entityId && $0.0.type == $0.1.entityType })
+        zip(records, commands).allSatisfy({ row, command in
+          row.id == command.entityId && row.type == command.entityType && row.version > command.baseVersion
+        })
       else { throw SyncError.invalidResponse }
       try await store.acceptBatch(id, records: records)
       return true
     }
     if receipt.outcome == "conflict", let entityId = receipt.entityId,
-      operations.contains(where: { $0.entityId == entityId }) {
+      let member = operations.first(where: { $0.entityId == entityId }) {
+      if let row = receipt.current, row.id != member.entityId || row.type != member.entityType {
+        throw SyncError.invalidResponse
+      }
       try await store.rejectBatch(id, message: "同批修改包含冲突", conflictId: entityId, current: receipt.current)
       return false
     }
     throw SyncError.invalidResponse
   }
 
-  private func pull(_ base: URL, token: String, scope: SyncScope?) async throws {
+  private func pull(
+    _ base: URL, token: String, scope: SyncScope?, refreshSchema: Bool = false
+  ) async throws {
     var query = ""
     if let scope {
       query = "&datasetId=\(scope.datasetId)&generation=\(scope.generation)"
     }
+    var cursor = refreshSchema ? "0" : try await store.metadata("cursor") ?? "0"
     while true {
-      let cursor = try await store.metadata("cursor") ?? "0"
       let (data, status) = try await request(
         base, path: "/v1/changes?limit=200&cursor=" + cursor + query, token: token)
       try Self.checkScope(data, status)
       guard status == 200 else { throw SyncError.response(status) }
       let page = try JSONDecoder().decode(Changes.self, from: data)
-      try await store.apply(page.changes.map(\.entity), cursor: page.nextCursor)
+      guard let start = UInt64(cursor), let end = UInt64(page.nextCursor), end >= start,
+        !page.hasMore || (end > start && !page.changes.isEmpty) else { throw SyncError.invalidResponse }
+      let records = page.changes.map(\.entity)
+      if refreshSchema {
+        try await store.refillExpandedFields(records, finalCursor: page.hasMore ? nil : page.nextCursor)
+      } else {
+        try await store.apply(records, cursor: page.nextCursor)
+      }
       if !page.hasMore { break }
+      cursor = page.nextCursor
     }
   }
 
@@ -221,6 +243,9 @@ public actor SyncCoordinator {
       try await restore(base, token: token, device: device, scope: scope, reviewPending: reviewPending, known: known)
     } else if known == nil {
       try await store.metadata("scope", value: String(decoding: JSONEncoder().encode(scope), as: UTF8.self))
+    }
+    if try await store.needsSchemaRefresh() {
+      try await pull(base, token: token, scope: scope, refreshSchema: true)
     }
     return scope
   }

@@ -21,14 +21,14 @@ enum FieldWords {
     "categoryId": "用途", "subcategoryId": "细分", "mode": "方式", "startDay": "开始使用", "endDay": "预计到期",
     "endedDay": "实际结束", "recoveryMinor": "回收金额（元）", "recoveryDay": "回收日期", "note": "备注",
     "reason": "发现 / 废弃原因", "currency": "币种", "asset": "资产", "unitPrice": "单价", "exchangeRate": "汇率",
-    "walletId": "账户", "quantity": "数量", "at": "时间", "minimum": "最小值", "maximum": "最大值",
+    "showMealTypes": "显示早餐、午餐和晚餐", "walletId": "账户", "quantity": "数量", "at": "时间", "minimum": "最小值", "maximum": "最大值",
     "calendar": "历法", "date": "日期", "repeat": "重复", "interval": "间隔", "intervalUnit": "间隔单位",
     "remindDays": "提前提醒（天）", "active": "启用", "checklistId": "清单", "source": "来源",
     "defaultChildId": "默认细分", "features": "功能", "symbol": "代码",
     "manualPrice": "备用价格（人民币，行情不可用时）", "quoteId": "行情来源", "assetId": "标的",
   ]
   static func label(_ key: String) -> String { labels[key] ?? key }
-  static let hidden: Set<String> = ["order", "segments", "runningSince", "elapsedSeconds", "startedAt", "endedAt"]
+  static let hidden: Set<String> = ["syncEarnFrom", "syncGapAt", "transferPeerId", "syncObservedAt", "syncName", "syncAccount", "syncIdentity", "syncCollector", "syncPaused", "syncScope", "syncUnverified", "order", "segments", "runningSince", "elapsedSeconds", "startedAt", "endedAt"]
   static let long: Set<String> = ["body", "note", "reason"]
 }
 
@@ -45,7 +45,9 @@ struct EntityFormSheet: View {
     guard let spec else { return [] }
     let names = form.fields ?? spec.fields.map(\.name)
     return names.compactMap { spec.field($0) }.filter {
-      !FieldWords.hidden.contains($0.name) && (form.record != nil || form.defaults[$0.name] == nil)
+      ($0.name != "showMealTypes" || studio.isBetaMode) &&
+        ($0.name != "defaultChildId" || form.record != nil) &&
+        !FieldWords.hidden.contains($0.name) && (form.record != nil || form.defaults[$0.name] == nil)
         && !(form.record != nil && $0.kind == .ref && $0.required)
     }
   }
@@ -130,9 +132,20 @@ struct EntityFormSheet: View {
     case .boolean:
       Toggle(label, isOn: Binding(get: { data[field.name]?.boolean ?? false }, set: { data[field.name] = .bool($0) }))
     case .choice:
+      let choices: [String] = {
+        guard form.type == "wallet", field.name == "category" else { return field.values }
+        let current = form.record?.text("category") ?? form.defaults["category"]?.text ?? ""
+        if ["cny", "external"].contains(current) {
+          return field.values.filter { ["cny", "external"].contains($0) }
+        }
+        if ["bank", "crypto", "stock"].contains(current) {
+          return field.values.filter { ["bank", "crypto", "stock"].contains($0) }
+        }
+        return field.values
+      }()
       Picker(label, selection: Binding(get: { data[field.name]?.text ?? "" }, set: { data[field.name] = $0.isEmpty ? nil : .string($0) })) {
         if !field.required { Text("不设置").tag("") }
-        ForEach(field.values, id: \.self) { Text(form.type == "practiceEvent" && $0 == "resolved" ? "已完成" : Words.of($0)).tag($0) }
+        ForEach(choices, id: \.self) { Text($0 == "bank" ? "多币种银行" : form.type == "practiceEvent" && $0 == "resolved" ? "已完成" : Words.of($0)).tag($0) }
       }
     case .ref:
       Picker(label, selection: Binding(get: { data[field.name]?.text ?? "" }, set: { data[field.name] = $0.isEmpty ? nil : .string($0) })) {

@@ -13,6 +13,7 @@ import { supportingPaths } from "./api-route-contract.ts";
 import { syncScopeProperties } from "../packages/contracts/snapshot.ts";
 import { snapshotPaths, snapshotSchemas } from "./snapshot-contract.ts";
 import { maxPurgeTrashItems, purgeTrashRequestSchema, purgeTrashResponseSchema } from "../packages/contracts/trash.ts";
+import { connectionActionSchema, connectionsPath, connectionsSchema } from "../packages/contracts/treasury-connections.ts";
 import { treasurySyncPath, treasurySyncRequestSchema, treasurySyncResponseSchema } from "../packages/contracts/treasury-sync.ts";
 import { recoveryKeys, recoveryPageSize } from "../packages/contracts/recovery.ts";
 import {
@@ -121,6 +122,35 @@ const openapi = {
   security: [{ devBearer: [] }, { browserSession: [] }],
   paths: {
     ...supportingPaths,
+    [connectionsPath]: {
+      get: {
+        operationId: "listTreasuryConnections",
+        summary: "Connection health for this workspace, without credentials.",
+        responses: {
+          200: { description: "Pairing and connection summaries", content: { "application/json": { schema: connectionsSchema } } },
+          401: error("Pairing required."),
+          403: error("Full pairing required."),
+        },
+      },
+      post: {
+        operationId: "updateTreasuryConnection",
+        summary: "Check a grant, disconnect a versioned wallet or report a scoped collector issue.",
+        requestBody: { required: true, content: { "application/json": { schema: connectionActionSchema } } },
+        responses: {
+          200: {
+            description: "Current wallet version on check, committed revision on mutation.",
+            content: { "application/json": { schema: {
+              type: "object", properties: { revision: { type: "string" }, version: { type: "integer" } },
+              oneOf: [{ required: ["version"] }, { required: ["revision"] }],
+            } } },
+          },
+          400: error("Invalid action."),
+          401: error("Pairing required."),
+          403: error("Insufficient scope."),
+          409: error("Stale wallet or paused connection."),
+        },
+      },
+    },
     [treasurySyncPath]: {
       post: {
         operationId: "syncTreasuryBalances",

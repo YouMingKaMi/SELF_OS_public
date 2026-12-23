@@ -273,12 +273,13 @@ public struct SessionFields: EntityFields {
   public var elapsedSeconds: Double?
   public var runningSince: String?
   public var timerMode: String?
+  public var pomodoroPauseLimit: String?
   public var status: String
   public var note: String?
   public var manual: Bool?
   public var segments: [String]?
   public var focusId: String?
-  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, title: String, day: String, startedAt: String? = nil, endedAt: String? = nil, elapsedSeconds: Double? = nil, runningSince: String? = nil, timerMode: String? = nil, status: String, note: String? = nil, manual: Bool? = nil, segments: [String]? = nil, focusId: String? = nil) {
+  public init(domainId: String, activityId: String? = nil, eventId: String? = nil, problemId: String? = nil, solutionId: String? = nil, title: String, day: String, startedAt: String? = nil, endedAt: String? = nil, elapsedSeconds: Double? = nil, runningSince: String? = nil, timerMode: String? = nil, pomodoroPauseLimit: String? = nil, status: String, note: String? = nil, manual: Bool? = nil, segments: [String]? = nil, focusId: String? = nil) {
     self.domainId = domainId
     self.activityId = activityId
     self.eventId = eventId
@@ -291,6 +292,7 @@ public struct SessionFields: EntityFields {
     self.elapsedSeconds = elapsedSeconds
     self.runningSince = runningSince
     self.timerMode = timerMode
+    self.pomodoroPauseLimit = pomodoroPauseLimit
     self.status = status
     self.note = note
     self.manual = manual
@@ -316,6 +318,7 @@ public struct SessionFields: EntityFields {
     self.elapsedSeconds = record.data["elapsedSeconds"]?.numberValue
     self.runningSince = record.data["runningSince"]?.stringValue
     self.timerMode = record.data["timerMode"]?.stringValue
+    self.pomodoroPauseLimit = record.data["pomodoroPauseLimit"]?.stringValue
     self.status = status
     self.note = record.data["note"]?.stringValue
     self.manual = record.data["manual"]?.boolValue
@@ -336,6 +339,7 @@ public struct SessionFields: EntityFields {
     if let elapsedSeconds { data["elapsedSeconds"] = .number(elapsedSeconds) }
     if let runningSince { data["runningSince"] = .string(runningSince) }
     if let timerMode { data["timerMode"] = .string(timerMode) }
+    if let pomodoroPauseLimit { data["pomodoroPauseLimit"] = .string(pomodoroPauseLimit) }
     data["status"] = .string(status)
     if let note { data["note"] = .string(note) }
     if let manual { data["manual"] = .bool(manual) }
@@ -492,10 +496,12 @@ public struct TaskFields: EntityFields {
 
 public struct ChecklistFields: EntityFields {
   public static let entityType = "checklist"
+  public var archived: Bool?
   public var name: String
   public var items: [String]?
   public var itemIds: [String]?
-  public init(name: String, items: [String]? = nil, itemIds: [String]? = nil) {
+  public init(archived: Bool? = nil, name: String, items: [String]? = nil, itemIds: [String]? = nil) {
+    self.archived = archived
     self.name = name
     self.items = items
     self.itemIds = itemIds
@@ -504,12 +510,14 @@ public struct ChecklistFields: EntityFields {
     guard record.type == Self.entityType,
       let name = record.data["name"]?.stringValue
     else { return nil }
+    self.archived = record.data["archived"]?.boolValue
     self.name = name
     self.items = record.data["items"]?.stringsValue
     self.itemIds = record.data["itemIds"]?.stringsValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
+    if let archived { data["archived"] = .bool(archived) }
     data["name"] = .string(name)
     if let items { data["items"] = .array(items.map(JSONValue.string)) }
     if let itemIds { data["itemIds"] = .array(itemIds.map(JSONValue.string)) }
@@ -893,11 +901,13 @@ public struct CategoryFields: EntityFields {
   public var parentId: String?
   public var necessary: Bool?
   public var defaultChildId: String?
-  public init(name: String, parentId: String? = nil, necessary: Bool? = nil, defaultChildId: String? = nil) {
+  public var showMealTypes: Bool?
+  public init(name: String, parentId: String? = nil, necessary: Bool? = nil, defaultChildId: String? = nil, showMealTypes: Bool? = nil) {
     self.name = name
     self.parentId = parentId
     self.necessary = necessary
     self.defaultChildId = defaultChildId
+    self.showMealTypes = showMealTypes
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -907,6 +917,7 @@ public struct CategoryFields: EntityFields {
     self.parentId = record.data["parentId"]?.stringValue
     self.necessary = record.data["necessary"]?.boolValue
     self.defaultChildId = record.data["defaultChildId"]?.stringValue
+    self.showMealTypes = record.data["showMealTypes"]?.boolValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -914,6 +925,7 @@ public struct CategoryFields: EntityFields {
     if let parentId { data["parentId"] = .string(parentId) }
     if let necessary { data["necessary"] = .bool(necessary) }
     if let defaultChildId { data["defaultChildId"] = .string(defaultChildId) }
+    if let showMealTypes { data["showMealTypes"] = .bool(showMealTypes) }
     return data
   }
 }
@@ -1036,13 +1048,45 @@ public struct WalletFields: EntityFields {
   public var currency: String
   public var unitPrice: String?
   public var exchangeRate: String?
-  public init(name: String, category: String, asset: String? = nil, currency: String, unitPrice: String? = nil, exchangeRate: String? = nil) {
+  public var syncObservedAt: String?
+  public var syncName: String?
+  public var syncAccount: String?
+  public var syncIdentity: String?
+  public var syncCollector: String?
+  public var syncGrant: String?
+  public var syncSuffix: String?
+  public var syncMinutes: Int?
+  public var syncAttemptAt: String?
+  public var syncSuccessAt: String?
+  public var syncHealth: String?
+  public var syncPaused: Bool?
+  public var syncScope: [String]?
+  public var syncUnverified: [String]?
+  public var syncEarnFrom: String?
+  public var syncGapAt: String?
+  public init(name: String, category: String, asset: String? = nil, currency: String, unitPrice: String? = nil, exchangeRate: String? = nil, syncObservedAt: String? = nil, syncName: String? = nil, syncAccount: String? = nil, syncIdentity: String? = nil, syncCollector: String? = nil, syncGrant: String? = nil, syncSuffix: String? = nil, syncMinutes: Int? = nil, syncAttemptAt: String? = nil, syncSuccessAt: String? = nil, syncHealth: String? = nil, syncPaused: Bool? = nil, syncScope: [String]? = nil, syncUnverified: [String]? = nil, syncEarnFrom: String? = nil, syncGapAt: String? = nil) {
     self.name = name
     self.category = category
     self.asset = asset
     self.currency = currency
     self.unitPrice = unitPrice
     self.exchangeRate = exchangeRate
+    self.syncObservedAt = syncObservedAt
+    self.syncName = syncName
+    self.syncAccount = syncAccount
+    self.syncIdentity = syncIdentity
+    self.syncCollector = syncCollector
+    self.syncGrant = syncGrant
+    self.syncSuffix = syncSuffix
+    self.syncMinutes = syncMinutes
+    self.syncAttemptAt = syncAttemptAt
+    self.syncSuccessAt = syncSuccessAt
+    self.syncHealth = syncHealth
+    self.syncPaused = syncPaused
+    self.syncScope = syncScope
+    self.syncUnverified = syncUnverified
+    self.syncEarnFrom = syncEarnFrom
+    self.syncGapAt = syncGapAt
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -1056,6 +1100,22 @@ public struct WalletFields: EntityFields {
     self.currency = currency
     self.unitPrice = record.data["unitPrice"]?.stringValue
     self.exchangeRate = record.data["exchangeRate"]?.stringValue
+    self.syncObservedAt = record.data["syncObservedAt"]?.stringValue
+    self.syncName = record.data["syncName"]?.stringValue
+    self.syncAccount = record.data["syncAccount"]?.stringValue
+    self.syncIdentity = record.data["syncIdentity"]?.stringValue
+    self.syncCollector = record.data["syncCollector"]?.stringValue
+    self.syncGrant = record.data["syncGrant"]?.stringValue
+    self.syncSuffix = record.data["syncSuffix"]?.stringValue
+    self.syncMinutes = record.data["syncMinutes"]?.numberValue.map { Int($0) }
+    self.syncAttemptAt = record.data["syncAttemptAt"]?.stringValue
+    self.syncSuccessAt = record.data["syncSuccessAt"]?.stringValue
+    self.syncHealth = record.data["syncHealth"]?.stringValue
+    self.syncPaused = record.data["syncPaused"]?.boolValue
+    self.syncScope = record.data["syncScope"]?.stringsValue
+    self.syncUnverified = record.data["syncUnverified"]?.stringsValue
+    self.syncEarnFrom = record.data["syncEarnFrom"]?.stringValue
+    self.syncGapAt = record.data["syncGapAt"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -1065,6 +1125,22 @@ public struct WalletFields: EntityFields {
     data["currency"] = .string(currency)
     if let unitPrice { data["unitPrice"] = .string(unitPrice) }
     if let exchangeRate { data["exchangeRate"] = .string(exchangeRate) }
+    if let syncObservedAt { data["syncObservedAt"] = .string(syncObservedAt) }
+    if let syncName { data["syncName"] = .string(syncName) }
+    if let syncAccount { data["syncAccount"] = .string(syncAccount) }
+    if let syncIdentity { data["syncIdentity"] = .string(syncIdentity) }
+    if let syncCollector { data["syncCollector"] = .string(syncCollector) }
+    if let syncGrant { data["syncGrant"] = .string(syncGrant) }
+    if let syncSuffix { data["syncSuffix"] = .string(syncSuffix) }
+    if let syncMinutes { data["syncMinutes"] = .number(Double(syncMinutes)) }
+    if let syncAttemptAt { data["syncAttemptAt"] = .string(syncAttemptAt) }
+    if let syncSuccessAt { data["syncSuccessAt"] = .string(syncSuccessAt) }
+    if let syncHealth { data["syncHealth"] = .string(syncHealth) }
+    if let syncPaused { data["syncPaused"] = .bool(syncPaused) }
+    if let syncScope { data["syncScope"] = .array(syncScope.map(JSONValue.string)) }
+    if let syncUnverified { data["syncUnverified"] = .array(syncUnverified.map(JSONValue.string)) }
+    if let syncEarnFrom { data["syncEarnFrom"] = .string(syncEarnFrom) }
+    if let syncGapAt { data["syncGapAt"] = .string(syncGapAt) }
     return data
   }
 }
@@ -1168,7 +1244,8 @@ public struct WalletEntryFields: EntityFields {
   public var costQuantity: String?
   public var costAmount: String?
   public var costSourceId: String?
-  public init(walletId: String, assetId: String? = nil, mode: String, quantity: String, at: String, reason: String? = nil, unitPrice: String? = nil, exchangeRate: String? = nil, costKind: String? = nil, costQuantity: String? = nil, costAmount: String? = nil, costSourceId: String? = nil) {
+  public var transferPeerId: String?
+  public init(walletId: String, assetId: String? = nil, mode: String, quantity: String, at: String, reason: String? = nil, unitPrice: String? = nil, exchangeRate: String? = nil, costKind: String? = nil, costQuantity: String? = nil, costAmount: String? = nil, costSourceId: String? = nil, transferPeerId: String? = nil) {
     self.walletId = walletId
     self.assetId = assetId
     self.mode = mode
@@ -1181,6 +1258,7 @@ public struct WalletEntryFields: EntityFields {
     self.costQuantity = costQuantity
     self.costAmount = costAmount
     self.costSourceId = costSourceId
+    self.transferPeerId = transferPeerId
   }
   public init?(_ record: Record) {
     guard record.type == Self.entityType,
@@ -1201,6 +1279,7 @@ public struct WalletEntryFields: EntityFields {
     self.costQuantity = record.data["costQuantity"]?.stringValue
     self.costAmount = record.data["costAmount"]?.stringValue
     self.costSourceId = record.data["costSourceId"]?.stringValue
+    self.transferPeerId = record.data["transferPeerId"]?.stringValue
   }
   public var data: [String: JSONValue] {
     var data: [String: JSONValue] = [:]
@@ -1216,6 +1295,7 @@ public struct WalletEntryFields: EntityFields {
     if let costQuantity { data["costQuantity"] = .string(costQuantity) }
     if let costAmount { data["costAmount"] = .string(costAmount) }
     if let costSourceId { data["costSourceId"] = .string(costSourceId) }
+    if let transferPeerId { data["transferPeerId"] = .string(transferPeerId) }
     return data
   }
 }

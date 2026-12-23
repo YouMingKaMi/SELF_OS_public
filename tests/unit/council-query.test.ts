@@ -117,3 +117,26 @@ test("habit date range constrains logs while preserving the historical rule", as
     ["today", "h", "r"],
   );
 });
+
+test("AI reads and keyword matches exclude technical account binding and import identifiers", async () => {
+  const records = [
+    row("wallet", "wallet-id", {
+      name: "Fixture wallet", currency: "CNY", syncHealth: "ok",
+      syncIdentity: "hidden-id", syncGrant: "hidden-digest", syncAccount: "hidden-account",
+      syncSuffix: "hidden-suffix", syncName: "hidden-name", syncCollector: "hidden-device",
+    }),
+    row("walletEntry", "entry-id", { quantity: "2.5", costSourceId: "hidden-source" }),
+  ];
+  for (const section of ["treasury_accounts", "treasury_changes"]) {
+    const reader = async (types: readonly AnyEntity["type"][]) => ({
+      revision: 7, rows: records.filter((item) => types.includes(item.type)),
+    });
+    const page = await runTool("council_read", { section }, reader);
+    assert.doesNotMatch(JSON.stringify(page), /hidden-/);
+    assert.match(JSON.stringify(page), section === "treasury_accounts" ? /Fixture wallet/ : /2\.5/);
+    const search = await runTool("council_read", { section, query: "hidden-" }, reader);
+    assert.ok("total" in search);
+    assert.equal(search.total, 0);
+  }
+  assert.equal(records[0].data.syncGrant, "hidden-digest");
+});

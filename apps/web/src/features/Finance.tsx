@@ -1,3 +1,6 @@
+import { useDiscoveryTarget } from "./discovery-target.ts";
+import { createMealTemplate } from "./starter-categories.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import React, { useEffect, useMemo, useState } from "react";
 import "./finance.css";
 import { WeChatPay } from "./WeChatPay.tsx";
@@ -15,6 +18,7 @@ import {
   type Data,
 } from "../data/entities.ts";
 import {
+  useCurrentPeriod,
   Heading,
   Panel,
   Empty,
@@ -42,6 +46,7 @@ import {
   dayCount,
 } from "./finance-model.ts";
 export function Finance() {
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities(
     "expense",
     "category",
@@ -54,14 +59,15 @@ export function Finance() {
   );
   const categories = entities.filter((e) => e.type === "category");
   const recurring = entities.filter((e) => e.type === "recurringExpense");
-  const [month, setMonth] = useState(monthNow());
+  const result = useDiscoveryTarget("expenses");
+  const [month, setMonth] = useCurrentPeriod(monthNow(), result ? str(result, "day").slice(0, 7) : monthNow());
   const [tab, setTab] = useState("actual");
   const [current, setCurrent] = useState(false);
   const [history, setHistory] = useState(false);
   const [form, setForm] = useState<
     "expense" | "category" | "recurring" | "budget" | null
-  >(null);
-  const [editing, setEditing] = useState<Entity>();
+  >(result ? "expense" : null);
+  const [editing, setEditing] = useState<Entity | undefined>(result);
   const [category, setCategory] = useState("");
   const [necessity, setNecessity] = useState("all");
   const [reviewing, setReviewing] = useState(false);
@@ -70,7 +76,7 @@ export function Finance() {
   const wechatAlert = useWeChatPayAlert(wechatPay);
   const [prompted, setPrompted] = useState(false);
   const [purposeOnly, setPurposeOnly] = useState(false);
-  const [budget, setBudget] = useState("1400");
+  const [budget, setBudget] = useState("");
   const showWeChatAlertModal =
     wechatAlert.isAlert &&
     !wechatPay &&
@@ -137,8 +143,10 @@ export function Finance() {
   const budgetRecord = entities.find(
     (e) => e.type === "budget" && e.data.month === month,
   );
-  const budgetMinor = BigInt(str(budgetRecord, "amountMinor", "140000"));
+  const budgetMinor = BigInt(str(budgetRecord, "amountMinor", "0"));
   function open(type: typeof form, e?: Entity) {
+    if (type === "budget")
+      setBudget(budgetRecord ? (budgetMinor / 100n) + "." + String(budgetMinor % 100n).padStart(2, "0") : "");
     setPurposeOnly(false);
     setEditing(e);
     setForm(type);
@@ -404,7 +412,7 @@ export function Finance() {
             </div>
             <div className="budget">
               <div className="budget-line">
-                <span>预算 {money(budgetMinor)}</span>
+                <span>{budgetMinor > 0n ? "预算 " + money(budgetMinor) : "预算未设置"}</span>
                 <span className="mono">
                   {budgetMinor > 0n ? percent.toFixed(1) + "%" : "未设置"}
                 </span>
@@ -696,6 +704,7 @@ export function Finance() {
                     type="number"
                     min="0"
                     step="0.01"
+                    required
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
                   />
@@ -705,6 +714,7 @@ export function Finance() {
             ) : form === "category" ? (
               <>
                 <div className="dense-list">
+                  {isBeta && !categories.length && <button onClick={() => perform(createMealTemplate())}>创建餐饮与正餐</button>}
                   {categories.map((e) => (
                     <div key={e.id}>
                       <button onClick={() => setEditing(e)}>
@@ -740,19 +750,22 @@ export function Finance() {
                       ],
                     },
                     { key: "necessary", label: "默认必要", type: "checkbox" },
-                    {
+                    ...(isBeta && editing && ["饮食", "餐饮"].includes(str(editing, "name")) ? [
+                      { key: "showMealTypes", label: "显示早餐、午餐和晚餐", type: "checkbox" as const }
+                    ] : []),
+                    ...(editing && !editing.data.parentId ? [{
                       key: "defaultChildId",
                       label: "默认子分类",
-                      type: "select",
+                      type: "select" as const,
                       options: [
-                        ["", "不细分"],
+                        ["", "不细分"] as [string, string],
                         ...categories
                           .filter((e) => e.data.parentId === editing?.id)
                           .map(
                             (e) => [e.id, str(e, "name")] as [string, string],
                           ),
                       ],
-                    },
+                    }] : []),
                   ]}
                   onSaved={() => setEditing(undefined)}
                   onCancel={() => setEditing(undefined)}
@@ -1153,6 +1166,7 @@ function RecurringEditor({
   categories: Entity[];
   onClose: () => void;
 }) {
+  const { isBeta } = useReleaseChannel();
   const [name, setName] = useState(str(entity, "name"));
   const [amount, setAmount] = useState(
     (Number(str(entity, "amountMinor", "0")) / 100).toFixed(2),
@@ -1165,7 +1179,7 @@ function RecurringEditor({
         perform(
           put(
             "recurringExpense",
-            { name, amountMinor: minor(amount), active: true },
+            { ...entity?.data, name, amountMinor: minor(amount), active: entity?.data.active ?? true },
             entity,
           ).then(onClose),
         );
@@ -1190,7 +1204,9 @@ function RecurringEditor({
           onChange={(e) => setAmount(e.target.value)}
         />
       </label>
+      <small>固定支出只供参考，不会自动扣账。</small>
       <button className="primary">保存参考支出</button>
+      {isBeta && entity && <button type="button" onClick={() => perform(remove(entity).then(onClose))}>移入回收站</button>}
       {entity && (
         <button
           type="button"

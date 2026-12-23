@@ -12,10 +12,10 @@ import type { BatchReceipt } from "../../../../packages/contracts/command-batch.
 import type { PurgeTrashRequest, PurgeTrashResponse, PurgeTrashTarget } from "../../../../packages/contracts/trash.ts";
 import { trashSelection } from "../../../../packages/contracts/trash-order.ts";
 import type { SyncScope } from "../../../../packages/contracts/snapshot.ts";
-import { claimWrite, commitLocalWrites, makeBatch, queueBatch, saveBatchResult, settleBatch, type LocalWrite } from "./command-batch.ts";
+import { adoptConflict, validateEntryTime, claimWrite, commitLocalWrites, makeBatch, queueBatch, saveBatchResult, settleBatch, type LocalWrite } from "./command-batch.ts";
 import { database, project, purgeConfirmedTrash, type Pending } from "./db.ts";
 import { checkSyncScope, prepareSync, recoveryReview, requireKnownType, ScopeChanged, UpgradeRequired } from "./recovery.ts";
-import { apply, emit, ready, type Change } from "./store.ts";
+import { apply, emit, readAll, ready, type Change } from "./store.ts";
 import { planJournalTransfer, type TextSelection } from "./journal-transfer.ts";
 import { isLocalMode } from "./local-mode.ts";
 
@@ -60,6 +60,14 @@ export async function enqueue(
   data?: Data,
   editBase?: Data,
 ) {
+  validateEntryTime(type, data);
+  if (type === "walletEntry" && data && ["at", "mode", "assetId", "walletId"].some(key => key in data)) {
+    const next = { ...editBase, ...data };
+    if (!next.costSourceId && (await readAll()).some(row => row.type === type && !row.deleted && row.id !== id &&
+        !row.data.costSourceId && row.data.walletId === next.walletId && row.data.assetId === next.assetId &&
+        row.data.mode !== next.mode && Date.parse(String(row.data.at)) === Date.parse(String(next.at))))
+      throw new Error("同一时刻已有余额盘点或增减记录，请错开时间以明确先后顺序。");
+  }
   if (isLocalMode()) {
     await commitLocalWrites([{ type, id, action, data, editBase }]);
     return id;
@@ -161,46 +169,49 @@ export async function settle(id: string, keepLocal: boolean) {
   }
   // Leave newer groups intact. They may need their own review after this decision.
   const nextBatch = operations.find((op) => !!op.batchId);
+  if (keepLocal && nextBatch) {
+    await tx.done;
+    throw new Error("这条记录之后还有成组修改，请先核对后续草稿");
+  }
   const standalone = nextBatch ? operations.filter((op) => op.sequence < nextBatch.sequence) : operations;
-  const confirmed = await tx.objectStore("confirmed").get(id);
+  const confirmed = tx.objectStore("confirmed");
+  const pending = tx.objectStore("pending");
   const draft = failure.recoveryDraft;
-  const local = draft ?? project(confirmed, standalone);
+  const local = draft ?? project(await confirmed.get(id), standalone);
   const change: Change = {};
-  if (failure.state === "conflict") {
-    if (failure.server) {
-      await tx.objectStore("confirmed").put(failure.server);
-      change.confirmed = [failure.server];
-    } else {
-      await tx.objectStore("confirmed").delete(id);
-      change.dropped = [{ type: failure.entityType, id }];
+  try {
+    await adoptConflict(tx, failure, change);
+    const base = await confirmed.get(id);
+    for (const op of standalone) await pending.delete(op.operationId);
+    // Resolve and enqueue atomically. Collapse field edits in order, preserving
+    // explicit nulls and leaving unrelated fields on the newest remote copy alone.
+    if (keepLocal && local && (!local.deleted || (base && !base.deleted))) {
+      const patch = !draft && base && !base.deleted && standalone.every(op => op.action === "patch");
+      const data = local.deleted ? undefined : patch
+        ? Object.assign({}, ...standalone.map(op => op.data)) as Data
+        : local.data;
+      validateEntryTime(local.type, data);
+      await pending.put({
+        operationId: crypto.randomUUID(),
+        entityId: id,
+        entityType: local.type,
+        baseVersion: base?.version ?? 0,
+        action: local.deleted ? "delete" : patch ? "patch" : "put",
+        data,
+        occurredAt: new Date().toISOString(),
+        sequence: failure.sequence,
+        state: "queued",
+      });
     }
+    change.pending = await pending.getAll();
+    await tx.done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* Already aborted. */ }
+    await tx.done.catch(() => {});
+    throw error;
   }
-  for (const op of standalone)
-    await tx.objectStore("pending").delete(op.operationId);
-  // Recovery review replaces the quarantined outbox entry with a newly authorized write.
-  // Keep this atomic so a browser exit cannot lose the draft between deleting and re-enqueuing it.
-  if (keepLocal && draft && (!draft.deleted || (confirmed && !confirmed.deleted))) {
-    await tx.objectStore("pending").put({
-      operationId: crypto.randomUUID(),
-      entityId: id,
-      entityType: draft.type,
-      baseVersion: confirmed?.version ?? 0,
-      action: draft.deleted ? "delete" : "put",
-      data: draft.deleted ? undefined : draft.data,
-      occurredAt: new Date().toISOString(),
-      sequence: failure.sequence,
-      state: "queued",
-    });
-  }
-  change.pending = await tx.objectStore("pending").getAll();
-  await tx.done;
   apply(change);
-  if (draft) {
-    if (keepLocal) void synchronize();
-    return;
-  }
-  if (keepLocal && local)
-    await enqueue(local.type, id, local.deleted ? "delete" : "put", local.data);
+  void synchronize();
 }
 
 async function request(path: string, device: string, body?: unknown) {
@@ -287,8 +298,8 @@ async function push(device: string, scope?: SyncScope) {
     await tx.done;
     if (next.batchId) {
       const response = await request("/v1/command-batches", device, makeBatch(group, scope));
-      if (!response.ok && ![400, 409].includes(response.status)) throw new Unreachable();
-      const body = await response.json();
+      if (!response.ok && ![400, 409, 413].includes(response.status)) throw new Unreachable();
+      const body = response.status === 413 ? { error: "这批内容过大，请缩小后重试" } : await response.json();
       checkSyncScope(response.status, body.error);
       await saveBatchResult(group, response.ok ? body as BatchReceipt : {
         error: body.error ?? "无法保存这批修改",
@@ -305,10 +316,17 @@ async function push(device: string, scope?: SyncScope) {
       ...command
     } = next;
     const response = await request("/v1/commands", device, { ...command, scope });
-    if (!response.ok && response.status !== 400 && response.status !== 409)
-      throw new Unreachable();
-    const body = await response.json().catch(() => ({}));
+    if (!response.ok && ![400, 409, 413].includes(response.status)) throw new Unreachable();
+    const body = response.status === 413
+      ? { error: "这条内容过大，请缩小后重试" } : await response.json().catch(() => ({}));
     checkSyncScope(response.status, body.error);
+    if (response.ok) {
+      const matches = (row: AnyEntity | undefined) =>
+        row?.id === next.entityId && row.type === next.entityType && Number.isSafeInteger(row.version);
+      if (body.outcome === "accepted" ? !matches(body.entity) || body.entity.version <= next.baseVersion
+        : body.outcome !== "conflict" || (body.current !== null && !matches(body.current)))
+        throw new Unreachable();
+    }
     const save = db.transaction(["confirmed", "pending"], "readwrite");
     const change: Change = {};
     const outbox = save.objectStore("pending");
@@ -353,6 +371,9 @@ async function pull(device: string, scope?: SyncScope) {
       throw new Unreachable();
     }
     const result: Changes = await response.json();
+    if (!/^[0-9]{1,18}$/.test(result.nextCursor) || BigInt(result.nextCursor) < BigInt(cursor) ||
+        (result.hasMore && (result.changes.length === 0 || BigInt(result.nextCursor) === BigInt(cursor))))
+      throw new Unreachable();
     for (const { entity } of result.changes) requireKnownType(entity.type);
     // Applying the page and advancing the cursor are one transaction: a crash never skips a page.
     const tx = db.transaction(["confirmed", "meta"], "readwrite");
@@ -398,6 +419,9 @@ export function synchronize(): Promise<void> {
             const scope = await prepareSync(request, device);
             const blocked = await push(device, scope);
             await pull(device, scope);
+            if (!blocked) {
+              try { localStorage.setItem("pc-next-last-success", new Date().toISOString()); } catch { /* optional */ }
+            }
             setStatus(blocked ? "attention" : "synced");
             break;
           } catch (error) {

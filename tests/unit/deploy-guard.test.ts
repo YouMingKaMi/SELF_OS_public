@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -31,6 +31,8 @@ function fixture(t: TestContext) {
   put(join(repo, ".gitignore"), ".env\nnode_modules/\ninfra/deploy/site.env\n");
   put(join(repo, "package-lock.json"), "{}\n");
   put(join(repo, "services/release"), "first");
+  put(join(repo, "services/api/server.ts"), "server");
+  put(join(repo, "services/council-gemini/server.ts"), "connector");
   mkdirSync(join(repo, "infra/deploy"), { recursive: true });
   copyFileSync(new URL(`../../${script}`, import.meta.url), join(repo, script));
   git("init", "-q", "--template=");
@@ -49,8 +51,11 @@ function fixture(t: TestContext) {
   mkdirSync(join(repo, "node_modules"));
 
   put(join(remote, "etc/api.env"), "fixture");
+  put(join(remote, "gemini/services/release"), "old Gemini");
   put(join(remote, "app/services/release"), "old API");
   put(join(remote, "web/index.html"), "old HTML");
+  // This directory pre-exists on the server, independent of the local test process umask.
+  chmodSync(join(remote, "web"), 0o755);
   put(join(remote, "web/sw.js"), "old worker");
   put(join(remote, "web/favicon.svg"), "old icon");
   put(join(remote, "web/assets/old.js"), "old hashed asset");
@@ -80,16 +85,17 @@ while [ "$#" -gt 2 ]; do
   shift
 done
 case "$2" in
-  fixture:/opt/council-next/web.next.*/|fixture:/opt/council-next/api.next.*/)
+  fixture:/opt/council-next/web.next.*/|fixture:/opt/council-next/api.next.*/|fixture:/opt/council-next/gemini.next.*/)
     destination="$REMOTE/\${2#fixture:/opt/council-next/}"
     [ -d "$destination" ]
     case "$2" in
       */web.next.*) cp -R "$1". "$destination" ;;
-      */api.next.*)
+      */api.next.*|*/gemini.next.*)
         [ ! -e "$1/.env" ] && [ ! -e "$1/services/.env" ] && [ ! -d "$1/.git" ]
         cp -R "$1/services" "$1/package-lock.json" "$destination"
         ;;
     esac
+    if [ "\${PRIVATE_STAGE:-0}" = 1 ]; then chmod 600 "$destination/package-lock.json"; fi
     ;;
   ./)
     [ -f "$REMOTE/.deployed-web-rev.in-progress" ]
@@ -102,7 +108,12 @@ esac`);
 [ "$*" = 'run build:web' ] && [ -L node_modules ] && [ ! -e .env ] && [ ! -d .git ]
 mkdir -p apps/web/dist/assets
 for file in index.html sw.js favicon.svg assets/new.js; do cp services/release "apps/web/dist/$file"; done`);
-  fake("flock", `test "$1" = 9
+  fake("flock", `if [ "$1" = 8 ]; then
+  test "$TARGET" = gemini && test -f "$REMOTE/.api-release.lock"
+  if [ -n "\${API_RACE:-}" ]; then echo "$API_RACE" >"$REMOTE/.deployed-api-rev"; fi
+  exit
+fi
+test "$1" = 9
 test -e "$REMOTE/.$TARGET-release.lock"
 if [ -n "\${RACE_REV:-}" ]; then
   printf '%s\\n' "$RACE_REV" > "$REMOTE/.deployed-$TARGET-rev"
@@ -110,7 +121,14 @@ fi`);
   fake("chown", "exit 0");
   fake("systemctl", `test "$1" != is-enabled`);
   fake("sleep", "exit 0");
-  fake("curl", `if [ "\${FAIL_API_HEALTH:-0}" = 1 ] && [ "$(cat "$REMOTE/app/services/release")" = second ]; then
+  fake("curl", `if [ "$TARGET" = gemini ]; then
+  case "$*" in *8792/ai/gemini/mcp*) ;; *) exit 2 ;; esac
+  if [ "\${FAIL_CONNECTOR:-0}" = 1 ] && [ "$(cat "$REMOTE/gemini/services/release")" = second ]; then
+    printf 503
+  else
+    printf 401
+  fi
+elif [ "\${FAIL_API_HEALTH:-0}" = 1 ] && [ "$(cat "$REMOTE/app/services/release")" = second ]; then
   printf 503
 else
   printf 401
@@ -120,7 +138,8 @@ fi`);
     repo, remote, tmp, first, head, divergent, git,
     marker: (target: string) => join(remote, `.deployed-${target}-rev`),
     deploy(target: string, flags: Record<string, string> = {}) {
-      const result = spawnSync("sh", [join(repo, script), target], {
+      const mask = flags.STRICT_MASK ? ["-c", 'umask 077; exec sh "$@"', "test"] : [];
+      const result = spawnSync("sh", [...mask, join(repo, script), target], {
         cwd: root, env: { ...env, ...flags }, encoding: "utf8", timeout: 10000,
       });
       if (result.error) throw result.error;
@@ -189,6 +208,8 @@ test("only a single-target rollback can bypass the ancestor check", (t) => {
 
 test("deploy promotes a snapshot built from the descendant and clears progress markers", (t) => {
   const { deploy, marker, first, head, remote, tmp } = fixture(t);
+  // macOS git may have populated TMPDIR with xcrun_db during fixture setup.
+  const before = readdirSync(tmp);
   for (const target of targets) {
     writeFileSync(marker(target), `${first}\n`);
     const result = deploy(target);
@@ -201,7 +222,7 @@ test("deploy promotes a snapshot built from the descendant and clears progress m
   assert.equal(read(join(remote, "web/sw.js")), "second");
   assert.equal(read(join(remote, "web/assets/old.js")), "old hashed asset");
   assert.equal(read(join(remote, "app/services/release")), "second");
-  assert.deepEqual(readdirSync(tmp), []);
+  assert.deepEqual(readdirSync(tmp), before);
 });
 
 test("deploy compares the revision under each target lock after upload", (t) => {
@@ -225,4 +246,49 @@ test("unhealthy API release restores the previous app and revision", (t) => {
   assert.equal(read(marker("api")), `${first}\n`);
   assert.equal(read(join(remote, "app/services/release")), "old API");
   assert.equal(existsSync(`${marker("api")}.in-progress`), false);
+});
+
+test("Gemini upgrades require matching API code under lock and preserve the old app on failure", (t) => {
+  const { deploy, marker, first, head, divergent, remote } = fixture(t);
+  const active = join(remote, "gemini/services/release");
+  rejected(deploy("gemini"), /marker missing/);
+  writeFileSync(marker("api"), first + "\n");
+  rejected(deploy("gemini", { INIT_DEPLOY_REV: "1" }), /exact API revision/);
+  const api = deploy("api");
+  assert.equal(api.status, 0, api.stderr);
+  const init = { INIT_DEPLOY_REV: "1" };
+  rejected(deploy("gemini", { ...init, API_RACE: divergent }), /exact API revision/);
+  writeFileSync(marker("api"), head + "\n");
+  rejected(deploy("gemini", { ...init, FAIL_CONNECTOR: "1" }), /previous release restored/);
+  assert.equal(read(active), "old Gemini");
+  assert.ok(!existsSync(marker("gemini")));
+  const result = deploy("gemini", init);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(active), "second");
+  assert.equal(read(marker("gemini")), head + "\n");
+  rejected(deploy("gemini", { RACE_REV: divergent }), /live revision changed/);
+  rejected(deploy("gemini"), /merge or rebase/);
+  assert.equal(read(marker("api")), head + "\n");
+  assert.ok(!existsSync(marker("gemini") + ".in-progress"));
+});
+
+test("private caller umask does not hide release files from service accounts", (t) => {
+  const { deploy, remote } = fixture(t);
+  for (const [target, entry] of [
+    ["api", "app/services/api/server.ts"], ["gemini", "gemini/services/council-gemini/server.ts"], ["web", "web/index.html"],
+  ]) {
+    const result = deploy(target, { STRICT_MASK: "1", INIT_DEPLOY_REV: "1" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(statSync(join(remote, entry)).mode & 0o004, entry);
+    assert.ok(statSync(dirname(join(remote, entry))).mode & 0o001, entry);
+  }
+});
+
+test("an unreadable staged file aborts before replacing the live API", (t) => {
+  const { deploy, remote, marker, first } = fixture(t);
+  writeFileSync(marker("api"), first + "\n");
+  rejected(deploy("api", { PRIVATE_STAGE: "1" }), /unreadable staged/);
+  assert.equal(read(marker("api")).trim(), first);
+  assert.equal(read(join(remote, "app/services/release")), "old API");
+  assert.ok(!existsSync(marker("api") + ".in-progress"));
 });

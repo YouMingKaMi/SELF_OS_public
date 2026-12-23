@@ -196,6 +196,9 @@ button.department-card {
   border: 1px solid var(--warn);
   border-radius: var(--r-lg);
 }
+.queued-list > div {
+  border-color: var(--line-3);
+}
 .conflict-list h3 {
   font-size: var(--fs-sm);
 }
@@ -209,6 +212,7 @@ button.department-card {
   border-left: 2px solid var(--line-3);
   font-size: var(--fs-xs);
   color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 /* Department cards: mark + name, feature chips underneath. */

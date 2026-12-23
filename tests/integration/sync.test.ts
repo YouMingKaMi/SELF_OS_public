@@ -536,3 +536,79 @@ test("trash purge deletes actual PostgreSQL rows and heads in FK order without e
   await assert.rejects(sync.changes(c.owner, "0", 200, before), /GENERATION_MISMATCH/);
   assert.deepEqual((await sync.changes(c.owner, "0", 200, result.state)).changes, []);
 });
+
+test("treasury grants survive PostgreSQL serialization, rotate on handover and revoke without deleting entries", async t => {
+  const workspace = owner("collector");
+  const app = buildApp(sync, deviceAuth(identity), { identity });
+  t.after(() => app.close());
+  async function pair(name: string) {
+    const link = await identity.createPairing({ owner: workspace, name, kind: "web" });
+    const paired = await identity.pair(link.code);
+    assert.ok(paired);
+    return { cookie: sessionCookie + "=" + paired.credential, "x-council-request": "1" };
+  }
+  const a = await pair("A"), b = await pair("B");
+  const url = "/v1/treasury/connections";
+  const status = async () => (await app.inject({ url, headers: a })).json().connections[0];
+  const bind = async (headers: typeof a, walletId?: string) => {
+    const body = {
+      walletId, walletName: "Demo", connectorId: "okx:demo", identity: "d".repeat(64),
+      at: new Date().toISOString(), holdings: [{ symbol: "BTC", quantity: "1" }],
+      connection: { suffix: "0067", minutes: 15 }, tracking: ["cost:BTC"],
+    };
+    const post = (payload: object) => app.inject({ method: "POST", url: "/v1/treasury/sync-balances", headers, payload });
+    const plan = await post({ ...body, dryRun: true });
+    assert.equal(plan.statusCode, 200);
+    const save = await post({ ...body, previewHash: plan.json().previewHash });
+    assert.equal(save.statusCode, 200);
+    return { authorization: "Bearer " + save.json().collectorCredential };
+  };
+  const old = await bind(a);
+  const initial = await status();
+  assert.equal(initial.suffix, "0067");
+  assert.equal(initial.intervalMinutes, 15);
+  assert.deepEqual(initial.scope, ["cost:BTC"]);
+  const walletId = initial.walletId;
+  const check = (headers: typeof old) => app.inject({ method:"POST", url, headers, payload:{action:"check",walletId} });
+  assert.equal((await check(old)).statusCode, 200);
+  const next = await bind(b, walletId);
+  assert.equal((await check(old)).statusCode, 401);
+  const current = await status();
+  assert.equal(current.deviceName, "B");
+  assert.equal((await check(next)).statusCode, 200);
+  const removed = await app.inject({method:"POST",url,headers:a,payload:{action:"disconnect",walletId,version:current.version}});
+  assert.equal(removed.statusCode, 200);
+  assert.equal((await check(next)).statusCode, 401);
+  assert.equal((await status()).state, "disconnected");
+  assert.equal((await sync.readLive(workspace,["walletEntry"])).rows.length, 1);
+});
+
+test("a device returning after a leap year can replay every page and retry old writes without duplicates", async () => {
+  const id = owner("offline-year");
+  const c = client(sync, id);
+  const queued = Array.from({ length: 366 }, (_, day) => {
+    const date = new Date(Date.UTC(2028, 0, 1 + day, 4)).toISOString();
+    return { ...c.command("idea", randomUUID(), 0, {
+      body: "Daily " + day, day: date.slice(0, 10), status: "pending",
+    }), occurredAt: date };
+  });
+  for (const command of queued) assert.equal((await c.send(command)).outcome, "accepted");
+  for (const index of [0, 59, 365]) {
+    const receipt = await c.send(queued[index]);
+    assert.equal(receipt.outcome, "accepted");
+    assert.equal(receipt.entity.id, queued[index].entityId);
+    assert.equal(receipt.entity.version, 1);
+  }
+
+  const ids: string[] = [];
+  let cursor = "0";
+  for (let n = 0; n < 12; n++) {
+    const page = await sync.changes(id, cursor, 37);
+    ids.push(...page.changes.map(({ entity }) => entity.id));
+    assert.notEqual(page.nextCursor, cursor);
+    cursor = page.nextCursor;
+    if (!page.hasMore) break;
+  }
+  assert.deepEqual(ids, queued.map((command) => command.entityId));
+  assert.equal((await sync.changes(id, cursor, 37)).changes.length, 0);
+});

@@ -4,6 +4,17 @@ import XCTest
 
 @MainActor
 final class TrashPurgeTests: XCTestCase {
+  func testReferencedDomainCannotBeRemoved() async throws {
+    let store = try CouncilStore(path: ":memory:")
+    let parent = trashRecord(1, type: "domain", data: ["name": .string("x")])
+    let child = trashRecord(2, type: "document", data: ["domainId": .string(parent.id)])
+    try await store.apply([parent, child], cursor: "2")
+    do {
+      try await store.remove(parent)
+      XCTFail("Unexpected deletion")
+    } catch CouncilStore.StoreError.stillReferenced {}
+  }
+
   func testLocalPurgeProtectsLiveReferencesAndDeletesConfirmedChildrenFirst() async throws {
     let store = try CouncilStore(path: ":memory:")
     let parent = trashRecord(1, type: "storageBox", deleted: true, data: ["name": .string("Root")])

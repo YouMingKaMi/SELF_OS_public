@@ -29,6 +29,7 @@ struct TodayScreen: View {
   @Environment(Studio.self) private var studio
   let today: String
   var onOpen: (Feature) -> Void = { _ in }
+  var onOpenTodayTasks: (() -> Void)? = nil
   @AppStorage("studio-today-cards") private var layout = TodayCard.allCases.map(\.rawValue).joined(
     separator: ",")
   @AppStorage("studio-today-cards-focus-schedule-v1") private var migratedCards = false
@@ -57,7 +58,7 @@ struct TodayScreen: View {
         case .now: NowCard(onOpen: { onOpen(.practice) })
         case .chronicle: ChronicleCard(today: today, capture: $capture, onOpen: { onOpen(.chronicle) })
         case .pair: PairCards(today: today, capture: $capture, onOpen: onOpen)
-        case .tasks: TodayTasksCard(today: today, capture: $capture, onOpen: { onOpen(.tasks) })
+        case .tasks: TodayTasksCard(today: today, capture: $capture, onOpen: onOpenTodayTasks ?? { onOpen(.tasks) })
         case .next: NextTasksCard(today: today, capture: $capture)
         case .habits: TodayHabitsCard(today: today, onOpen: { onOpen(.habits) })
         case .days: TodayDaysCard(today: today, onOpen: { onOpen(.days) })
@@ -190,13 +191,16 @@ private struct OpenableCard<Content: View>: View {
 struct NowCard: View {
   @Environment(Studio.self) private var studio
   var onOpen: () -> Void = {}
-  @AppStorage("studio-practice-domain") private var domainId = ""
-  @AppStorage("studio-practice-activity") private var activityId = ""
   @AppStorage("studio-practice-pomodoro") private var pomodoro = false
   var domains: [Record] { studio.all("domain").sorted { $0.number("order") < $1.number("order") } }
-  var domain: Record? { domains.first { $0.id == domainId } ?? domains.first }
+  var matchedDomain: Record? { domains.first { $0.id == studio.homePracticeDomainId } }
+  var domain: Record? { matchedDomain ?? domains.first { $0.flag("focused") } ?? domains.first }
   var activities: [Record] {
     studio.all("activity").filter { $0.text("domainId") == domain?.id && !$0.flag("archived") }
+  }
+  var selectedActivity: Record? {
+    guard matchedDomain != nil else { return nil }
+    return activities.first { $0.id == studio.homePracticeActivityId }
   }
   var body: some View {
     OpenableCard(icon: "scope", title: "此刻", meta: studio.runningSession == nil ? "准备开始" : nil, onOpen: onOpen) {
@@ -214,8 +218,7 @@ struct NowCard: View {
           Menu {
             ForEach(domains) { d in
               Button(d.title) {
-                domainId = d.id
-                activityId = ""
+                studio.rememberHomePracticeTarget(domainId: d.id, activityId: "")
               }
             }
           } label: {
@@ -226,11 +229,21 @@ struct NowCard: View {
             }.foregroundStyle(Ink.text).padding(.vertical, 4).contentShape(Rectangle())
           }
           Menu {
-            Button("直接推进领域") { activityId = "" }
-            ForEach(activities) { a in Button(a.title) { activityId = a.id } }
+            Button("直接推进领域") {
+              if let domain {
+                studio.rememberHomePracticeTarget(domainId: domain.id, activityId: "")
+              }
+            }
+            ForEach(activities) { a in
+              Button(a.title) {
+                if let domain {
+                  studio.rememberHomePracticeTarget(domainId: domain.id, activityId: a.id)
+                }
+              }
+            }
           } label: {
             HStack(spacing: 4) {
-              Text(activities.first { $0.id == activityId }?.title ?? "直接推进领域")
+              Text(selectedActivity?.title ?? "直接推进领域")
               Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }.font(Ink.meta).foregroundStyle(Ink.text2).padding(.vertical, 4).contentShape(Rectangle())
           }
@@ -239,8 +252,7 @@ struct NowCard: View {
         Button {
           guard let domain else { return }
           Task {
-            await studio.start(domain: domain, activity: activities.first { $0.id == activityId },
-              pomodoro: pomodoro)
+            await studio.start(domain: domain, activity: selectedActivity, pomodoro: pomodoro)
           }
         } label: {
           Image(systemName: "play.fill").font(.system(size: 20, weight: .bold))
@@ -290,11 +302,17 @@ struct LiveSession: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
           let elapsed = Clock.elapsed(session, context.date)
           let digits = Clock.digits(pomodoro ? ceil(TimeMath.pomodoroSeconds - elapsed) : elapsed)
-          Text(digits)
-            .font(.system(size: 46, weight: .medium, design: .rounded)).monospacedDigit()
-            .foregroundStyle(running ? Ink.text : Ink.text2).contentTransition(.numericText())
-            .accessibilityLabel(pomodoro ? "番茄钟剩余时间" : "已用时间")
-            .accessibilityValue(digits)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(digits)
+              .font(.system(size: 46, weight: .medium, design: .rounded)).monospacedDigit()
+              .foregroundStyle(running ? Ink.text : Ink.text2).contentTransition(.numericText())
+              .accessibilityLabel(pomodoro ? "番茄钟剩余时间" : "已用时间")
+              .accessibilityValue(digits)
+            if let deadline = TimeMath.pomodoroPauseDeadline(session) {
+              let remaining = ceil(deadline.timeIntervalSince(context.date) - 0.001)
+              Text("可暂停 " + Clock.digits(remaining)).font(Ink.meta).foregroundStyle(Ink.text2)
+            }
+          }
         }
         Spacer()
         Menu {
@@ -432,10 +450,12 @@ struct TodayTasksCard: View {
   var body: some View {
     let all = studio.all("task")
     let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-    let rank: (Record) -> (Int, String, String) = { record in
+    let rank: (Record) -> (Int, String, String, String) = { record in
       let s = TaskRules.schedule(record)
+      let rawClock = record.text("scheduleTime")
+      let clock = (s.kind == "range" || s.kind == "recent" || rawClock.isEmpty) ? "24:00" : rawClock
       if TaskRules.overdueDays(record, day: today) > 0 {
-        return (0, s.date ?? s.end ?? today, record.id)
+        return (0, s.date ?? s.end ?? today, clock, record.id)
       }
       let tier: Int
       switch s.kind {
@@ -447,25 +467,40 @@ struct TodayTasksCard: View {
       case "recent": tier = 3
       default: tier = 4
       }
-      return (tier, s.date ?? s.end ?? "9999-12-31", record.id)
+      return (tier, s.date ?? s.end ?? "9999-12-31", clock, record.id)
     }
     let tasks = all.filter { TaskRules.belongsToday($0, day: today) }
       .sorted { rank($0) < rank($1) }
+    let visible = Array(tasks.prefix(4))
     OpenableCard(icon: "checklist", title: "待办", meta: "\(tasks.count) 项", onOpen: onOpen) {
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(Array(tasks.prefix(6).enumerated()), id: \.element.id) { index, task in
-          if index > 0 { Hairline(inset: 36) }
-          TaskLine(task: task, blocked: !TaskRules.blockers(task, byID: byID).isEmpty, today: today, onOpenRow: onOpen)
+      HourlyRefresh(active: DeadlineCountdown.hasTodayDeadline(visible, today: today)) { now in
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(Array(visible.enumerated()), id: \.element.id) { index, task in
+            if index > 0 { Hairline(inset: 36) }
+            TaskLine(task: task, blocked: !TaskRules.blockers(task, byID: byID).isEmpty, today: today, now: now, onOpenRow: onOpen)
+          }
+          if tasks.count > 4 {
+            Hairline(inset: 36)
+            Button(action: onOpen) {
+              HStack(spacing: 6) {
+                Text("查看其余 \(tasks.count - 4) 项").font(.system(size: 14, weight: .medium))
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+              }
+              .foregroundStyle(Ink.text2)
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+          }
+          if tasks.isEmpty { EmptyNote(text: "今天没有安排，可以开始一件想做的事。") }
+          Button {
+            capture = .task
+          } label: {
+            Label("添加任务", systemImage: "plus").font(.system(size: 15, weight: .medium))
+              .foregroundStyle(Ink.text2)
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).padding(.top, 2)
         }
-        if tasks.isEmpty { EmptyNote(text: "今天没有安排，可以开始一件想做的事。") }
-        Button {
-          capture = .task
-        } label: {
-          Label("添加任务", systemImage: "plus").font(.system(size: 15, weight: .medium))
-            .foregroundStyle(Ink.text2)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).padding(.top, 4)
       }
     }
   }
@@ -482,6 +517,7 @@ struct NextTasksCard: View {
     let next = all.filter { TaskRules.isNext($0, byID: byID, day: today) }.sorted {
       ordering($0) < ordering($1)
     }
+    let visible = Array(next.prefix(5))
     Card(icon: "checkmark.circle", title: "接下来") {
       HStack(spacing: 6) {
         NavigationLink("查看全部", value: Feature.tasks)
@@ -496,12 +532,14 @@ struct NextTasksCard: View {
         }
         .accessibilityLabel("添加任务")
       }.buttonStyle(.plain).foregroundStyle(Ink.text2)
-      VStack(spacing: 0) {
-        ForEach(Array(next.prefix(5).enumerated()), id: \.element.id) { index, task in
-          if index > 0 { Hairline(inset: 36) }
-          TaskLine(task: task, blocked: false, today: today)
+      HourlyRefresh(active: DeadlineCountdown.hasTodayDeadline(visible, today: today)) { now in
+        VStack(spacing: 0) {
+          ForEach(Array(visible.enumerated()), id: \.element.id) { index, task in
+            if index > 0 { Hairline(inset: 36) }
+            TaskLine(task: task, blocked: false, today: today, now: now)
+          }
+          if next.isEmpty { EmptyNote(text: "现在没有可做的任务") }
         }
-        if next.isEmpty { EmptyNote(text: "现在没有可做的任务") }
       }
     }
   }
@@ -518,6 +556,7 @@ struct TaskLine: View {
   let task: Record
   let blocked: Bool
   var today: String? = nil
+  var now: Date = Date()
   var onOpenRow: (() -> Void)? = nil
   var done: Bool { task.text("status") == "completed" }
   var body: some View {
@@ -537,8 +576,9 @@ struct TaskLine: View {
           .strikethrough(done, color: Ink.text3).lineLimit(2)
         let schedule = TaskRules.schedule(task)
         let late = TaskRules.overdueDays(task, day: today ?? Day.today)
+        let countdown = DeadlineCountdown.label(for: task, now: now)
         if blocked {
-          Text(late > 0 ? "等前置 · 晚了 \(late) 天" : "等前置").font(Ink.meta)
+          Text(late > 0 ? "等前置 · 晚了 \(late) 天" : (countdown.map { "等前置 · \($0)" } ?? "等前置")).font(Ink.meta)
             .foregroundStyle(late > 0 ? Ink.danger : Ink.amber)
         } else if late > 0 {
           let clock = task.text("scheduleTime")
@@ -546,7 +586,7 @@ struct TaskLine: View {
             .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.danger)
         } else if schedule.kind != "unscheduled" {
           let clock = task.text("scheduleTime")
-          Text(TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock)).font(.system(size: 12))
+          Text((countdown ?? TaskRules.label(schedule)) + (clock.isEmpty ? "" : " " + clock)).font(.system(size: 12))
             .foregroundStyle(Ink.text3)
         }
       }

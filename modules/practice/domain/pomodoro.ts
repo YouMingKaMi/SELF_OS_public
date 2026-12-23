@@ -73,7 +73,7 @@ function timing(session: TimeSession, now: number) {
   if (resumedAt !== null && lastEnd !== null && resumedAt - lastEnd > pomodoroBreakWindowMs) longPause = true;
   const elapsed = data.elapsedSeconds;
   const recorded = typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
-  const complete = pomodoro && data.status === "finished" && (
+  const complete = pomodoro && data.status === "finished" && data.pomodoroPauseLimit !== "expired" && (
     recorded === null ? closedMs >= durationMs : recorded >= pomodoroSeconds
   );
   // Use the existing deadline formula with the same millisecond start as the timeline.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { pairDevice } from "../data/entities.ts";
+import { isAndroidApp, openAndroidEndpointSettings } from "./android-bridge.ts";
 
 /** Shown when the server does not know this browser. The code comes from the server's admin command. */
 export function Pairing() {
@@ -32,6 +33,15 @@ export function Pairing() {
         <button className="primary" disabled={busy || code.replace(/[\s-]/g, "").length < 8}>
           {busy ? "正在连接…" : "连接"}
         </button>
+        {isAndroidApp() && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => openAndroidEndpointSettings()}
+          >
+            切换服务器 / 进入仅本机模式
+          </button>
+        )}
         <small className="pairing-foot">未连接期间写下的内容已保存在本机，连接后补发。</small>
       </form>
     </div>

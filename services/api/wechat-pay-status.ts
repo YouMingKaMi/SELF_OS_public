@@ -32,6 +32,16 @@ function view(row: StatusRow): WeChatPayStatus {
       incidentId: `revoked:${row.device_id}:${revokedAt}`, occurredAt: revokedAt,
     };
   }
+  // A Mac that is offline cannot post its own failure. Derive freshness at read time
+  // using the server's receipt time, without overwriting a pause or revocation.
+  const staleAt = +row.updated_at + 24 * 3600_000;
+  if (row.status === "active" && Date.now() >= staleAt) {
+    return {
+      ...common, status: "error", reasonCode: "sync_error",
+      reason: "已超过一天没有收到微信记账状态，请检查 Mac 是否联网、微信记账是否在运行。",
+      incidentId: `stale:${common.updatedAt}`, occurredAt: new Date(staleAt).toISOString(),
+    };
+  }
   return {
     ...common, status: row.status, reasonCode: row.reason_code ?? undefined,
     reason: row.reason ?? undefined, incidentId: row.incident_id ?? undefined,

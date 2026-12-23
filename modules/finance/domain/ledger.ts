@@ -1,4 +1,30 @@
+import type { AnyEntity } from "../../../packages/contracts/entities.ts";
+
 type CostEntry = { data: Record<string, unknown> };
+type Category = Pick<AnyEntity, "id" | "data" | "deleted">;
+
+export function isInMonth(day: string, month: string): boolean {
+  return /^\d{4}-\d{2}$/.test(month) && day.startsWith(month + "-");
+}
+
+export function resolveRootCategoryId(
+  categoryId: string,
+  categories: readonly Category[],
+): string | null {
+  const visited = new Set<string>();
+  let id = categoryId;
+  while (id && !visited.has(id)) {
+    visited.add(id);
+    const category = categories.find((row) => row.id === id);
+    if (!category || category.deleted) return null;
+    const parentId = category.data.parentId;
+    if (parentId === undefined || parentId === null || parentId === "") return id;
+    if (typeof parentId !== "string") return null;
+    id = parentId;
+  }
+  return null;
+}
+
 const str = (e: CostEntry, key: string, fallback = "") =>
   String(e.data[key] ?? fallback);
 export const dayCount = (start: string, end: string) =>

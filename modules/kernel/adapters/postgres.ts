@@ -182,15 +182,15 @@ class PostgresTransaction implements Transaction {
       return grouped;
     };
     const selected = idsByType(selection ?? []);
-    const rows: (PurgeTrashTarget & { deleted: boolean })[] = [];
+    const rows: (PurgeTrashTarget & { deleted: boolean; peerId?: string })[] = [];
     for (const type of Object.keys(schema) as EntityType[]) {
       const ids = selected.get(type);
       if (selection && !ids) continue;
-      const result = await this.db.query<{ id: string; deleted: boolean }>(
-        `SELECT id,deleted FROM ${specOf(type).table} WHERE owner_id=$1 AND ${ids ? "id=ANY($2::uuid[])" : "deleted=true"} ORDER BY id`,
+      const result = await this.db.query<{ id: string; deleted: boolean; peer_id?: string }>(
+        `SELECT id,deleted${type === "walletEntry" ? ",transfer_peer_id AS peer_id" : ""} FROM ${specOf(type).table} WHERE owner_id=$1 AND ${ids ? "id=ANY($2::uuid[])" : "deleted=true"} ORDER BY id`,
         ids ? [this.owner, ids] : [this.owner],
       );
-      for (const row of result.rows) rows.push({ entityType: type, entityId: row.id, deleted: row.deleted });
+      for (const row of result.rows) rows.push({ entityType: type, entityId: row.id, deleted: row.deleted, peerId: row.peer_id });
     }
     const candidates = idsByType(rows.filter((row) => row.deleted));
     const references: TrashReference[] = [];
@@ -260,7 +260,19 @@ class PostgresTransaction implements Transaction {
         values.push(value);
         where.push(`${columnName(key)}${operator}$${values.length}`);
       }
+    for (const [key, value] of Object.entries(filter.contains ?? {})) {
+      if (spec.fields[key]?.kind !== "strings") throw new Error("UNKNOWN_FIELD:" + key);
+      values.push(value);
+      where.push(`${columnName(key)} ? $${values.length}::text`);
+    }
     return { spec, where, values };
+  }
+  async list(type: EntityType, filter: Filter) {
+    const { spec, where, values } = this.filter(type, filter);
+    const { rows } = await this.db.query(
+      `SELECT * FROM ${spec.table} WHERE ${where.join(" AND ")}`, values,
+    );
+    return rows.map(row => fromRow(type, row) as never);
   }
   async count(type: EntityType, filter: Filter) {
     const { spec, where, values } = this.filter(type, filter);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { entityTypes, type AnyEntity } from "../../packages/contracts/entities.ts";
+import { schema, entityTypes, type AnyEntity } from "../../packages/contracts/entities.ts";
 import { buildGeminiApp } from "../../services/council-gemini/app.ts";
 import { expandedSections, expandedTypes } from "../../services/council-gemini/sections.ts";
 import { type Reader } from "../../services/council-query/query.ts";
@@ -25,6 +25,7 @@ test("Gemini connector requires an owner-approved PKCE grant and keeps its read 
   };
   const api = buildGeminiApp({
     origin, databasePath,
+    readableTables: new Set(["sync_clock", ...expandedTypes.filter(t => t !== "excerpt").map(t => schema[t].table)]),
     isOwnerSession: async (cookie) => cookie === "council_device=owner",
     read: (async (types) => ({ revision: 11, rows: [record, memoir].filter((row) => types.includes(row.type)) })) as Reader,
   });
@@ -90,7 +91,11 @@ test("Gemini connector requires an owner-approved PKCE grant and keeps its read 
     } finally {
       grants.close();
     }
-    assert.deepEqual(JSON.parse((await call("self_os_status")).json().result.content[0].text).sections, Object.keys(expandedSections));
+    const advertised = Object.keys(expandedSections).filter(section => section !== "excerpts");
+    assert.deepEqual(JSON.parse((await call("self_os_status")).json().result.content[0].text).sections, advertised);
+    const definitions = (await remote("tools/list", {}, access)).json().result.tools;
+    assert.deepEqual(definitions[1].inputSchema.properties.section.enum, advertised);
+    assert.equal((await call("self_os_read", { section: "excerpts" })).json().result.isError, true);
     assert.equal((await remote("tools/list", {}, access)).json().result.tools[2].name, "self_os_expenses_summary");
     assert.equal((await call("self_os_read", { section: "ideas" })).json().result.isError, undefined);
     assert.equal((await call("self_os_read", { section: "storage" })).json().result.isError, true);

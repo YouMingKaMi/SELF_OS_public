@@ -1,6 +1,11 @@
 #!/bin/sh
 # Run from the repository root, with the ordinary SELF OS deployment settings.
 set -eu
+# Existing installations only need a code refresh. Bootstrap changes grants and
+# reverse-proxy configuration and must never run as an ordinary release.
+if [ "${1:-}" != "--initial-setup" ]; then
+  exec sh "$(dirname "$0")/deploy.sh" gemini
+fi
 [ -f infra/deploy/site.env ] && . infra/deploy/site.env
 : "${COUNCIL_SSH:?set the SELF OS server}"
 : "${COUNCIL_SITE:?set the SELF OS HTTPS host}"
@@ -26,6 +31,10 @@ backup_suffix=${stage##*.}
 previous=$base/gemini.previous.$backup_suffix
 exec 9>"$base/.gemini-release.lock"
 flock 9
+if [ -e "$active" ] || [ -e "$base/.deployed-gemini-rev" ]; then
+  echo 'Connector already installed. Use deploy.sh gemini.' >&2
+  exit 1
+fi
 test -f /etc/council-next/query.env
 test -d "$base/app/node_modules/fastify"
 test -f "$conf"

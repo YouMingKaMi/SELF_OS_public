@@ -43,10 +43,18 @@ test("planner reuses live wallet and assets and folds holdings exactly to 12 dec
     assetId: btc.id, symbol: "BTC", previous: "1.000000000001", after: "100000000000000001.000000000003",
     delta: "100000000000000000.000000000002", priceCny: "3", entryId: id(100),
   }]);
-  assert.deepEqual(result.writes, [{ id: id(100), type: "walletEntry", data: {
+  assert.deepEqual(result.writes, [{ type: "wallet", id: wallet.id, baseVersion: wallet.version,
+    data: { syncObservedAt: now, syncName: "欧易" } }, { id: id(100), type: "walletEntry", data: {
     walletId: wallet.id, assetId: btc.id, mode: "set", quantity: "100000000000000001.000000000003",
     at: now, reason: "自动同步", unitPrice: "3",
   } }]);
+});
+
+test("a pre-existing future balance cannot block the next real snapshot", () => {
+  const future = entry(44, btc.id, "11", { at: "2099-01-01T00:00:00Z" });
+  const result = plan({ walletId: wallet.id, holdings: [{ symbol: "BTC", quantity: "2" }], zeroMissing: false },
+    { ...existing, entries: [...existing.entries, future] });
+  assert.equal(result.response.applied[0].previous, "1.000000000001");
 });
 
 test("planner filters sub-yuan dust and tiny updates, includes the exact threshold, and clears absent positions", () => {
@@ -92,6 +100,15 @@ test("planner handles existing unheld assets, unknown zeroes, tombstones and dry
   assert.equal(response.applied[0].entryId, undefined);
   assert.equal(Object.hasOwn(response, "revision"), false);
   assert.deepEqual(writes, plan(request, rows).writes);
+});
+
+test("connector snapshots do not bind or zero fiat positions in the same wallet", () => {
+  const cash = row("asset", 20, { name: "Cash", symbol: "USD", kind: "fiat", currency: "USD", quoteId: "fx:USD" });
+  const result = plan({ walletId: wallet.id, holdings: [{ symbol: "USD", quantity: "1" }] }, {
+    ...empty, wallets: [wallet], assets: [cash], entries: [entry(21, cash.id, "10")],
+  });
+  assert.equal(result.response.createdAssets[0].symbol, "USD");
+  assert.ok(result.response.applied.every(({ assetId }) => assetId !== cash.id));
 });
 
 test("planner quotes only symbols without a supplied price and prefers an existing quote identity", () => {
@@ -161,4 +178,32 @@ test("planner rejects stale writes, ambiguous bindings, conflicting rows and pre
     { symbol: "btc", quantity: "999999999999999999" }, { symbol: "BTC", quantity: "1" },
   ] }, existing), /INVALID_DECIMAL:quantity/);
   assert.throws(() => plan({ walletId: wallet.id, category: "stock", holdings: [] }, existing), /WALLET_CATEGORY_MISMATCH/);
+});
+
+test("OKX records a possible earn gap when the last query is outside the import window", () => {
+  const bound = { ...wallet, data: { ...wallet.data, syncAccount: "okx:example",
+    syncEarnFrom: "2026-08-01T00:00:00.000Z" } };
+  const request = { walletId: wallet.id, connectorId: "okx:example", zeroMissing: false,
+    earnWindowStart: "2026-10-20T12:00:00.000Z", holdings: [{ symbol: "BTC", quantity: "1" }] };
+  const { writes } = plan(request, { ...existing, wallets: [bound, other] });
+  assert.equal(writes.find(w => w.type === "wallet")?.data.syncGapAt, "2026-09-01T00:00:00.000Z");
+  assert.throws(() => plan({ ...request, earnWindowStart: "2027-01-01T00:00:00Z" }, existing), /INVALID_TIME/);
+});
+
+test("filtered quantities overwrite existing holdings, without creating new dust", () => {
+  const {response} = plan({walletId:wallet.id, holdings:[], zeroMissing:false, minDeltaCny:"99999",
+    filteredSymbols:["btc","DOGE"], filteredBalances:[{symbol:"BTC",quantity:"0.000001"},{symbol:"DOGE",quantity:"0.1"}]},existing);
+  assert.deepEqual(response.applied.map(a=>[a.symbol,a.after]),[["BTC","0.000001"]]);
+  assert.equal(response.createdAssets.length,0);
+});
+
+test("binding by label cannot take over a nonempty manual wallet", () => {
+  assert.throws(()=>plan({walletName:"欧易",connectorId:"okx:test",holdings:[]},existing),/EXPLICIT_WALLET_REQUIRED/);
+});
+
+test("a new quoted price can be recorded without inventing a trade", () => {
+  const {writes,response}=plan({walletId:wallet.id,holdings:[{symbol:"SOL",quantity:"2",priceCny:"75"}],zeroMissing:false},existing);
+  assert.equal(response.applied.length,0);
+  assert.equal(writes.filter(w=>w.type==="assetPrice"&&w.data.price==="75").length,1);
+  assert.equal(writes.filter(w=>w.type==="walletEntry").length,0);
 });

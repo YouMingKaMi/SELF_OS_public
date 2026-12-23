@@ -9,16 +9,17 @@ import type {
 } from "../../../../packages/contracts/entities.ts";
 import type { Pending } from "./db.ts";
 import { ensure, pendingSnapshot, readAll, ready, snapshot, subscribe } from "./store.ts";
-import { enqueue, statusSnapshot, type SyncState as WorkspaceSyncState, type SyncStatus as WorkspaceSyncStatus } from "./sync.ts";
+import { enqueue, enqueueTogether, statusSnapshot, type SyncState as WorkspaceSyncState, type SyncStatus as WorkspaceSyncStatus } from "./sync.ts";
 import { fieldPatch } from "../../../../packages/contracts/edit.ts";
+import { assertRemovable, guardedParents, trashReferences } from "../../../../packages/contracts/trash-order.ts";
 import { useDatedEntities } from "./dated-entities.ts";
 
 export type { PurgeTrashTarget, PurgeTrashResponse } from "../../../../packages/contracts/trash.ts";
 export type { AnyEntity, Data, Entity, EntityData, EntityType, Pending };
 export { useDatedEntities };
 export { isLocalMode } from "./local-mode.ts";
-export { importWorkspaceBackup, parseWorkspaceImport } from "./import.ts";
-export type { ImportResult, ImportStrategy, ParsedWorkspaceBackup } from "./import.ts";
+export { importWorkspaceBackup, parseWorkspaceImport, reviewImport } from "./import.ts";
+export type { ImportReview, ImportResult, ImportStrategy, ParsedWorkspaceBackup } from "./import.ts";
 export {
   enqueueTogether,
   transferJournalText,
@@ -53,7 +54,7 @@ export function useEntities<T extends EntityType>(
 ): { entities: Entity<T>[] };
 /** Several types at once come back as generic records; narrow with `e.type`. */
 export function useEntities(
-  ...types: [EntityType, EntityType, ...EntityType[]]
+  ...types: EntityType[]
 ): { entities: AnyEntity[] };
 export function useEntities(...types: EntityType[]): {
   entities: AnyEntity[];
@@ -135,13 +136,74 @@ export function put<T extends EntityType>(
     data as Data,
   );
 }
-export function remove(entity: { type: EntityType; id: string }) {
+export function missingParents(row: AnyEntity, trash: AnyEntity[]) {
+  const ids = new Set([...trashReferences([row])].map(ref => ref.target.entityId));
+  if (row.type === "task" && Array.isArray(row.data.prerequisiteIds))
+    for (const id of row.data.prerequisiteIds) ids.add(id);
+  return trash.filter(e => e.deleted && ids.has(e.id));
+}
+
+export function purgeTargets(entity: AnyEntity) {
+  const targets = [{ entityType: entity.type, entityId: entity.id }];
+  if (entity.type === "walletEntry" && entity.data.transferPeerId)
+    targets.push({ entityType: "walletEntry", entityId: String(entity.data.transferPeerId) });
+  return targets;
+}
+
+export function lastSyncLabel() {
+  try {
+    const value = localStorage.getItem("pc-next-last-success");
+    if (value) return new Date(value).toLocaleString("zh-CN");
+  } catch { /* Storage can be disabled. */ }
+  return "暂无记录";
+}
+
+export async function restoreRecord(entity: AnyEntity) {
+  if (entity.type === "walletEntry" && entity.data.transferPeerId)
+    return changeTransfer(entity.id, true);
+  return put(entity.type, entity.data, entity);
+}
+
+async function changeTransfer(id: string, restore: boolean) {
+  const rows = await readAll();
+  const row = rows.find(e => e.id === id && e.type === "walletEntry");
+  const peer = rows.find(e => e.id === row?.data.transferPeerId && e.type === "walletEntry");
+  if (!row || !peer || peer.data.transferPeerId !== id || row.deleted !== restore || peer.deleted !== restore)
+    throw new Error("划转关联不完整，请先核对两边流水。");
+  const later = [row, peer].map(entry => rows.some(e => !e.deleted && e.type === "walletEntry" &&
+    e.data.walletId === entry.data.walletId && e.data.assetId === entry.data.assetId && e.data.mode === "set" &&
+    Date.parse(String(e.data.at)) >= Date.parse(String(entry.data.at)) && Date.parse(String(e.data.at)) <= Date.now()));
+  if (later[0] !== later[1]) throw new Error("一侧有后续盘点，撤销或恢复会改变总量，请先核对两边流水。");
+  await enqueueTogether([row, peer].map(e => ({
+    type: "walletEntry", id: e.id, action: restore ? "put" : "delete", baseVersion: e.version,
+    ...(restore ? { data: e.data } : {}),
+  })));
+  return id;
+}
+
+export async function remove(entity: { type: EntityType; id: string }) {
+  if (entity.type === "walletEntry" && (await readAll()).find(e => e.id === entity.id)?.data.transferPeerId)
+    return changeTransfer(entity.id, false);
+  if (entity.type === "task" || entity.type === "taskList") {
+    const rows = (await readAll()).filter(e => !e.deleted);
+    if (entity.type === "task") {
+      const linked = rows.filter(e => e.type === "task" && Array.isArray(e.data.prerequisiteIds) && e.data.prerequisiteIds.includes(entity.id));
+      if (linked.length) throw new Error("请先解除这些任务的前置关系 · " + linked.map(e => e.data.title).join("、"));
+    } else {
+      const tasks = rows.filter(e => e.type === "task" && e.data.listId === entity.id).length;
+      const children = rows.filter(e => e.type === "taskList" && e.data.parentId === entity.id).length;
+      if (tasks || children) throw new Error(`还有 ${tasks} 个任务、${children} 个子文件夹，请先移走。`);
+    }
+  }
+  if (guardedParents.has(entity.type)) assertRemovable(await readAll(), entity.type, entity.id);
   return enqueue(entity.type, entity.id, "delete");
 }
 
 /** Persist only fields changed since this editor opened. */
 export function saveEdit(type: EntityType, id: string, base: Data, edited: Data) {
   const patch = fieldPatch(base, edited);
+  if (type === "walletEntry" && base.transferPeerId && Object.keys(patch).some(key => key !== "reason"))
+    return Promise.reject(new Error("关联流水只允许改备注。要改金额，请先撤销两笔流水。"));
   return Object.keys(patch).length
     ? enqueue(type, id, "patch", patch, base)
     : Promise.resolve(id);

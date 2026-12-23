@@ -1,4 +1,5 @@
 /** Market data, read-only and never synchronised. Served by GET /v1/quotes and GET /v1/quotes/search. */
+/** Asset kinds supported by market search. Fiat quotes use a known ISO currency code. */
 export type AssetKind = "crypto" | "stock";
 export type Quote = {
   /** Source key, as stored in `asset.quoteId`. */
@@ -26,5 +27,6 @@ export type QuoteMatch = {
   currency: string;
 };
 export type QuoteSearch = { results: QuoteMatch[] };
-/** Stable quote keys: `coingecko:<coin id>`, `tencent:<us|hk|sh|sz><code>`. */
-export const quoteIdPattern = "^(coingecko:[a-z0-9-]{1,80}|tencent:(us[A-Z0-9.]{1,12}|hk[0-9]{5}|sh[0-9]{6}|sz[0-9]{6}|bj[0-9]{6}))$";
+const marketQuoteIds = "coingecko:[a-z0-9-]{1,80}|tencent:(us[A-Z0-9.]{1,12}|hk[0-9]{5}|sh[0-9]{6}|sz[0-9]{6}|bj[0-9]{6})";
+export const marketQuoteIdPattern = `^(${marketQuoteIds})$`;
+export const quoteIdPattern = `^(${marketQuoteIds}|fx:[A-Z]{3})$`;

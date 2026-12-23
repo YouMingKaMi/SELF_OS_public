@@ -1,7 +1,11 @@
+import { useDiscoveryTarget } from "./discovery-target.ts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./writing.css";
+import { AcademyToday } from "./Academy.tsx";
 import { useDocumentSearch } from "../data/document-search.ts";
 import { documentMarkdownParts, documentsMarkdown } from "./document-export.ts";
+import { useMarkdownNoteImport } from "./document-import.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import { downloadFile } from "../ui/download.ts";
 import Markdown from "react-markdown";
 import { Icon } from "../ui/Icon.tsx";
@@ -27,6 +31,7 @@ import {
   type Data,
 } from "../data/entities.ts";
 import {
+  useCurrentPeriod,
   Heading,
   Panel,
   Empty,
@@ -98,20 +103,22 @@ export function Journal({
   onOpenMemoir?: () => void;
 }) {
   const type = kind === "idea" ? "idea" : "journal";
+  const { isBeta } = useReleaseChannel();
   const pending = usePending();
-  const [day, setDay] = useState(today());
-  const [month, setMonth] = useState(monthNow());
+  const result = useDiscoveryTarget(kind === "idea" ? "ideas" : kind);
+  const [draft, setDraft] = usePreference("draft-" + kind, "");
+  const [day, setDay] = useCurrentPeriod(today(), result ? str(result, "day") : today(), !!draft);
+  const [month, setMonth] = useCurrentPeriod(today().slice(0, 7), day.slice(0, 7), !!draft);
   const inMonth = day.startsWith(month + "-");
   const monthRows = useDatedEntities(month + "-01", month + "-31", type);
   const selectedRows = useDatedEntities(day, inMonth ? "" : day, type);
-  const [draft, setDraft] = usePreference("draft-" + kind, "");
   const [edit, setEdit] = useState<Entity>();
   const [editBody, setEditBody] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
-  const [status, setStatus] = useState("pending");
+  const [status, setStatus] = useState(result ? str(result, "status", "pending") : "pending");
   const [transferSource, setTransferSource] = useState<Entity>();
   const [transferNotice, setTransferNotice] = useState<JournalTarget>();
-  const [focusedId, setFocusedId] = useState<string>();
+  const [focusedId, setFocusedId] = useState<string | undefined>(result?.id);
   const text = copy[kind];
   const canTransfer = kind === "idea" || kind === "raw";
   const targetKind: "idea" | "raw" = kind === "idea" ? "raw" : "idea";
@@ -235,6 +242,11 @@ export function Journal({
               >
                 编辑
               </button>
+              {kind === "idea" && isBeta && (
+                <button type="button" onClick={() => perform(navigator.clipboard.writeText(str(e, "body")))}>
+                  复制
+                </button>
+              )}
               {canTransfer && (
                 <button
                   onClick={() => {
@@ -724,20 +736,23 @@ function analyzeArticle(body: string): {
   return { chars, paragraphs, readMinutes, headings, highlights };
 }
 
-export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
+export function Documents({ kind, domainId, initialNote }: { initialNote?: string; kind: "note" | "thought" | "monthly"; domainId?: string }) {
+  const scope = domainId ? kind + ":" + domainId : kind;
+  const newDraftKey = scope + ":new";
   const { entities } = useEntities("document");
   const { entities: domains } = useEntities("domain");
-  const editorial = kind === "thought" || kind === "monthly";
   const [selected, setSelected] = usePreference<string | undefined>(
-    "selected-doc-" + kind,
+    "selected-doc-" + scope,
     undefined,
   );
   const [search, setSearch] = useState("");
   const [editing, setEditing] = usePreference(
-    "document-editing-" + kind,
+    "document-editing-" + scope,
     false,
   );
-  const [newMode, setNewMode] = usePreference("document-new-" + kind, false);
+  // Notes use the monthly reader but retain the domain-aware note editor.
+  const editorial = kind !== "note" || !editing;
+  const [newMode, setNewMode] = usePreference("document-new-" + scope, false);
   const [readScale, setReadScale] = usePreference<ReadScale>(
     "doc-read-scale",
     "comfort",
@@ -759,6 +774,10 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const markdownImport = useMarkdownNoteImport((ids) => {
+    setSearch("");
+    if (ids.length === 1 && !persistenceError) open({ id: ids[0] });
+  }, domainId);
 
   useEffect(() => {
     const node = stageRef.current;
@@ -810,14 +829,15 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen, peekingId]);
   const allDocuments = useMemo(() => entities
-    .filter((e) => e.data.kind === kind)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [entities, kind]);
+    .filter((e) => e.data.kind === kind && (!domainId || e.data.domainId === domainId))
+    .sort((a, b) => (domainId ? str(b, "day").localeCompare(str(a, "day")) : 0) ||
+      b.updatedAt.localeCompare(a.updatedAt)), [entities, kind, domainId]);
   const matches = useDocumentSearch(entities, search);
   const list = search ? allDocuments.filter((e) => matches?.has(e.id)) : allDocuments;
   const current = allDocuments.find((e) => e.id === selected) ??
     (editing && !newMode && selected ? undefined : allDocuments[0]);
   const editedId = editing && !newMode ? selected ?? current?.id : current?.id;
-  const draftKey = kind + ":" + (newMode ? "new" : (editedId ?? "new"));
+  const draftKey = newMode || !editedId ? newDraftKey : kind + ":" + editedId;
   const savedDraft = useDocumentDraft(draftKey);
   const dirty = savedDraft && (!savedDraft.base ||
     Object.keys(fieldPatch(savedDraft.base.data, savedDraft.data)).length > 0);
@@ -834,7 +854,10 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     persist(draftKey, data, dirty ? savedDraft?.base : newMode ? null : current &&
       { version: current.version, data: current.data });
   }
-  function open(e: Entity) {
+  useEffect(() => {
+    if (initialNote && domainId) open({ id: initialNote });
+  }, [initialNote, domainId]);
+  function open(e: Pick<Entity, "id">) {
     setSelected(e.id);
     setEditing(false);
     setNewMode(false);
@@ -842,10 +865,11 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     setPeekingId(undefined);
     mobileDetail.openDetail();
   }
-  function create() {
-    if (!readDocumentDraft(kind + ":new"))
-      persist(kind + ":new", {
-        title: kind === "monthly" ? monthNow() + " · 月报" : "",
+  function create(review = false) {
+    if (!readDocumentDraft(newDraftKey))
+      persist(newDraftKey, {
+        title: kind === "monthly" ? monthNow() + " · 月报" : review ? today() + " · 复盘" : "",
+        ...(domainId ? { domainId, source: review ? "original" : "unknown" } : {}),
         body: "",
         kind,
         day: today(),
@@ -856,6 +880,11 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     setDrawerOpen(false);
     setPeekingId(undefined);
     mobileDetail.openDetail();
+  }
+  function returnToReading() {
+    if (domainId && newMode && !draft.body && (!draft.title || draft.title === draft.day + " · 复盘"))
+      clearDocumentDraft(newDraftKey);
+    setEditing(false);
   }
   function edit() {
     if (!current) return;
@@ -869,6 +898,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     if (saving || !canSave) return;
     if (!String(draft.title ?? "").trim()) throw new Error("请填写标题");
     const data: Data = { ...draft, kind };
+    if (domainId && newMode) data.domainId = domainId;
     if (kind !== "note") {
       delete data.source;
       delete data.domainId;
@@ -904,6 +934,13 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
         : "编辑文章"
       : str(current, "title", title),
   );
+  const showHeading = mobileDetail.showList && !focusEditor;
+  const canImportMarkdown = kind === "note";
+  const markdownImportButton = (
+    <button type="button" disabled={markdownImport.busy} onClick={markdownImport.pick}>
+      {markdownImport.busy ? "正在导入…" : "导入 Markdown"}
+    </button>
+  );
   function renderArticleList(forDrawer = false) {
     return (
       <>
@@ -920,7 +957,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
               text={
                 search
                   ? matches ? "没有找到相关文章，试试其他关键词" : "正在搜索文章…"
-                  : "文章会按最近修改排列在这里"
+                  : domainId ? "文章会按记录日期排列在这里" : "文章会按最近修改排列在这里"
               }
             />
           )}
@@ -1100,7 +1137,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
     const day = today();
     setExporting(true);
     try {
-      await downloadFile(`${title}-${day}.md`, "text/markdown;charset=utf-8", async (write) => {
+      await downloadFile(`${title}-${day}.md`, "text/markdown", async (write) => {
         let chunk = "";
         for (const part of documentMarkdownParts(allDocuments, title, day)) {
           chunk += part;
@@ -1125,7 +1162,22 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
         (focusEditor ? " focus-writing" : "")
       }
     >
-      {mobileDetail.showList && !focusEditor && (
+      {canImportMarkdown && <input {...markdownImport.inputProps} />}
+      {showHeading && domainId && (
+        <div className="academy-actions">
+          <AcademyToday domainId={domainId} />
+          {markdownImportButton}
+          {readDocumentDraft(newDraftKey) ? (
+            !(editing && newMode) && <button className="primary" onClick={() => create()}>继续草稿</button>
+          ) : (
+            <>
+              <button onClick={() => create()}>＋ 新建文章</button>
+              <button className="primary" onClick={() => create(true)}>写今日复盘</button>
+            </>
+          )}
+        </div>
+      )}
+      {showHeading && !domainId && (
       <Heading
         eyebrow="READ · THINK · KEEP"
         title={title}
@@ -1137,6 +1189,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
               : "在领域中积累资料，让知识有迹可循。"
         }
       >
+        {canImportMarkdown && markdownImportButton}
         <button
           disabled={!allDocuments.length}
           title="把全部文章合并成一份 Markdown 复制到剪贴板，可以直接粘贴给 AI"
@@ -1158,10 +1211,13 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
         >
           {exporting ? "正在导出…" : "导出 .md"}
         </button>
-        <button className="primary" onClick={create}>
+        <button className="primary" onClick={() => create()}>
           ＋ {kind === "monthly" ? "写月报" : "新建文章"}
         </button>
       </Heading>
+      )}
+      {canImportMarkdown && markdownImport.message && (
+        <small role="status">{markdownImport.message}</small>
       )}
       <div
         className={
@@ -1223,6 +1279,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
           }
           aside={
             <div className="document-paper-actions">
+              {canImportMarkdown && !showHeading && markdownImportButton}
               {collapseIndex && indexDrawerTrigger}
               {editorial && !editing && indexHidden && !narrowPane && (
                 <button
@@ -1246,14 +1303,14 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                   <span>大纲</span>
                 </button>
               )}
-              {focusEditor && (
+              {(focusEditor || (editing && !editorial)) && (
                 <>
                   <button
                     type="button"
                     onClick={() => {
                       setDrawerOpen(false);
                       setPeekingId(undefined);
-                      setEditing(false);
+                      returnToReading();
                     }}
                   >
                     返回阅读
@@ -1508,6 +1565,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                   />
                   <select
                     aria-label="资料领域"
+                    disabled={Boolean(domainId)}
                     value={String(draft.domainId ?? "")}
                     onChange={(e) => setDraft({ ...draft, domainId: e.target.value })}
                   >
@@ -1551,15 +1609,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                   value={draftBody}
                   onChange={(e) => setDraft({ ...draft, body: e.target.value })}
                 />
-                {!focusEditor ? (
-                  <div className="form-actions">
-                    <button className="primary" disabled={saving || !canSave} onClick={() => perform(save())}>
-                      保存文章
-                    </button>
-                    <button onClick={() => setEditing(false)}>返回阅读</button>
-                    {persistenceError && <small role="alert">草稿无法写入本机存储，请先保存文章或复制正文。</small>}
-                  </div>
-                ) : persistenceError ? (
+                {persistenceError ? (
                   <div className="doc-persist-alert" role="alert">
                     草稿无法写入本机存储，请先保存文章或复制正文。
                   </div>
@@ -1582,6 +1632,13 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                             {str(current, kind === "monthly" ? "month" : "day")}
                           </span>
                           <span>·</span>
+                          {kind === "note" && current.data.domainId && (
+                            <>
+                              <span>{str(domains.find(d => d.id === current.data.domainId), "name", "未分类")}</span>
+                              {current.data.source === "ai" && <span className="pill">AI 生成</span>}
+                              <span>·</span>
+                            </>
+                          )}
                           <span>{analysis.chars.toLocaleString("zh-CN")} 字</span>
                           <span>·</span>
                           <span>约 {analysis.readMinutes} 分钟阅读</span>
@@ -1743,7 +1800,7 @@ export function Documents({ kind }: { kind: "note" | "thought" | "monthly" }) {
                   ? "写下本月的行动、收获和未解的问题。随时可点右上角回看往期月报。"
                   : "这里保存完整的文章。可以自由写作，也可以整理已有的笔记。"}
               </p>
-              <button className="primary" onClick={create}>
+              <button className="primary" onClick={() => create()}>
                 <Icon name="plus" size={15} />
                 {kind === "monthly" ? "开始写月报" : "开始写作"}
               </button>

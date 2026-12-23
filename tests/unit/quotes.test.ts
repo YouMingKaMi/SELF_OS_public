@@ -18,7 +18,7 @@ test("quotes: crypto in CNY, stocks converted with the market currency, cached",
   const { get, calls } = fake({
     "coingecko.com/api/v3/simple": JSON.stringify({ bitcoin: { usd: 70000, cny: 500000, usd_24h_change: 1.234 } }),
     "qt.gtimg.cn": 'v_usNVDA="200~NVIDIA~NVDA.OQ~100.00~95.00~0";\nv_hk01810="100~XIAOMI~01810~30.00~31.00~0";',
-    "er-api.com": JSON.stringify({ rates: { USD: 0.14, HKD: 1.25 } }),
+    "er-api.com": JSON.stringify({ rates: { USD: 0.14, HKD: 1.25, EUR: 0.125, JPY: 20, GBP: 0.1 } }),
   });
   const service = new QuoteService(get);
   const r = await service.quotes(["coingecko:bitcoin", "tencent:usNVDA", "tencent:hk01810", "bogus"]);
@@ -29,8 +29,20 @@ test("quotes: crypto in CNY, stocks converted with the market currency, cached",
   assert.equal(r.quotes["tencent:hk01810"].changePercent, -3.23);
   assert.deepEqual(r.missing, []);
   const before = calls.length;
-  await service.quotes(["tencent:usNVDA"]);
+  const fx = await service.quotes(["tencent:usNVDA", "fx:USD", "fx:HKD", "fx:EUR", "fx:JPY", "fx:GBP", "fx:AAA", "fx:usd"]);
+  assert.deepEqual(Object.values(fx.quotes).slice(1).map(({ price, currency, priceCNY }) => [price, currency, priceCNY]), [
+    ["1", "USD", "7.142857142857"], ["1", "HKD", "0.8"], ["1", "EUR", "8"], ["1", "JPY", "0.05"], ["1", "GBP", "10"],
+  ]);
+  assert.deepEqual(fx.missing, ["fx:AAA"]);
   assert.equal(calls.length, before, "served from cache");
+});
+
+test("CNY identity quote is available without an upstream call", async () => {
+  const { get, calls } = fake({});
+  const result = await new QuoteService(get).quotes(["fx:CNY"]);
+  const { price, priceCNY, currency } = result.quotes["fx:CNY"];
+  assert.deepEqual([price, priceCNY, currency], ["1", "1", "CNY"]);
+  assert.deepEqual(calls, []);
 });
 test("quotes: search maps Tencent hints to quote ids and keeps only stocks and funds", async () => {
   const { get } = fake({

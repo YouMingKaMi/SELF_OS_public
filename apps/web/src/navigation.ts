@@ -23,6 +23,7 @@ export const features = [
   { key: "notes", name: "资料笔记" },
   { key: "thoughts", name: "个人思考" },
   { key: "departments", name: "部门与知识库" },
+  { key: "academy", name: "中科院" },
   { key: "discover", name: "发现" },
   { key: "settings", name: "设置" },
 ] as const;

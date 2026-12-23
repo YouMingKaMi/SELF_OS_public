@@ -1,3 +1,6 @@
+import { useDiscoveryTarget } from "./discovery-target.ts";
+import { discardUnusedHabit, unusedHabitRows } from "./habit-cleanup.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import React, { useMemo, useState } from "react";
 import "./habits.css";
 import {
@@ -9,6 +12,7 @@ import {
   type AnyEntity as Entity,
 } from "../data/entities.ts";
 import {
+  useCurrentPeriod,
   Heading,
   Panel,
   Empty,
@@ -156,11 +160,13 @@ export function HabitRow({
   );
 }
 export function Habits() {
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities("habit", "habitRule", "habitLog");
-  const [day, setDay] = useState(today());
-  const [month, setMonth] = useState(monthNow());
-  const [archived, setArchived] = useState(false);
-  const [selected, setSelected] = useState("");
+  const target = useDiscoveryTarget("habits");
+  const [day, setDay] = useCurrentPeriod(today(), str(target, "day", today()));
+  const [month, setMonth] = useCurrentPeriod(today().slice(0, 7), day.slice(0, 7));
+  const [archived, setArchived] = useState(target?.data.status === "archived");
+  const [selected, setSelected] = useState(target?.type === "habit" ? target.id : str(target, "habitId"));
   const [editing, setEditing] = useState<Entity | null | undefined>(undefined);
   const habits = entities.filter(
     (e) => e.type === "habit" && (archived || e.data.status !== "archived"),
@@ -336,6 +342,8 @@ export function Habits() {
                       统计
                     </button>
                     <button onClick={() => setEditing(e)}>编辑计划</button>
+                    {isBeta && unusedHabitRows(e, entities).length > 0 && <button onClick={() =>
+                      perform(discardUnusedHabit(e, entities))}>删除误建习惯</button>}
                     <button
                       onClick={() =>
                         perform(

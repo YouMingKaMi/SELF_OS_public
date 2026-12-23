@@ -7,6 +7,11 @@ import { PracticeTimerModePicker, Timer, controlSession, startPracticeSession } 
 import {
   bindPracticeShortcut, hasMacPracticeShortcut, observePracticeShortcutBinding, practiceShortcutTarget, samePracticeTarget,
 } from "./mac-practice-shortcut.ts";
+import {
+  readHomePracticeTarget,
+  rememberHomePracticeTarget,
+  subscribeHomePracticeTarget,
+} from "../data/practice-sessions.ts";
 import type { Navigate } from "../navigation.ts";
 
 export function HomePractice({
@@ -17,17 +22,69 @@ export function HomePractice({
   navigate: Navigate;
 }) {
   const domains = entities.filter((e) => e.type === "domain");
-  const [domainId, setDomain] = usePreference("practice-domain", "");
-  const domain =
-    domains.find((e) => e.id === domainId) ??
-    domains.find((e) => e.data.focused) ??
-    domains[0];
-  const [activityId, setActivity] = useState("");
-  const [problemId, setProblem] = useState("");
-  const [solutionId, setSolution] = useState("");
+  const [domainId] = usePreference("practice-domain", "");
+  const [savedHomeTarget, setSavedHomeTarget] = useState(readHomePracticeTarget);
+  useEffect(() => {
+    setSavedHomeTarget(readHomePracticeTarget());
+    return subscribeHomePracticeTarget(() =>
+      setSavedHomeTarget(readHomePracticeTarget()),
+    );
+  }, []);
   const [saving, setSaving] = useState(false);
   const [bound, setBound] = useState(practiceShortcutTarget);
   useEffect(() => observePracticeShortcutBinding(() => setBound(practiceShortcutTarget())), []);
+
+  const preferredDomainId = savedHomeTarget?.domainId ?? domainId;
+  const matchedDomain = domains.find((e) => e.id === preferredDomainId);
+  const domain =
+    matchedDomain ??
+    domains.find((e) => e.data.focused) ??
+    domains[0];
+  const activities = entities.filter(
+    (e) =>
+      e.type === "activity" &&
+      e.data.domainId === domain?.id &&
+      !e.data.archived,
+  );
+  const sameSavedDomain = Boolean(
+    matchedDomain && savedHomeTarget?.domainId === domain?.id,
+  );
+  const rawActivityId = sameSavedDomain ? (savedHomeTarget?.activityId ?? "") : "";
+  const activityId =
+    rawActivityId && activities.some((e) => e.id === rawActivityId)
+      ? rawActivityId
+      : "";
+  const sameSavedActivity = !rawActivityId || activityId === rawActivityId;
+  const problems = entities.filter(
+    (e) =>
+      e.type === "problem" &&
+      e.data.domainId === domain?.id &&
+      (!activityId || e.data.activityId === activityId) &&
+      e.data.status !== "discarded" &&
+      e.data.status !== "resolved",
+  );
+  const rawProblemId =
+    sameSavedDomain && sameSavedActivity ? (savedHomeTarget?.problemId ?? "") : "";
+  const problemId =
+    rawProblemId && problems.some((e) => e.id === rawProblemId)
+      ? rawProblemId
+      : "";
+  const solutions = entities.filter(
+    (e) =>
+      e.type === "solution" &&
+      e.data.problemId === problemId &&
+      e.data.status !== "discarded" &&
+      e.data.status !== "resolved",
+  );
+  const rawSolutionId =
+    sameSavedDomain && sameSavedActivity && problemId
+      ? (savedHomeTarget?.solutionId ?? "")
+      : "";
+  const solutionId =
+    rawSolutionId && solutions.some((e) => e.id === rawSolutionId)
+      ? rawSolutionId
+      : "";
+
   const target = domain ? {
     domainId: domain.id,
     ...(activityId ? { activityId } : {}),
@@ -37,31 +94,19 @@ export function HomePractice({
   const selected = entities.find((e) => e.id === (solutionId || problemId || activityId));
   const title = selected ? str(selected, "title", str(selected, "name")) : str(domain, "name");
   const isBound = Boolean(bound && target && samePracticeTarget(bound, target));
-  const activities = entities.filter(
-    (e) =>
-      e.type === "activity" &&
-      e.data.domainId === domain?.id &&
-      !e.data.archived,
-  );
-  const problems = entities.filter(
-    (e) =>
-      e.type === "problem" &&
-      e.data.domainId === domain?.id &&
-      (!activityId || e.data.activityId === activityId) &&
-      e.data.status !== "discarded" &&
-      e.data.status !== "resolved",
-  );
-  const solutions = entities.filter(
-    (e) =>
-      e.type === "solution" &&
-      e.data.problemId === problemId &&
-      e.data.status !== "discarded" &&
-      e.data.status !== "resolved",
-  );
   const running = entities.find(
     (e) =>
       e.type === "session" && ["running", "paused"].includes(str(e, "status")),
   );
+  function updateTarget(next: {
+    domainId: string;
+    activityId?: string;
+    problemId?: string;
+    solutionId?: string;
+  }) {
+    rememberHomePracticeTarget(next);
+    setSavedHomeTarget(readHomePracticeTarget());
+  }
   function solutionPath(entity: Entity): string {
     const names = [str(entity, "title")];
     const seen = new Set([entity.id]);
@@ -136,10 +181,7 @@ export function HomePractice({
                 aria-label="快速推进领域"
                 value={domain?.id ?? ""}
                 onChange={(e) => {
-                  setDomain(e.target.value);
-                  setActivity("");
-                  setProblem("");
-                  setSolution("");
+                  updateTarget({ domainId: e.target.value });
                 }}
               >
                 {domains.map((e) => (
@@ -155,9 +197,11 @@ export function HomePractice({
                 aria-label="快速推进子领域"
                 value={activityId}
                 onChange={(e) => {
-                  setActivity(e.target.value);
-                  setProblem("");
-                  setSolution("");
+                  if (!domain) return;
+                  updateTarget({
+                    domainId: domain.id,
+                    activityId: e.target.value || undefined,
+                  });
                 }}
               >
                 <option value="">直接推进领域</option>
@@ -174,8 +218,12 @@ export function HomePractice({
                 aria-label="快速推进问题"
                 value={problemId}
                 onChange={(e) => {
-                  setProblem(e.target.value);
-                  setSolution("");
+                  if (!domain) return;
+                  updateTarget({
+                    domainId: domain.id,
+                    activityId: activityId || undefined,
+                    problemId: e.target.value || undefined,
+                  });
                 }}
               >
                 <option value="">不关联问题</option>
@@ -192,7 +240,15 @@ export function HomePractice({
                 aria-label="快速推进方案"
                 value={solutionId}
                 disabled={!problemId}
-                onChange={(e) => setSolution(e.target.value)}
+                onChange={(e) => {
+                  if (!domain) return;
+                  updateTarget({
+                    domainId: domain.id,
+                    activityId: activityId || undefined,
+                    problemId: problemId || undefined,
+                    solutionId: e.target.value || undefined,
+                  });
+                }}
               >
                 <option value="">不关联方案</option>
                 {solutions.map((e) => (

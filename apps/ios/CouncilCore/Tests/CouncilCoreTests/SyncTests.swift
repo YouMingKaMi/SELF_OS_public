@@ -3,6 +3,54 @@ import XCTest
 @testable import CouncilCore
 
 final class SyncTests: XCTestCase {
+  func testRejectedLargeBatchDoesNotPreventAnotherWriteOrPull() async throws {
+    let store = try CouncilStore(path: ":memory:")
+    try await store.putTogether(["a", "b"].map { id in
+      BatchPut(type: "idea", id: id, data: ["body": .string(id)], version: 0)
+    })
+    try await store.put(type: "idea", data: ["body": .string("c")], id: "c")
+    try await store.put(type: "idea", data: ["body": .string("d")], id: "d")
+    let sync = SyncCoordinator(store: store) { request in
+      let body = request.httpBody ?? Data()
+      switch request.url?.path {
+      case "/v1/command-batches": return (Data(), 413)
+      case "/v1/commands":
+        let command = try JSONDecoder().decode(Command.self, from: body)
+        if command.entityId == "c" { return (Data(), 413) }
+        let row = Record(id: "d", type: "idea", version: 1, data: command.data ?? [:],
+                         deleted: false, updatedAt: command.occurredAt)
+        return (try JSONEncoder().encode(Receipt(outcome: "accepted", entity: row, revision: "1")), 200)
+      case "/v1/changes":
+        return (try JSONEncoder().encode(Changes(changes: [], nextCursor: "1", hasMore: false)), 200)
+      default: return (Data(), 404)
+      }
+    }
+    try await sync.synchronize(baseURL: URL(string: "https://selfos.example.test")!, token: "test")
+    let remaining = try await store.operations()
+    XCTAssertEqual(remaining.map(\.entityId), ["a", "b", "c"])
+    XCTAssertTrue(remaining.allSatisfy { $0.state == "error" })
+    let cursor = try await store.metadata("cursor")
+    XCTAssertEqual(cursor, "1")
+  }
+
+  func testReplyForAnotherRecordCannotAcknowledgeLocalWrite() async throws {
+    let store = try CouncilStore(path: ":memory:")
+    try await store.put(type: "idea", data: ["body": .string("keep")], id: "a")
+    let sync = SyncCoordinator(store: store) { request in
+      guard request.url?.path == "/v1/commands" else { return (Data(), 404) }
+      let row = Record(id: "b", type: "idea", version: 1, data: [:], deleted: false, updatedAt: "")
+      return (try JSONEncoder().encode(Receipt(outcome: "accepted", entity: row, revision: "1")), 200)
+    }
+    do {
+      try await sync.synchronize(baseURL: URL(string: "https://selfos.example.test")!, token: "test")
+      XCTFail("Unexpected receipt must not remove the queued draft")
+    } catch SyncCoordinator.SyncError.invalidResponse {}
+    let remaining = try await store.operations()
+    XCTAssertEqual(remaining.map(\.entityId), ["a"])
+    let alien = try await store.record(type: "idea", id: "b")
+    XCTAssertNil(alien)
+  }
+
   func testRealServiceCommitsOrRejectsBothHabitRecords() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let base = env["COUNCIL_TEST_URL"], let token = env["COUNCIL_TEST_TOKEN"],

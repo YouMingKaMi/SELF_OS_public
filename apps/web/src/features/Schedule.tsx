@@ -11,8 +11,9 @@ import {
 import { put, useEntities, type Entity } from "../data/entities.ts";
 import { enqueue, taskBlockers, useTasks, type Task } from "../data/tasks.ts";
 import type { Navigate } from "../navigation.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import { Icon } from "../ui/Icon.tsx";
-import { Empty, Heading, perform, str, today, usePreference } from "../ui/shared.tsx";
+import { useCurrentPeriod, Empty, Heading, perform, str, today, usePreference } from "../ui/shared.tsx";
 import {
   DURATION_PRESETS,
   REPEAT_LABELS,
@@ -129,7 +130,7 @@ export function Schedule({ navigate }: { navigate: Navigate }) {
   const { tasks } = useTasks();
 
   const todayIso = today();
-  const [selectedDay, setSelectedDay] = useState(todayIso);
+  const [selectedDay, setSelectedDay] = useCurrentPeriod(todayIso);
   const [view, setView] = usePreference<ViewMode>("schedule-view", "compact");
   const [showTrace, setShowTrace] = usePreference<boolean>(
     "schedule-show-trace",
@@ -1410,9 +1411,12 @@ function EventEditorModal({
   onClose: () => void;
   onSubmit: (payload: CalendarEventData, changes: CalendarEventEdit) => void;
 }) {
+  const { isEnabled } = useReleaseChannel();
+  const focusEnabled = isEnabled("focus");
   const baseData = occurrence?.data;
   const repBase = seriesRoot?.data ?? baseData;
   const choosesScope = occurrence?.isRecurring === true;
+  const initialFocusId = baseData?.focusId ?? "";
 
   const [title, setTitle] = useState(baseData?.title ?? "");
   const [allDay, setAllDay] = useState(baseData?.allDay ?? false);
@@ -1493,7 +1497,7 @@ function EventEditorModal({
       ...(tone !== "default" ? { tone } : {}),
       ...(location.trim() ? { location: location.trim() } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
-      ...(focusId ? { focusId } : {}),
+      ...(focusEnabled && focusId ? { focusId } : {}),
       ...(repeat !== "none"
         ? {
             repeat,
@@ -1516,7 +1520,7 @@ function EventEditorModal({
       tone: tone === "default" ? null : tone,
       location: location.trim() || null,
       note: note.trim() || null,
-      focusId: focusId || null,
+      ...(focusEnabled && focusId !== initialFocusId ? { focusId: focusId || null } : {}),
       repeat: repeat === "none" ? null : repeat,
       repeatInterval: repeat !== "none" && repeatInterval > 1 ? repeatInterval : null,
       repeatWeekdays:
@@ -1736,28 +1740,30 @@ function EventEditorModal({
             </>
           )}
 
-          <label style={{ gridColumn: "1 / -1" }}>
-            <span>关联当下焦点（选填）</span>
-            <select
-              value={focusId}
-              onChange={(e) => setFocusId(e.target.value)}
-            >
-              <option value="">不关联焦点</option>
-              {focuses
-                .filter(
-                  (f) =>
-                    !f.deleted &&
-                    (f.data.status === "active" ||
-                      f.data.status === "paused" ||
-                      f.id === focusId),
-                )
-                .map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.data.kind === "short" ? "短期" : "长期"} · {f.data.title}
-                  </option>
-                ))}
-            </select>
-          </label>
+          {focusEnabled && (
+            <label style={{ gridColumn: "1 / -1" }}>
+              <span>关联当下焦点（选填）</span>
+              <select
+                value={focusId}
+                onChange={(e) => setFocusId(e.target.value)}
+              >
+                <option value="">不关联焦点</option>
+                {focuses
+                  .filter(
+                    (f) =>
+                      !f.deleted &&
+                      (f.data.status === "active" ||
+                        f.data.status === "paused" ||
+                        f.id === focusId),
+                  )
+                  .map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.data.kind === "short" ? "短期" : "长期"} · {f.data.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
 
           <label style={{ gridColumn: "1 / -1" }}>
             <span>备注（选填）</span>

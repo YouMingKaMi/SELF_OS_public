@@ -5,13 +5,77 @@ import type {
   EntityType,
 } from "../data/entities.ts";
 import { put, remove } from "../data/entities.ts";
-export const today = () =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+// The business calendar is UTC+8, independent of browser locale and time zone.
+const businessOffset = 8 * 60 * 60 * 1000;
+// Display and grouping only. Keep original instants for writes and ordering.
+export const businessMinute = (instant: number) =>
+  new Date(instant + businessOffset).toISOString().slice(0, 16);
+export const today = () => businessMinute(Date.now()).slice(0, 10);
+
+// Re-render the existing tree without unmounting editors. Resume events cover
+// sleeping laptops and mobile browsers whose background timers were suspended.
+export function useBusinessDayRefresh() {
+  const [, setDay] = useState(today);
+  useEffect(() => {
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const day = today();
+      setDay(day);
+      const midnight = Date.parse(day + "T00:00:00+08:00") + 86_400_000;
+      timer = window.setTimeout(refresh, Math.max(1, midnight - Date.now()));
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, []);
+}
+
+// Hourly wakeup aligned just past top-of-hour for same-day deadline countdowns.
+export function useHourlyRefresh(enabled: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const current = Date.now();
+      setNow(current);
+      const nextHour = (Math.floor(current / 3_600_000) + 1) * 3_600_000 + 100;
+      timer = window.setTimeout(refresh, Math.max(100, nextHour - current));
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [enabled]);
+  return enabled ? now : Date.now();
+}
+
+// Only for browsing filters. A date already chosen in a form stays untouched.
+export function useCurrentPeriod(period: string, initial = period, hold = false) {
+  const [selection, setSelection] = useState(initial);
+  const previous = useRef(period);
+  useEffect(() => {
+    const prior = previous.current;
+    previous.current = period;
+    if (period !== prior && !hold) setSelection(value => value === prior ? period : value);
+  }, [period, hold]);
+  return [selection, setSelection] as const;
+}
 export const monthNow = () => today().slice(0, 7);
 export const str = (e: Entity | undefined, key: string, fallback = "") =>
   String(e?.data[key] ?? fallback);
@@ -554,12 +618,48 @@ export function Chart({
   const duration = Math.max(...times) - firstTime;
   const temporal =
     times.every(Number.isFinite) && duration > 0;
+  const current = points[selected] ??
+    points.findLast((point) => point.y !== null);
+  const format = (value: number) => {
+    const abs = Math.abs(value);
+    const maxFrac = abs > 0 && abs < 1 ? 8 : 2;
+    return value.toLocaleString("zh-CN", { maximumFractionDigits: maxFrac });
+  };
+  const tickValues = [axisMax, (axisMin + axisMax) / 2, axisMin];
+  const tickLabels = (() => {
+    if (!valid.length) return ["", "", ""];
+    const maxAbs = Math.max(Math.abs(axisMin), Math.abs(axisMax));
+    const step = span / 2;
+    const formatWan = (value: number) =>
+      (value / 10000).toLocaleString("zh-CN", {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      }) + "万";
+    if (maxAbs >= 10000 && step >= 1000) {
+      const compact = tickValues.map(formatWan);
+      if (new Set(compact).size === 3) return compact;
+    }
+    const formatPlain = (value: number, digits: number) =>
+      value.toLocaleString("zh-CN", {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      });
+    for (let digits = 1; digits <= 6; digits++) {
+      const labels = tickValues.map((v) => formatPlain(v, digits));
+      if (new Set(labels).size === 3 || step === 0) return labels;
+    }
+    return tickValues.map((v) => formatPlain(v, 6));
+  })();
+  const estimateTextWidth = (text: string) =>
+    Array.from(text).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 11.5 : 6.8), 0);
+  const leftPad = Math.max(52, Math.ceil(Math.max(0, ...tickLabels.map(estimateTextWidth))) + 14);
+  const plotW = Math.max(40, width - leftPad - 20);
   const x = (i: number) =>
-      52 +
+      leftPad +
       (temporal
         ? (times[i] - firstTime) / duration
         : i / Math.max(points.length - 1, 1)) *
-        (width - 72),
+        plotW,
     y = (v: number) => 165 - ((v - axisMin) / span) * 130;
   let path = "",
     open = false;
@@ -571,17 +671,6 @@ export function Chart({
     path += (open ? "L" : "M") + x(i) + "," + y(p.y) + " ";
     open = true;
   });
-  const current = points[selected] ??
-    points.findLast((point) => point.y !== null);
-  const format = (value: number) =>
-    value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-  const axisFormat = (value: number) =>
-    Math.abs(value) >= 10000
-      ? new Intl.NumberFormat("zh-CN", {
-          notation: "compact",
-          maximumFractionDigits: 1,
-        }).format(value)
-      : format(value);
   // Days stay calendar days; instants are shown in local time.
   const dateLabel = (value = "") =>
     /^\d{4}-\d{2}-\d{2}T/.test(value)
@@ -615,7 +704,7 @@ export function Chart({
         {[35, 100, 165].map((position, i) => (
           <React.Fragment key={position}>
             <line
-              x1="52"
+              x1={leftPad}
               x2={width - 20}
               y1={position}
               y2={position}
@@ -623,15 +712,14 @@ export function Chart({
               strokeDasharray="3 4"
             />
             <text
-              x="44"
+              x={leftPad - 8}
               y={position + 4}
               textAnchor="end"
               fill="var(--muted)"
               fontSize="11"
+              style={{ fontVariantNumeric: "tabular-nums" }}
             >
-              {valid.length > 0 && axisFormat(
-                i === 0 ? axisMax : i === 2 ? axisMin : (axisMin + axisMax) / 2,
-              )}
+              {tickLabels[i]}
             </text>
           </React.Fragment>
         ))}
@@ -648,7 +736,7 @@ export function Chart({
             />
           ),
         )}
-        <text x="52" y="200" fill="var(--muted)" fontSize="11">
+        <text x={leftPad} y="200" fill="var(--muted)" fontSize="11">
           {dateLabel(points[0]?.x)}
         </text>
         <text
@@ -660,7 +748,7 @@ export function Chart({
         >
           {dateLabel(points.at(-1)?.x)}
         </text>
-        <ChartCursor bounds={{ left: 52, right: width - 20, top: 35, bottom: 165 }}
+        <ChartCursor bounds={{ left: leftPad, right: width - 20, top: 35, bottom: 165 }}
           positions={points.map((point, index) => ({ x: x(index), y: point.y === null ? null : y(point.y) }))}
           selected={selectedIndex} select={select} sharedGuide={!!dateSelection} />
       </svg>
@@ -706,7 +794,8 @@ export function BarChart({
     points.findLast((point) => point.y !== null);
   const format = (v: number) => v.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   const ticks = [0, top / 2, top];
-  const labelled = (i: number) => i === 0 || i === points.length - 1 || (i + 1) % 5 === 0;
+  const labelled = (i: number) => i === 0 || i === points.length - 1 ||
+    ((i + 1) % 5 === 0 && (points.length - 1 - i) * step >= 20);
   return (
     <div className="chart bar-chart" ref={frame}>
       <div className="chart-caption">
@@ -771,13 +860,13 @@ export const daysInMonth = (month: string) => {
     (_, i) => month + "-" + String(i + 1).padStart(2, "0"),
   );
 };
-export function Stats({ items }: { items: [string, string][] }) {
+export function Stats({ items }: { items: [React.ReactNode, React.ReactNode][] }) {
   return (
     <div className="stats-strip">
-      {items.map(([label, value]) => (
-        <div key={label}>
+      {items.map(([label, value], i) => (
+        <div key={typeof label === "string" ? label : i}>
           <small>{label}</small>
-          <strong>{value}</strong>
+          <strong title={typeof value === "string" ? value : undefined}>{value}</strong>
         </div>
       ))}
     </div>

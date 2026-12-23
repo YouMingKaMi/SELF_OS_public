@@ -506,7 +506,7 @@
                         "properties": {
                           "id": {
                             "type": "string",
-                            "pattern": "^(coingecko:[a-z0-9-]{1,80}|tencent:(us[A-Z0-9.]{1,12}|hk[0-9]{5}|sh[0-9]{6}|sz[0-9]{6}|bj[0-9]{6}))$"
+                            "pattern": "^(coingecko:[a-z0-9-]{1,80}|tencent:(us[A-Z0-9.]{1,12}|hk[0-9]{5}|sh[0-9]{6}|sz[0-9]{6}|bj[0-9]{6})|fx:[A-Z]{3})$"
                           },
                           "name": {
                             "type": "string"
@@ -727,6 +727,309 @@
                   "required": [
                     "error"
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/treasury/connections": {
+      "get": {
+        "operationId": "listTreasuryConnections",
+        "summary": "Connection health for this workspace, without credentials.",
+        "responses": {
+          "200": {
+            "description": "Pairing and connection summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "workspaceId",
+                    "deviceName",
+                    "connections"
+                  ],
+                  "properties": {
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "deviceName": {
+                      "type": "string"
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "walletId",
+                          "name",
+                          "version",
+                          "provider",
+                          "state",
+                          "thisDevice",
+                          "scope",
+                          "pending",
+                          "paused"
+                        ],
+                        "properties": {
+                          "walletId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": "string"
+                          },
+                          "deviceName": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "legacy",
+                              "disconnected",
+                              "device_revoked",
+                              "paused",
+                              "stale",
+                              "ok",
+                              "review",
+                              "exchange_auth",
+                              "unavailable",
+                              "local_paused",
+                              "resuming"
+                            ]
+                          },
+                          "thisDevice": {
+                            "type": "boolean"
+                          },
+                          "paused": {
+                            "type": "boolean"
+                          },
+                          "scope": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "pending": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "lastAttemptAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastSuccessAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "observedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "nextCheckAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "intervalMinutes": {
+                            "type": "integer"
+                          },
+                          "gapAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastResult": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Pairing required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Full pairing required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateTreasuryConnection",
+        "summary": "Check a grant, disconnect a versioned wallet or report a scoped collector issue.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "disconnect",
+                      "report",
+                      "check"
+                    ]
+                  },
+                  "walletId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "review",
+                      "exchange_auth",
+                      "unavailable",
+                      "local_paused",
+                      "resuming"
+                    ]
+                  }
+                },
+                "required": [
+                  "action",
+                  "walletId"
+                ],
+                "oneOf": [
+                  {
+                    "properties": {
+                      "action": {
+                        "const": "check"
+                      }
+                    },
+                    "maxProperties": 2
+                  },
+                  {
+                    "properties": {
+                      "action": {
+                        "const": "disconnect"
+                      }
+                    },
+                    "required": [
+                      "version"
+                    ],
+                    "maxProperties": 3
+                  },
+                  {
+                    "properties": {
+                      "action": {
+                        "const": "report"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "code"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current wallet version on check, committed revision on mutation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    }
+                  },
+                  "oneOf": [
+                    {
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "revision"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Pairing required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale wallet or paused connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -1975,6 +2278,97 @@
             },
             "maxItems": 200
           },
+          "connectorId": {
+            "type": "string",
+            "pattern": "^(okx|binance):[A-Za-z0-9_.-]{1,80}$"
+          },
+          "connection": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "suffix": {
+                "type": "string",
+                "pattern": "^[0-9]{1,4}$"
+              },
+              "minutes": {
+                "type": "integer",
+                "enum": [
+                  5,
+                  15,
+                  30,
+                  60
+                ]
+              }
+            },
+            "required": [
+              "suffix",
+              "minutes"
+            ]
+          },
+          "identity": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "tracking": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(cost|earn|spot):[A-Z0-9]{1,32}$"
+            },
+            "maxItems": 400
+          },
+          "previewHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "filteredBalances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "quantity": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                }
+              },
+              "required": [
+                "symbol",
+                "quantity"
+              ]
+            },
+            "maxItems": 200
+          },
+          "filteredSymbols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            },
+            "maxItems": 200
+          },
+          "hideNewSymbols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            },
+            "maxItems": 200
+          },
+          "earnWindowStart": {
+            "type": "string",
+            "format": "date-time"
+          },
           "costTrackedSymbols": {
             "type": "array",
             "items": {
@@ -2015,9 +2409,16 @@
                   "type": "string",
                   "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
                 },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "buy",
+                    "sell"
+                  ]
+                },
                 "sourceId": {
                   "type": "string",
-                  "pattern": "^okx:recurring:[A-Za-z0-9_.-]{1,32}:[0-9]+:[0-9]+$",
+                  "pattern": "^(?:okx:recurring:[A-Za-z0-9_.-]{1,32}:[0-9]+:[0-9]+|okx:spot:[A-Za-z0-9_.-]{1,32}:[A-Z0-9-]{1,36}:[0-9]+:[0-9]+|binance:spot:[A-Za-z0-9_.-]{1,32}:[A-Z0-9-]{1,36}:[0-9]+)$",
                   "maxLength": 120
                 },
                 "amount": {
@@ -2033,6 +2434,68 @@
                 "amount"
               ]
             }
+          },
+          "earnChecks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "from": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "firstAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "incomplete": {
+                  "type": "boolean"
+                },
+                "savings": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "cumulative": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "subscribed": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "traded": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "reported": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                },
+                "tiers": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000
+                }
+              },
+              "required": [
+                "symbol",
+                "from",
+                "savings",
+                "cumulative",
+                "subscribed",
+                "traded",
+                "reported",
+                "tiers"
+              ]
+            },
+            "maxItems": 30
           },
           "earnYields": {
             "type": "array",
@@ -2058,6 +2521,25 @@
                   "type": "string",
                   "pattern": "^okx:earn:[A-Za-z0-9_.-]{1,32}:[A-Z0-9]{1,32}:[0-9]+$",
                   "maxLength": 120
+                },
+                "truncation": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "reported": {
+                      "type": "string",
+                      "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+                    },
+                    "tiers": {
+                      "type": "integer",
+                      "minimum": 2,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "reported",
+                    "tiers"
+                  ]
                 }
               },
               "required": [
@@ -2270,6 +2752,39 @@
               ]
             }
           },
+          "collectorBasis": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "pattern": "\\S"
+                },
+                "assetId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "costBasisAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "earnFrom": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "currency": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "symbol"
+              ]
+            }
+          },
           "costReconciliation": {
             "type": "array",
             "items": {
@@ -2289,6 +2804,13 @@
                 "costBasisAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "earnFrom": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "currency": {
+                  "type": "string"
                 },
                 "status": {
                   "enum": [
@@ -2335,6 +2857,15 @@
                 "unreconciledDelta"
               ]
             }
+          },
+          "previewHash": {
+            "type": "string"
+          },
+          "needsReview": {
+            "type": "boolean"
+          },
+          "collectorCredential": {
+            "type": "string"
           },
           "revision": {
             "type": "string",
@@ -3549,6 +4080,12 @@
               "pomodoro"
             ]
           },
+          "pomodoroPauseLimit": {
+            "enum": [
+              "enabled",
+              "expired"
+            ]
+          },
           "status": {
             "enum": [
               "running",
@@ -3737,6 +4274,9 @@
           "name"
         ],
         "properties": {
+          "archived": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string",
             "maxLength": 500
@@ -4220,6 +4760,9 @@
             "type": "string",
             "format": "uuid",
             "description": "Id of a live category."
+          },
+          "showMealTypes": {
+            "type": "boolean"
           }
         }
       },
@@ -4353,7 +4896,8 @@
               "cny",
               "external",
               "crypto",
-              "stock"
+              "stock",
+              "bank"
             ]
           },
           "asset": {
@@ -4371,6 +4915,78 @@
           "exchangeRate": {
             "type": "string",
             "pattern": "^[0-9]{1,18}(\\.[0-9]{1,12})?$"
+          },
+          "syncObservedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "syncName": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "syncAccount": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "syncIdentity": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "syncCollector": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "syncGrant": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "syncSuffix": {
+            "type": "string",
+            "maxLength": 4
+          },
+          "syncMinutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 60
+          },
+          "syncAttemptAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "syncSuccessAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "syncHealth": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "syncPaused": {
+            "type": "boolean"
+          },
+          "syncScope": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "syncUnverified": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "syncEarnFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "syncGapAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -4394,7 +5010,8 @@
           "kind": {
             "enum": [
               "crypto",
-              "stock"
+              "stock",
+              "fiat"
             ]
           },
           "quoteId": {
@@ -4518,6 +5135,10 @@
           "costSourceId": {
             "type": "string",
             "maxLength": 120
+          },
+          "transferPeerId": {
+            "type": "string",
+            "maxLength": 36
           }
         }
       },

@@ -134,6 +134,31 @@ final class TreasuryRulesTests: XCTestCase {
     XCTAssertTrue(sampled.contains { $0.id == "1177" && $0.amount == 80_000 })
   }
 
+  func testTrendUsesFixedTenMinuteWindowWithinShanghaiDay() throws {
+    struct Vector: Decodable {
+      let from: String
+      let points: [[JSONValue]]
+      let expected: [[JSONValue]]
+    }
+    let root = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+    let url = root.appendingPathComponent("modules/treasury/tests/trend-vectors.json")
+    let vector = try JSONDecoder().decode(Vector.self, from: Data(contentsOf: url))
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func point(_ values: [JSONValue]) throws -> TreasuryPoint {
+      guard case let .string(at) = values[0] else { throw CocoaError(.fileReadCorruptFile) }
+      let amount: Double? = if case let .number(amount) = values[1] { amount } else { nil }
+      return TreasuryPoint(id: at, at: try XCTUnwrap(iso.date(from: at)), amount: amount ?? 0,
+                           unknownWallets: amount == nil ? 1 : 0)
+    }
+    let trend = TreasuryRules.trend(try vector.points.map(point), from: try XCTUnwrap(iso.date(from: vector.from)))
+    let expected = try vector.expected.map(point)
+    XCTAssertEqual(trend.first?.id, "opening")
+    XCTAssertEqual(trend.map(\.at), expected.map(\.at))
+    XCTAssertEqual(trend.map(\.amount), expected.map(\.amount))
+    XCTAssertEqual(trend.map(\.unknownWallets), expected.map(\.unknownWallets))
+  }
+
   private struct VectorRow: Decodable {
     let id: String
     let data: [String: JSONValue]

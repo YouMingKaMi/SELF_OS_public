@@ -888,7 +888,7 @@
   padding: 2px 4px;
   border-radius: 7px;
   border: 1px dashed var(--line-3);
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
   color: var(--text-2);
   font-size: 10px;
   line-height: 1.2;

@@ -1,3 +1,6 @@
+import { hours, Rhythm, PomodoroRhythm, PomodoroRecordsList } from "./PracticeRhythm.tsx";
+import { useDiscoveryTarget } from "./discovery-target.ts";
+import { useReleaseChannel } from "./workspace-config.ts";
 import {
   isPomodoro,
   timeSummary,
@@ -14,24 +17,20 @@ import {
 import {
   buildHeatMonthTicks,
   buildPomodoroHeatGrid,
-  formatPadCount,
-  formatPomodoroSpan,
-  formatShanghaiTime,
   normalizePracticeOverviewMode,
-  pomodoroDotLevels,
   pomodoroHeatLevel,
   projectPomodoroScope,
   usePomodoroSummary,
   type PracticeOverviewMode,
-  type ScopedPomodoroStats,
 } from "./pomodoro-ui.ts";
 import {
-  useEntities,
+  useEntities, remove, saveEdit,
   put,
   type AnyEntity as Entity,
   type Data,
 } from "../data/entities.ts";
 import {
+  useCurrentPeriod,
   Heading,
   Panel,
   Empty,
@@ -66,6 +65,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
     practiceTimerMode,
   );
   const requestedEvent = eventRequest?.id;
+  const { isBeta } = useReleaseChannel();
   const { entities } = useEntities(
     "domain",
     "activity",
@@ -79,6 +79,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
   const domains = entities
     .filter((e) => e.type === "domain")
     .sort((a, b) => num(a, "order") - num(b, "order"));
+  const result = useDiscoveryTarget("practice");
   const [domainId, setDomain] = usePreference("practice-domain", "");
   const domain = domains.find((e) => e.id === domainId) ?? domains[0];
   const activities = entities.filter(
@@ -108,14 +109,27 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
 
   const [tab, setTab] = useState("activities");
   const [overview, setOverview] = useState(false);
-  const [overviewMonth, setOverviewMonth] = useState(monthNow());
+  const [overviewMonth, setOverviewMonth] = useCurrentPeriod(monthNow());
   const [problemId, setProblem] = useState("");
   const [solutionId, setSolution] = useState("");
   const [form, setForm] = useState<
-    "domain" | "activity" | "problem" | "solution" | "manual" | "event" | null
+    "domain" | "activity" | "progress" | "problem" | "solution" | "manual" | "event" | null
   >(null);
   const [editing, setEditing] = useState<Entity>();
-  const [month, setMonth] = useState(monthNow());
+  const [month, setMonth] = useCurrentPeriod(monthNow());
+  useEffect(() => {
+    if (!result) return;
+    const parent = result.type === "domain" ? result.id : str(result, "domainId");
+    if (parent) setDomain(parent);
+    if (result.type === "activity") setActivity(result.id);
+    if (result.type === "session") setTab("stats");
+    if (result.type === "problem" || result.type === "solution") {
+      setTab("problems");
+      setProblem(result.type === "problem" ? result.id : str(result, "problemId"));
+      if (result.type === "solution") setSolution(result.id);
+    }
+    if (str(result, "day")) setMonth(str(result, "day").slice(0, 7));
+  }, [result]);
   const [generalNote, setGeneralNote] = usePreference(
     "practice-progress-draft",
     "",
@@ -287,13 +301,6 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
       .filter(([day]) => day.startsWith(month))
       .reduce((sum, [, seconds]) => sum + seconds, 0);
   const todaySeconds = summary.daily[today()] ?? 0;
-  /** Totals read better as 3h 05m than as a stopwatch. */
-  const hours = (seconds: number) => {
-    const m = Math.round(seconds / 60);
-    return m < 60
-      ? m + "m"
-      : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
-  };
   // Solutions as a tree, depth-first, so branches read top to bottom.
   const tree: { e: Entity; depth: number }[] = [];
   (function walk(parent: string | undefined, depth: number) {
@@ -376,7 +383,6 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
           month={overviewMonth}
           setMonth={setOverviewMonth}
           domainNames={domainNames}
-          hours={hours}
           onSelectDomain={selectDomain}
         />
       ) : domain ? (
@@ -593,6 +599,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                   </aside>
                   <div>
                     <p className="selectable-text">{str(e, "body")}</p>
+                    {isBeta && <button className="ghost" onClick={() => open("progress", e)}>编辑进展</button>}
                     <small>
                       {e.data.eventId
                         ? str(
@@ -737,6 +744,11 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                 >
                   ＋ 子领域
                 </button>
+                {isBeta && <div className="form-actions">
+                  {activityId && <button onClick={() => open("activity", activities.find(row => row.id === activityId))}>编辑子领域</button>}
+                  {entities.filter(row => row.type === "activity" && row.data.domainId === domain.id && row.data.archived)
+                    .map(row => <button key={row.id} onClick={() => perform(saveEdit("activity", row.id, row.data, { ...row.data, archived: false }))}>恢复 · {str(row, "name")}</button>)}
+                </div>}
                 <Rhythm
                   name={activityName || str(domain, "name")}
                   daily={
@@ -750,7 +762,6 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                     ).daily
                   }
                   month={monthNow()}
-                  hours={hours}
                 />
                 {scopedPomodoro && (
                   <PomodoroRhythm
@@ -985,7 +996,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                 </p>
                 <div className="dense-list">
                   {sessions
-                    .filter((e) => String(e.data.day).startsWith(month))
+                    .filter(e => String(e.data.day).startsWith(month) || monthSeconds([e]) > 0)
                     .sort((a, b) => str(b, "day").localeCompare(str(a, "day")))
                     .map((e) => (
                       <div
@@ -995,7 +1006,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                         }
                       >
                         <span className="mono day">
-                          {str(e, "day").slice(5)}
+                          {str(e, "day").startsWith(month) ? str(e, "day").slice(5) : str(e, "day") + " · 跨月"}
                         </span>
                         <span className="row-main">
                           <strong>{str(e, "title")}</strong>
@@ -1004,12 +1015,17 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                               ? "已取消"
                               : e.data.manual
                                 ? "手动补记"
-                                : "计时记录"}
+                                : e.data.pomodoroPauseLimit === "expired"
+                                  ? "番茄钟暂停超时"
+                                  : "计时记录"}
                           </small>
                         </span>
                         <strong className="mono">
                           {duration(sessionSeconds(e))}
                         </strong>
+                        {isBeta && e.data.status === "cancelled" && <button onClick={() =>
+                          perform(saveEdit("session", e.id, e.data, { ...e.data, status: "finished" }))}>恢复记录</button>}
+                        {isBeta && e.data.status === "finished" && <button onClick={() => open("manual", e)}>纠正</button>}
                         {e.data.status !== "cancelled" && (
                           <span className="row-tools">
                             <button
@@ -1036,7 +1052,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
           <div className="modal">
             <header>
               <h2>
-                {form === "manual" ? "补记推进时间" : editing ? "编辑" : "添加"}
+                {editing ? "编辑" : form === "manual" ? "补记推进时间" : "添加"}
               </h2>
               <button onClick={() => setForm(null)}>×</button>
             </header>
@@ -1054,13 +1070,16 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
                 onCancel={() => setForm(null)}
               />
             )}{" "}
+            {form === "progress" && editing && <RecordForm type="progress" entity={editing} defaults={editing.data}
+              fields={[{ key: "day", label: "日期", type: "date", required: true }, { key: "body", label: "进展", type: "textarea", required: true }]}
+              onSaved={() => setForm(null)} onCancel={() => setForm(null)} />}
             {form === "activity" && domain && (
               <RecordForm
-                type="activity"
+                type="activity" entity={editing}
                 defaults={{ domainId: domain.id, name: "", archived: false }}
-                fields={[{ key: "name", label: "子领域名称", required: true }]}
+                fields={[{ key: "name", label: "子领域名称", required: true }, ...(editing && isBeta ? [{ key: "archived", label: "归档", type: "checkbox" as const }] : [])]}
                 onSaved={(id) => {
-                  setActivity(id);
+                  setActivity(editing ? "" : id);
                   setForm(null);
                 }}
                 onCancel={() => setForm(null)}
@@ -1185,6 +1204,7 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
             )}{" "}
             {form === "manual" && domain && (
               <ManualSession
+                existing={editing}
                 domain={domain}
                 activityId={event ? str(event, "activityId") : activityId}
                 event={event}
@@ -1200,13 +1220,14 @@ export function Practice({ eventRequest }: { eventRequest?: { id: string } }) {
   );
 }
 function ManualSession({
-  domain,
+  existing, domain,
   activityId,
   problemId,
   solutionId,
   event,
   onClose,
 }: {
+  existing?: Entity;
   domain: Entity;
   activityId: string;
   problemId?: string;
@@ -1214,16 +1235,28 @@ function ManualSession({
   event?: Entity;
   onClose: () => void;
 }) {
-  const [day, setDay] = useState(today());
-  const [minutes, setMinutes] = useState("30");
+  const [day, setDay] = useState(existing ? str(existing, "day") : today());
+  const initialMinutes = existing ? String(sessionSeconds(existing) / 60) : "30";
+  const [minutes, setMinutes] = useState(initialMinutes);
   const [title, setTitle] = useState(
-    event ? str(event, "title").slice(0, 500) : str(domain, "name"),
+    existing ? str(existing, "title") : event ? str(event, "title").slice(0, 500) : str(domain, "name"),
   );
   return (
     <form
       className="record-form"
       onSubmit={(e) => {
         e.preventDefault();
+        if (existing) {
+          const changed = day !== existing.data.day || minutes !== initialMinutes;
+          if (changed && !existing.data.manual && !window.confirm("改日期或时长会转成手动记录，原计时分段与番茄钟标记将清除。确认？")) return;
+          const next: Data = { ...existing.data, title };
+          if (changed) {
+            Object.assign(next, { day, manual: true, elapsedSeconds: Math.round(Number(minutes) * 60), segments: [] });
+            for (const key of ["startedAt", "endedAt", "runningSince", "timerMode", "pomodoroPauseLimit"]) delete next[key];
+          }
+          perform(saveEdit("session", existing.id, existing.data, next).then(onClose));
+          return;
+        }
         perform(
           put("session", {
             domainId: domain.id,
@@ -1265,397 +1298,13 @@ function ManualSession({
           required
           min="0.01"
           max="1440"
-          step="0.01"
+          step="any"
           value={minutes}
           onChange={(e) => setMinutes(e.target.value)}
         />
       </label>
       <button className="primary">保存时间</button>
     </form>
-  );
-}
-
-/** The scope's rhythm at a glance: this month's numbers, a bar per day, and half a year as a heat grid. */
-function Rhythm({
-  name,
-  daily,
-  month,
-  hours,
-}: {
-  name: string;
-  daily: Record<string, number>;
-  month: string;
-  hours: (seconds: number) => string;
-}) {
-  const now = today();
-  const days = daysInMonth(month);
-  const monthTotal = days.reduce((n, d) => n + (daily[d] ?? 0), 0);
-  const activeDays = days.filter((d) => (daily[d] ?? 0) > 0).length;
-  const shift = (day: string, by: number) => {
-    const d = new Date(day + "T12:00:00Z");
-    d.setUTCDate(d.getUTCDate() + by);
-    return d.toISOString().slice(0, 10);
-  };
-  let streak = 0;
-  for (
-    let d = (daily[now] ?? 0) > 0 ? now : shift(now, -1);
-    (daily[d] ?? 0) > 0;
-    d = shift(d, -1)
-  )
-    streak++;
-  // 39 weeks (~9 months) ending this week, Sunday on top — keeps square cells tight and balanced.
-  const heatWeeks = 39;
-  const cells = useMemo(() => buildPomodoroHeatGrid(now, heatWeeks), [now]);
-  const monthTicks = useMemo(() => buildHeatMonthTicks(cells, now), [cells, now]);
-  const peak = Math.max(1, ...cells.map((d) => daily[d] ?? 0));
-  const level = (seconds: number) =>
-    seconds <= 0 ? 0 : Math.min(4, 1 + Math.floor((seconds / peak) * 3.999));
-  return (
-    <section className="rhythm">
-      <header>
-        <strong>{name} · 节奏</strong>
-        <small>本月与近 9 个月</small>
-      </header>
-      <Stats
-        items={[
-          ["本月", hours(monthTotal)],
-          ["今日", hours(daily[now] ?? 0)],
-          ["本月推进天数", activeDays + " 天"],
-          ["连续", streak + " 天"],
-        ]}
-      />
-      <BarChart
-        label="本月每日时长"
-        unit=" 分钟"
-        points={days.map((d) => ({
-          x: d,
-          y: daily[d] === undefined ? null : Math.round(daily[d] / 60),
-          done: true,
-        }))}
-      />
-      <div className="heat">
-        <div className="heat-caption">
-          <span>近 9 个月 · 周日起</span>
-          <small>
-            少
-            {[0, 1, 2, 3, 4].map((l) => (
-              <i key={l} data-level={l} />
-            ))}
-            多
-          </small>
-        </div>
-        <div
-          className="heat-grid"
-          style={{ "--weeks": heatWeeks } as React.CSSProperties}
-        >
-          {cells.map((d) => (
-            <i
-              key={d}
-              data-level={d > now ? undefined : level(daily[d] ?? 0)}
-              className={d > now ? "future" : d === now ? "today" : ""}
-              title={d + " · " + hours(daily[d] ?? 0)}
-            />
-          ))}
-        </div>
-        <div
-          className="heat-months"
-          style={{ "--weeks": heatWeeks } as React.CSSProperties}
-          aria-hidden="true"
-        >
-          {monthTicks.map((t) => {
-            const atEdge = t.week >= heatWeeks - 2;
-            return (
-              <span
-                key={`${t.week}-${t.label}`}
-                className={atEdge ? "edge" : undefined}
-                style={{
-                  gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
-                }}
-              >
-                {t.label}
-              </span>
-            );
-          })}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function PomodoroRecordsList({
-  records,
-  domainNames,
-  showStreaks,
-  showHeading = true,
-}: {
-  records: ScopedPomodoroStats["records"];
-  domainNames: Map<string, string>;
-  showStreaks: boolean;
-  showHeading?: boolean;
-}) {
-  const [limit, setLimit] = useState(8);
-  const visibleRecords = records.slice(0, limit);
-  const remaining = Math.max(0, records.length - visibleRecords.length);
-  return (
-    <div className={"pomodoro-history" + (showHeading ? "" : " standalone")}>
-      {showHeading && (
-        <div className="pomodoro-history-head">
-          <span>番茄钟记录 · 每次 25 分钟</span>
-          <small>{records.length} 条</small>
-        </div>
-      )}
-      {records.length === 0 ? (
-        <p className="pomodoro-history-empty">
-          完成满 25 分钟的番茄钟后会记在这里
-        </p>
-      ) : (
-        <>
-          <div className="pomodoro-history-list">
-            {visibleRecords.map((rec) => {
-              const domainName = rec.domainId
-                ? domainNames.get(rec.domainId)
-                : undefined;
-              const endClock = formatShanghaiTime(rec.endedAt);
-              return (
-                <div className="pomodoro-history-row" key={rec.id}>
-                  <span className="mono pomodoro-history-date">
-                    {rec.day.slice(5)}
-                    {endClock ? ` ${endClock}` : ""}
-                  </span>
-                  <span className="pomodoro-history-title selectable-text">
-                    {rec.title || domainName || "番茄钟"}
-                    {showStreaks && domainName && rec.title && rec.title !== domainName && (
-                      <small> · {domainName}</small>
-                    )}
-                  </span>
-                  {showStreaks && rec.chainLength >= 2 && (
-                    <span className="pomodoro-chain-pill">
-                      连击 {rec.chainIndex}/{rec.chainLength}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {(remaining > 0 || limit > 8) && (
-            <div className="pomodoro-history-actions">
-              {remaining > 0 && (
-                <button
-                  type="button"
-                  className="ghost pomodoro-history-toggle"
-                  onClick={() => setLimit((n) => n + 20)}
-                >
-                  加载更多（剩余 {remaining} 条）
-                </button>
-              )}
-              {limit > 8 && (
-                <button
-                  type="button"
-                  className="ghost pomodoro-history-toggle"
-                  onClick={() => setLimit(8)}
-                >
-                  收起
-                </button>
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Dedicated Pomodoro rhythm heatmap, peak stats, and pure-Pomodoro history. */
-function PomodoroRhythm({
-  name,
-  summary,
-  month,
-  domainNames,
-  showStreaks,
-  embedded = false,
-  showHistory = true,
-}: {
-  name?: string;
-  summary: ScopedPomodoroStats;
-  month: string;
-  domainNames: Map<string, string>;
-  showStreaks: boolean;
-  embedded?: boolean;
-  showHistory?: boolean;
-}) {
-  const now = today();
-  const days = daysInMonth(month);
-  const todayCount = summary.dailyCounts[now] ?? 0;
-  const monthCount = days.reduce((n, d) => n + (summary.dailyCounts[d] ?? 0), 0);
-  const heatWeeks = 39;
-  const cells = useMemo(() => buildPomodoroHeatGrid(now, heatWeeks), [now]);
-  const monthTicks = useMemo(() => buildHeatMonthTicks(cells, now), [cells, now]);
-  const peak = Math.max(1, ...cells.map((d) => summary.dailyCounts[d] ?? 0));
-  return (
-    <section className={"rhythm pomodoro-rhythm" + (embedded ? " embedded" : "")}>
-      {!embedded && (
-        <header>
-          <strong>{name ? `${name} · 番茄钟节奏` : "番茄钟节奏"}</strong>
-          <small>
-            {showStreaks
-              ? `全部领域 · 累计 ${summary.totalCompleted} 个`
-              : `累计 ${summary.totalCompleted} 个`}
-          </small>
-        </header>
-      )}
-      <div className="pomo-metrics">
-        {(showStreaks
-          ? [
-              {
-                label: "今日",
-                value: todayCount,
-                sub: formatPomodoroSpan(todayCount),
-                dots: pomodoroDotLevels(todayCount, 1, 2),
-                chain: false,
-              },
-              {
-                label: month === monthNow() ? "本月" : month,
-                value: monthCount,
-                sub: formatPomodoroSpan(monthCount),
-                dots: pomodoroDotLevels(monthCount, 2, 1),
-                chain: false,
-              },
-              {
-                label: "单日最高",
-                value: summary.bestDayCount,
-                sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
-                dots: pomodoroDotLevels(summary.bestDayCount, 1, 2),
-                chain: false,
-              },
-              {
-                label: "最高连续",
-                value: summary.maxStreak,
-                sub: formatPomodoroSpan(summary.maxStreak),
-                dots: pomodoroDotLevels(summary.maxStreak, 1, 2),
-                chain: true,
-              },
-            ]
-          : [
-              {
-                label: "今日",
-                value: todayCount,
-                sub: formatPomodoroSpan(todayCount),
-                dots: pomodoroDotLevels(todayCount, 1, 2),
-                chain: false,
-              },
-              {
-                label: month === monthNow() ? "本月" : month,
-                value: monthCount,
-                sub: formatPomodoroSpan(monthCount),
-                dots: pomodoroDotLevels(monthCount, 2, 1),
-                chain: false,
-              },
-              {
-                label: "单日最高",
-                value: summary.bestDayCount,
-                sub: summary.bestDay ? summary.bestDay.slice(5) : "—",
-                dots: pomodoroDotLevels(summary.bestDayCount, 1, 2),
-                chain: false,
-              },
-              {
-                label: "累计",
-                value: summary.totalCompleted,
-                sub: formatPomodoroSpan(summary.totalCompleted),
-                dots: pomodoroDotLevels(summary.totalCompleted, 5, 1),
-                chain: false,
-              },
-            ]
-        ).map((item) => (
-          <div className="pomo-metric" key={item.label}>
-            <span className="pomo-metric-head">
-              <span className="pomo-metric-label">{item.label}</span>
-              {item.sub !== "—" && (
-                <em className="pomo-metric-sub mono">{item.sub}</em>
-              )}
-            </span>
-            <span className="pomo-metric-val">
-              <strong>{formatPadCount(item.value)}</strong>
-              <span
-                className={"pomo-dots" + (item.chain ? " chain" : "")}
-                aria-hidden="true"
-              >
-                {item.dots.map((lv, idx) => (
-                  <i key={idx} data-level={lv} />
-                ))}
-              </span>
-            </span>
-          </div>
-        ))}
-      </div>
-      <BarChart
-        label={month === monthNow() ? "本月每日番茄钟" : `${month} 每日番茄钟`}
-        unit=" 个"
-        points={days.map((d) => ({
-          x: d,
-          y: summary.dailyCounts[d] === undefined ? null : summary.dailyCounts[d],
-          done: true,
-        }))}
-      />
-      <div className="heat">
-        <div className="heat-caption">
-          <span>近 9 个月 · 周日起</span>
-          <small>
-            少
-            {[0, 1, 2, 3, 4].map((l) => (
-              <i key={l} data-level={l} />
-            ))}
-            多
-          </small>
-        </div>
-        <div
-          className="heat-grid"
-          style={{ "--weeks": heatWeeks } as React.CSSProperties}
-        >
-          {cells.map((d) => {
-            const count = summary.dailyCounts[d] ?? 0;
-            const dayStreak = showStreaks ? (summary.dailyMaxStreak[d] ?? 0) : 0;
-            const tip =
-              `${d} · ${count} 个番茄钟` +
-              (dayStreak >= 2 ? ` · 最高连续 ${dayStreak} 个` : "");
-            return (
-              <i
-                key={d}
-                data-level={d > now ? undefined : pomodoroHeatLevel(count, peak)}
-                className={d > now ? "future" : d === now ? "today" : ""}
-                title={tip}
-              />
-            );
-          })}
-        </div>
-        <div
-          className="heat-months"
-          style={{ "--weeks": heatWeeks } as React.CSSProperties}
-          aria-hidden="true"
-        >
-          {monthTicks.map((t) => {
-            const atEdge = t.week >= heatWeeks - 2;
-            return (
-              <span
-                key={`${t.week}-${t.label}`}
-                className={atEdge ? "edge" : undefined}
-                style={{
-                  gridColumn: atEdge ? `${t.week + 1} / -1` : `${t.week + 1}`,
-                }}
-              >
-                {t.label}
-              </span>
-            );
-          })}
-        </div>
-      </div>
-      {showHistory && (
-        <PomodoroRecordsList
-          records={summary.records}
-          domainNames={domainNames}
-          showStreaks={showStreaks}
-        />
-      )}
-    </section>
   );
 }
 
@@ -1668,7 +1317,6 @@ function PracticeOverview({
   month,
   setMonth,
   domainNames,
-  hours,
   onSelectDomain,
 }: {
   domains: Entity[];
@@ -1678,7 +1326,6 @@ function PracticeOverview({
   month: string;
   setMonth: (m: string) => void;
   domainNames: Map<string, string>;
-  hours: (seconds: number) => string;
   onSelectDomain: (id: string) => void;
 }) {
   const [storedMode, setStoredMode] = usePreference<string>(

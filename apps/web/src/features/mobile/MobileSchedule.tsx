@@ -21,8 +21,9 @@ import {
   type Task,
 } from "../../data/tasks.ts";
 import type { FeatureKey } from "../../navigation.ts";
+import { useReleaseChannel } from "../workspace-config.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { perform, str, usePreference } from "../../ui/shared.tsx";
+import { useCurrentPeriod, today, perform, str, usePreference } from "../../ui/shared.tsx";
 import {
   DURATION_PRESETS,
   REPEAT_LABELS,
@@ -209,6 +210,7 @@ export function MobileSchedule({
   initialDay?: string;
   onOpenFeature?: (key: FeatureKey) => void;
 } = {}) {
+  const { isEnabled } = useReleaseChannel();
   const { entities } = useEntities(
     "calendarEvent",
     "importantDay",
@@ -224,21 +226,12 @@ export function MobileSchedule({
     return () => window.clearInterval(timer);
   }, []);
 
+  const todayIso = today();
   const clock = useMemo(() => nowShanghaiClock(now), [now]);
-  const todayIso = clock.day;
   const nowMin = clock.minutes;
-
-  const [selectedDay, setSelectedDay] = useState<string>(() =>
-    initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay)
-      ? initialDay
-      : todayIso,
-  );
-  const [visibleMonth, setVisibleMonth] = useState<string>(() =>
-    (initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay)
-      ? initialDay
-      : todayIso
-    ).slice(0, 7),
-  );
+  const firstDay = initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay) ? initialDay : todayIso;
+  const [selectedDay, setSelectedDay] = useCurrentPeriod(todayIso, firstDay);
+  const [visibleMonth, setVisibleMonth] = useCurrentPeriod(todayIso.slice(0, 7), firstDay.slice(0, 7));
   const [monthOpen, setMonthOpen] = useState(false);
 
   const [mode, setMode] = usePreference<ScheduleViewMode>(
@@ -1071,7 +1064,7 @@ export function MobileSchedule({
         allCalendarEvents={allCalendarEvents}
         calendarEventById={calendarEventById}
         focusById={focusById}
-        onOpenFeature={onOpenFeature}
+        onOpenFeature={onOpenFeature && isEnabled("focus") ? onOpenFeature : undefined}
         onEdit={(occ) => {
           setDetailOcc(null);
           setEditorState({ open: true, occurrence: occ, prefillHour: undefined });
@@ -1542,6 +1535,8 @@ function EventEditorSheet({
   focuses: readonly Entity<"focus">[];
   onClose: () => void;
 }) {
+  const { isEnabled } = useReleaseChannel();
+  const focusEnabled = isEnabled("focus");
   const [title, setTitle] = useState("");
   const [allDay, setAllDay] = useState(false);
   const [startDay, setStartDay] = useState(selectedDay);
@@ -1555,6 +1550,7 @@ function EventEditorSheet({
   const [repeatUntil, setRepeatUntil] = useState("");
   const [location, setLocation] = useState("");
   const [focusId, setFocusId] = useState("");
+  const [initialFocusId, setInitialFocusId] = useState("");
   const [note, setNote] = useState("");
 
   const [initialStartDay, setInitialStartDay] = useState(selectedDay);
@@ -1586,6 +1582,7 @@ function EventEditorSheet({
       setRepeatUntil("");
       setLocation("");
       setFocusId("");
+      setInitialFocusId("");
       setNote("");
       return;
     }
@@ -1606,7 +1603,7 @@ function EventEditorSheet({
     setInitialStartDay(initStart);
     setInitialEndDay(initEnd);
     setStartTime(occurrence.data.startTime ?? "09:00");
-    setEndTime(occurrence.data.endTime ?? "10:00");
+    setEndTime(occurrence.data.endTime ?? "");
     setTone(toneOf(occurrence.data.tone));
 
     const rep = (recSource.repeat ?? "none") as ScheduleRepeat;
@@ -1619,7 +1616,9 @@ function EventEditorSheet({
     );
     setRepeatUntil(recSource.repeatUntil ?? "");
     setLocation(occurrence.data.location ?? "");
-    setFocusId(occurrence.data.focusId ?? "");
+    const initFocus = occurrence.data.focusId ?? "";
+    setFocusId(initFocus);
+    setInitialFocusId(initFocus);
     setNote(occurrence.data.note ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, occurrence?.sourceId, occurrence?.occurrenceDay, prefillHour, selectedDay]);
@@ -1688,7 +1687,7 @@ function EventEditorSheet({
       location: cleanLocation || null,
       note: cleanNote || null,
       tone,
-      focusId: focusId || null,
+      ...(focusEnabled && focusId !== initialFocusId ? { focusId: focusId || null } : {}),
     };
 
     if (!keepUnchangedSeriesDates) {
@@ -1765,7 +1764,7 @@ function EventEditorSheet({
           }
           if (location.trim()) data.location = location.trim();
           if (note.trim()) data.note = note.trim();
-          if (focusId) data.focusId = focusId;
+          if (focusEnabled && focusId) data.focusId = focusId;
           if (repeat !== "none") {
             data.repeatInterval = Number(repeatInterval) || 1;
             if (repeat === "weekly") {
@@ -2018,34 +2017,36 @@ function EventEditorSheet({
         </div>
 
         {/* Linked Focus & Note */}
-        <InkSectionLabel title="关联与备注" />
+        <InkSectionLabel title={focusEnabled ? "关联与备注" : "备注"} />
         <div className="mk-form-group">
-          <div className="mk-form-row">
-            <span className="mk-form-label">所属当下焦点</span>
-            <select
-              className="mk-form-select"
-              value={focusId}
-              onChange={(e) => setFocusId(e.target.value)}
-            >
-              <option value="">不关联</option>
-              {focusOptions.map((f) => {
-                const tag =
-                  f.data.status === "paused"
-                    ? "（储备）"
-                    : f.data.status === "completed"
-                      ? "（已完成）"
-                      : f.data.status === "archived"
-                        ? "（已归档）"
-                        : "";
-                return (
-                  <option key={f.id} value={f.id}>
-                    {f.data.title}
-                    {tag}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+          {focusEnabled && (
+            <div className="mk-form-row">
+              <span className="mk-form-label">所属当下焦点</span>
+              <select
+                className="mk-form-select"
+                value={focusId}
+                onChange={(e) => setFocusId(e.target.value)}
+              >
+                <option value="">不关联</option>
+                {focusOptions.map((f) => {
+                  const tag =
+                    f.data.status === "paused"
+                      ? "（储备）"
+                      : f.data.status === "completed"
+                        ? "（已完成）"
+                        : f.data.status === "archived"
+                          ? "（已归档）"
+                          : "";
+                  return (
+                    <option key={f.id} value={f.id}>
+                      {f.data.title}
+                      {tag}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
           <div className="mk-form-row col">
             <textarea
               className="mk-form-textarea"

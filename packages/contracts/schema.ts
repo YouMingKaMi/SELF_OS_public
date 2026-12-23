@@ -94,6 +94,7 @@ export const schema = {
     elapsedSeconds: number(),
     runningSince: timestamp(),
     timerMode: choice(["pomodoro"], false),
+    pomodoroPauseLimit: choice(["enabled", "expired"], false),
     status: choice(["running", "paused", "finished", "cancelled"]),
     note: text(false, 20000),
     manual: flag,
@@ -133,6 +134,7 @@ export const schema = {
     focusId: ref("focus"),
   }),
   checklist: entity("tasks", "preparation_checklists", {
+    archived: flag,
     name: text(true),
     items: strings,
     itemIds: strings,
@@ -226,6 +228,7 @@ export const schema = {
     parentId: ref("category"),
     necessary: flag,
     defaultChildId: ref("category"),
+    showMealTypes: flag,
   }),
   expense: entity("finance", "expense_entries", {
     title: text(true),
@@ -255,18 +258,36 @@ export const schema = {
   // treasury
   wallet: entity("treasury", "treasury_wallets", {
     name: text(true),
-    category: choice(["cny", "external", "crypto", "stock"]),
+    category: choice(["cny", "external", "crypto", "stock", "bank"]),
     asset: text(),
     currency: text(true),
     unitPrice: decimal(),
     exchangeRate: decimal(),
+    // Advanced only by a trusted balance plan, including unchanged snapshots.
+    syncObservedAt: timestamp(),
+    syncName: text(),
+    syncAccount: text(),
+    syncIdentity: text(),
+    syncCollector: text(),
+    // Digest of a device + generation + wallet scoped capability, or a revocation marker.
+    syncGrant: text(),
+    syncSuffix: text(false, 4),
+    syncMinutes: integer(5, 60),
+    syncAttemptAt: timestamp(),
+    syncSuccessAt: timestamp(),
+    syncHealth: text(false, 32),
+    syncPaused: flag,
+    syncScope: strings,
+    syncUnverified: strings,
+    syncEarnFrom: timestamp(),
+    syncGapAt: timestamp(),
   }),
-  // v1 additive: a tradable asset (BTC, NVDA, 小米…). Its total is the sum of its holdings across wallets.
+  // An asset (BTC, NVDA, USD cash…). Its total is the sum of its holdings across wallets.
   asset: entity("treasury", "treasury_assets", {
     name: text(true),
     symbol: text(),
-    kind: choice(["crypto", "stock"]),
-    /** Quote source key, e.g. `coingecko:bitcoin`, `tencent:usNVDA`, `tencent:hk01810`. */
+    kind: choice(["crypto", "stock", "fiat"]),
+    /** Quote source key, e.g. `coingecko:bitcoin`, `tencent:usNVDA`, `fx:USD`. */
     quoteId: text(),
     /** Quote currency of the market (USD, HKD, CNY…); prices are converted to CNY for totals. */
     currency: text(),
@@ -285,7 +306,7 @@ export const schema = {
   }),
   walletEntry: entity("treasury", "treasury_entries", {
     walletId: ref("wallet", true),
-    // v1 additive: which asset this entry counts, for exchange / brokerage wallets holding several.
+    // Which asset this entry counts in a multi-asset account.
     assetId: ref("asset"),
     mode: choice(["set", "delta"]),
     quantity: decimal(true, true),
@@ -297,6 +318,7 @@ export const schema = {
     costQuantity: decimal(),
     costAmount: decimal(),
     costSourceId: text(false, 120),
+    transferPeerId: text(false, 36),
   }),
 
   // documents

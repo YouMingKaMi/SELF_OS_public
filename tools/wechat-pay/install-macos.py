@@ -10,6 +10,18 @@ from bridge import STATE
 LABEL = "org.personalcouncil.wechat-pay"
 
 
+def launch_python(executable: Path) -> Path:
+    # Preserve virtualenv links, and avoid pinning a Homebrew patch release.
+    for parent in executable.parents:
+        if parent.parent.name != "Cellar" or not parent.name.startswith("python@"):
+            continue
+        version = parent.name.removeprefix("python@")
+        stable = parent.parent.parent / "opt" / parent.name / "bin" / ("python" + version)
+        if stable.is_file() and stable.samefile(executable):
+            return stable
+    return executable
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--endpoint", required=True)
@@ -32,7 +44,7 @@ def main():
     config = {
         "Label": LABEL,
         "ProgramArguments": [
-            str(Path(sys.executable).resolve()), str(bridge),
+            str(launch_python(Path(sys.executable))), str(bridge),
             "--endpoint", args.endpoint, "--wechat-project", str(args.wechat_project.resolve()),
         ],
         "EnvironmentVariables": {"PYTHONDONTWRITEBYTECODE": "1"},

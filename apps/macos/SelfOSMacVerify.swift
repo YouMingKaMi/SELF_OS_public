@@ -252,6 +252,114 @@ private func runPurePolicyAndStagingChecks(externalVolumeDir: URL?) throws {
         check(!fm.fileExists(atPath: staged.exportDir.path), "staged export cleaned up after cross-volume commit")
         print("SELFOS_CROSS_VOLUME_OK")
     }
+
+    // Treasury Mac local pause preservation across manual confirm, auto-continuation, and cross-wallet opt-in isolation
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    let afterOneInterval = t0.addingTimeInterval(901)
+    let pausedA = CollectorAccount(
+        walletName: "OKX A",
+        walletId: "wallet-a",
+        collectorCredential: "grant-a-old",
+        interval: 15,
+        paused: true,
+        lastRun: t0
+    )
+    let pausedB = CollectorAccount(
+        walletName: "OKX B",
+        walletId: "wallet-b",
+        collectorCredential: "grant-b-old",
+        interval: 15,
+        paused: true,
+        lastRun: t0
+    )
+
+    // 1. Existing paused config without resume opt-in stays paused and is skipped after 901s
+    var reconfirmedA = pausedA
+    reconfirmedA.collectorCredential = "grant-a-new"
+    reconfirmedA.paused = TreasuryManager.resolvedPauseAfterManualConfirm(
+        item: pausedA,
+        existingAccounts: [pausedA],
+        committedWalletId: "wallet-a",
+        resumeAfterConfirm: false,
+        resumeTargetWalletId: "wallet-a"
+    )
+    reconfirmedA.lastRun = t0
+    check(reconfirmedA.paused, "existing paused config must remain paused when unchecked")
+    let rows1 = TreasuryManager.mergeCommittedAccount(reconfirmedA, into: [pausedA])
+    check(rows1.count == 1 && rows1[0].walletId == "wallet-a", "merge replaces existing wallet row")
+    check(TreasuryManager.dueAutomaticAccounts(in: rows1, now: afterOneInterval).isEmpty, "paused config skipped after 901s")
+
+    // 2. Existing paused config WITH explicit resume opt-in enters schedule after 901s
+    var resumedA = pausedA
+    resumedA.collectorCredential = "grant-a-resumed"
+    resumedA.paused = TreasuryManager.resolvedPauseAfterManualConfirm(
+        item: pausedA,
+        existingAccounts: [pausedA],
+        committedWalletId: "wallet-a",
+        resumeAfterConfirm: true,
+        resumeTargetWalletId: "wallet-a"
+    )
+    resumedA.lastRun = t0
+    check(!resumedA.paused, "explicit opt-in resume clears pause for matching wallet")
+    check(TreasuryManager.dueAutomaticAccounts(in: [resumedA], now: afterOneInterval).count == 1, "resumed config due after 901s")
+
+    // 3. New connection (walletId == nil) auto-continuing paused wallet A preserves pause until explicitly resumed
+    var autoContinued = CollectorAccount(
+        walletName: "OKX A",
+        walletId: nil,
+        collectorCredential: "grant-a-auto",
+        interval: 15,
+        paused: false,
+        lastRun: t0
+    )
+    autoContinued.paused = TreasuryManager.resolvedPauseAfterManualConfirm(
+        item: autoContinued,
+        existingAccounts: [pausedA],
+        committedWalletId: "wallet-a",
+        resumeAfterConfirm: false,
+        resumeTargetWalletId: nil
+    )
+    autoContinued.walletId = "wallet-a"
+    check(autoContinued.paused, "auto-continuation into paused wallet must preserve local pause")
+    let rowsAuto = TreasuryManager.mergeCommittedAccount(autoContinued, into: [pausedA])
+    check(rowsAuto.count == 1 && rowsAuto[0].walletId == "wallet-a" && rowsAuto[0].paused, "merged auto-continued row stays paused")
+    check(TreasuryManager.dueAutomaticAccounts(in: rowsAuto, now: afterOneInterval).isEmpty, "auto-continued paused wallet must not re-enter schedule after 901s")
+    var explicitlyResumed = rowsAuto[0]
+    explicitlyResumed.paused = false
+    check(TreasuryManager.dueAutomaticAccounts(in: [explicitlyResumed], now: afterOneInterval).count == 1, "explicit resume re-enables schedule")
+
+    // 4. Cross-wallet isolation: resume opt-in for wallet A must never unpause wallet B
+    let pausedForB = TreasuryManager.resolvedPauseAfterManualConfirm(
+        item: pausedA,
+        existingAccounts: [pausedA, pausedB],
+        committedWalletId: "wallet-b",
+        resumeAfterConfirm: true,
+        resumeTargetWalletId: "wallet-a"
+    )
+    check(pausedForB, "wallet A resume choice must never apply to wallet B")
+
+    // 5. Brand-new wallet first connect is active and enters schedule after 901s
+    var freshC = CollectorAccount(
+        walletName: "Binance C",
+        walletId: nil,
+        collectorCredential: "grant-c",
+        interval: 15,
+        paused: false,
+        lastRun: t0
+    )
+    freshC.paused = TreasuryManager.resolvedPauseAfterManualConfirm(
+        item: freshC,
+        existingAccounts: [pausedA],
+        committedWalletId: "wallet-c",
+        resumeAfterConfirm: false,
+        resumeTargetWalletId: nil
+    )
+    freshC.walletId = "wallet-c"
+    check(!freshC.paused, "brand-new wallet first connect starts unpaused")
+    let rowsWithFresh = TreasuryManager.mergeCommittedAccount(freshC, into: [pausedA])
+    check(rowsWithFresh.count == 2, "new wallet does not overwrite paused wallet A")
+    let dueFresh = TreasuryManager.dueAutomaticAccounts(in: rowsWithFresh, now: afterOneInterval)
+    check(dueFresh.count == 1 && dueFresh[0].walletId == "wallet-c", "only new unpaused wallet C is due after 901s")
 }
 
 // MARK: - 2. Real AppKit + WKWebView + WKDownload End-to-End Verification
@@ -292,6 +400,19 @@ private func runWebKitAndWindowChecks(
             && (evalJS(controller.webView, "window.__pageReady === true") as? Bool) == true
     }
     check(loaded, "main synthetic page loaded")
+    _ = evalJS(controller.webView, """
+        (async () => {
+          const port = window.webkit.messageHandlers.selfOSAppLock;
+          const read = () => port.postMessage(JSON.stringify({action:"read",beta:true}));
+          const first = await read();
+          const second = await read();
+          const denied = await port.postMessage('{"action":"read"}').then(()=>false,()=>true);
+          window.__lockVerified = denied && first.revision === second.revision && !first.configured &&
+            first.locked.length === 0 && !first.monitorRunning && !("verifier" in first);
+        })(); true;
+        """)
+    check(waitUntil { evalJS(controller.webView, "window.__lockVerified") as? Bool == true },
+          "isolated AppLock read and beta gate over WKScriptMessageHandlerWithReply")
 
     // Give subframes a brief moment to settle
     sleepRunLoop(0.4)
@@ -320,19 +441,21 @@ private func runWebKitAndWindowChecks(
     check(hint()?.styleMask.contains(.nonactivatingPanel) == true, "practice hint does not activate app")
     check(NSApp.keyWindow === priorKeyWindow, "practice hint preserves the key window")
     check(evalJS(controller.webView, "window.__practicePresses") as? Int == 1, "one invocation per action")
-    let visibleHintLabels: () -> [String] = {
+    let labelsIn: (NSWindow?) -> [String] = { window in
         func collect(_ view: NSView?) -> [String] {
             guard let view else { return [] }
             let own = (view as? NSTextField).map { [$0.stringValue] } ?? []
             return own + view.subviews.flatMap { collect($0) }
         }
-        return collect(hint()?.contentView)
+        return collect(window?.contentView)
     }
-    check(waitUntil { visibleHintLabels() == ["开始计时", "自动化"] }, "start acknowledgement renders action and domain")
+    check(waitUntil { labelsIn(hint()) == ["开始计时", "自动化"] }, "start acknowledgement renders action and domain")
     controller.togglePracticeTimer()
-    check(waitUntil { visibleHintLabels() == ["已暂停", "自动化 · 00:00:12"] }, "pause acknowledgement renders domain and elapsed time")
+    let pinnedPaused = { NSApp.windows.first { $0 is NSPanel && $0.isVisible && !$0.ignoresMouseEvents && $0.title.contains("已暂停") } }
+    check(waitUntil { labelsIn(pinnedPaused()) == ["已暂停", "自动化 · 00:00:12"] }, "pause acknowledgement renders domain and elapsed time")
+    check(pinnedPaused()?.collectionBehavior.contains(.canJoinAllSpaces) == true, "paused pill stays pinned across spaces")
     controller.togglePracticeTimer()
-    check(waitUntil { visibleHintLabels() == ["继续计时", "自动化"] }, "resume acknowledgement renders action and domain")
+    check(waitUntil { labelsIn(hint()) == ["继续计时", "自动化"] }, "resume acknowledgement renders action and domain")
     check(waitUntil(timeout: 3) { hint() == nil }, "practice hint dismisses itself")
     let completion = {
         NSApp.windows.first { $0.isVisible && $0.title == "番茄钟完成 · 已记录 25 分钟" }
@@ -387,14 +510,21 @@ private func runWebKitAndWindowChecks(
         func stop() { playing = false }
     }
     let alarm = TestAlarm()
-    let controls = MacPracticeControls(loadAlarm: { alarm }) {}
+    let controls = MacPracticeControls(loadAlarm: { alarm }, alarmMaxDuration: 0.15) {}
     controls.showCompletion(sound: true)
     check(alarm.playing && alarm.numberOfLoops == -1, "with sound selected, the alarm loops")
+    let alarmStopped = waitUntil(timeout: 1.0) { !alarm.playing }
+    check(alarmStopped && completion() != nil, "alarm stops after max duration while completion pill stays visible")
     closeButton(completion()?.contentView)?.performClick(nil)
     check(!alarm.playing && completion() == nil, "clicking stops the alarm and closes the window")
     controls.showCompletion(sound: false)
     check(!alarm.playing && completion() != nil, "silent mode still displays the completion")
     controls.dismissCompletion()
+    let pausedPanel = { NSApp.windows.first { $0.isVisible && $0.title.contains("已暂停") } }
+    controls.show(kind: "paused", text: "已暂停 · 自动化 · 00:05:00")
+    check(pausedPanel() != nil, "paused shortcut pill appears pinned at top center")
+    controls.setState(.running)
+    check(pausedPanel() == nil, "resuming clears the pinned paused pill automatically")
     let fsOptions = controller.window(controller.window, willUseFullScreenPresentationOptions: [.fullScreen])
     check(
         fsOptions.contains(.fullScreen) && fsOptions.contains(.autoHideMenuBar) && fsOptions.contains(.autoHideToolbar),

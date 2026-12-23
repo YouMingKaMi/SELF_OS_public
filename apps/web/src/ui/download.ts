@@ -12,8 +12,8 @@ export async function downloadFile(
   name: string,
   type: string,
   write: ContentWriter,
-) {
-  if (await saveViaAndroidBridge(name, type, write)) return;
+): Promise<"android" | "saved" | "cancelled"> {
+  if (await saveViaAndroidBridge(name, type, write)) return "android";
 
   const { showSaveFilePicker } = window as Window & {
     showSaveFilePicker?: SaveFilePicker;
@@ -27,7 +27,7 @@ export async function downloadFile(
       handle = await showSaveFilePicker.call(window, { suggestedName: name });
     } catch (error) {
       if (!(error instanceof DOMException)) throw error;
-      if (error.name === "AbortError") return;
+      if (error.name === "AbortError") return "cancelled";
       if (error.name !== "SecurityError") throw error;
     }
   }
@@ -40,7 +40,7 @@ export async function downloadFile(
       await file.abort().catch(() => {});
       throw error;
     }
-    return;
+    return "saved";
   }
 
   const parts: Blob[] = [];
@@ -56,4 +56,5 @@ export async function downloadFile(
   link.remove();
   // Let download consumers acquire the Blob before dropping its URL.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return "saved";
 }

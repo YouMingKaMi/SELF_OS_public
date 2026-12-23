@@ -175,6 +175,12 @@ public enum FocusRules {
     return stats
   }
 
+  /// The phone picker changes the first link. Preserve the other desktop links.
+  public static func achievementPredecessors(existing: [String], selected: String) -> [String] {
+    guard !selected.isEmpty else { return [] }
+    return [selected] + existing.dropFirst().filter { $0 != selected }
+  }
+
   public static func achievementProgress(
     achievement: Record, focuses: [Record], sessions: [Record], tasks _: [Record],
     habits: [Record], habitRules: [Record], habitLogs: [Record], now: Date

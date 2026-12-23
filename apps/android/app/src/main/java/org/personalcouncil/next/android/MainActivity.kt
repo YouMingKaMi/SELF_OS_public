@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -47,6 +48,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.graphics.Insets
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -148,7 +150,7 @@ class MainActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, next ->
             insets = next
             padOverlay()
-            applyWebInsets()
+            applyWebLayoutAndInsets()
             next
         }
         applyTheme()
@@ -172,6 +174,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == ACTION_CONNECTION_SETTINGS) showEndpointSettings()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyTheme()
+        root.post { ViewCompat.requestApplyInsets(root) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -248,7 +256,20 @@ class MainActivity : ComponentActivity() {
                 setOf(origin.toUrl()),
             )
         }
-        root.addView(view, 0, matchParent())
+        val params = matchParent().apply {
+            bottomMargin = computeWebImeLayout(insets).bottomInsetPx
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, next ->
+            if (computeWebImeLayout(next).bottomInsetPx > 0) {
+                WindowInsetsCompat.Builder(next)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .build()
+            } else {
+                next
+            }
+        }
+        root.addView(view, 0, params)
+        ViewCompat.requestApplyInsets(root)
         showScreen(Screen.Loading)
         view.loadUrl(page?.takeIf(::isSameOrigin) ?: startUrl)
     }
@@ -435,11 +456,9 @@ class MainActivity : ComponentActivity() {
                 callback.onReceiveValue(null)
                 return true
             }
-            val types = params.acceptTypes.flatMap { it.split(',') }.mapNotNull { raw ->
-                val mime = raw.trim().lowercase()
-                if (mime.startsWith('.')) MimeTypeMap.getSingleton().getMimeTypeFromExtension(mime.drop(1))
-                else mime.takeIf(FILE_PICKER_MIME::matches)
-            }.distinct()
+            val types = SelfOSFilePicker.resolveMimeTypes(params.acceptTypes.toList()) { ext ->
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -838,16 +857,49 @@ class MainActivity : ComponentActivity() {
         overlay.setPadding(bars.left, bars.top, bars.right, max(bars.bottom, keyboard.bottom))
     }
 
+    private fun computeWebImeLayout(source: WindowInsetsCompat = insets): WebViewImeLayout {
+        val bars = source.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val ime = source.getInsets(WindowInsetsCompat.Type.ime())
+        val windowHeight = window.decorView.height
+        val viewBottom = if (root.height > 0) {
+            val loc = IntArray(2)
+            root.getLocationInWindow(loc)
+            loc[1] + root.height
+        } else {
+            windowHeight
+        }
+        return SelfOSWebViewInsets.compute(
+            windowHeight = windowHeight,
+            viewBottom = viewBottom,
+            systemBarBottom = bars.bottom,
+            imeBottom = ime.bottom,
+        )
+    }
+
     private fun webInsetsScript(): String {
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val imeLayout = computeWebImeLayout(insets)
         val density = resources.displayMetrics.density
         return """
             const root = document.documentElement;
             if (!root) return;
             root.setAttribute('data-android-app', 'true');
             root.style.setProperty('--android-inset-top', '${bars.top / density}px');
-            root.style.setProperty('--android-inset-bottom', '${bars.bottom / density}px');
+            root.style.setProperty('--android-inset-bottom', '${imeLayout.cssBottomInsetPx / density}px');
         """.trimIndent()
+    }
+
+    private fun applyWebLayoutAndInsets() {
+        val view = webView
+        if (view != null) {
+            val imeLayout = computeWebImeLayout(insets)
+            val params = view.layoutParams as? FrameLayout.LayoutParams
+            if (params != null && params.bottomMargin != imeLayout.bottomInsetPx) {
+                params.bottomMargin = imeLayout.bottomInsetPx
+                view.layoutParams = params
+            }
+        }
+        applyWebInsets()
     }
 
     private fun applyWebInsets() {
@@ -893,7 +945,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val ACTION_CONNECTION_SETTINGS = "org.personalcouncil.next.android.CONNECTION_SETTINGS"
         private const val RAW_BRIDGE_NAME = "SelfOSAndroidNative"
-        private val FILE_PICKER_MIME = Regex("(?:[a-z0-9!#$&^_.+-]+|\\*)/(?:[a-z0-9!#$&^_.+-]+|\\*)")
         private val exportWriter = Executors.newSingleThreadExecutor()
         private var processExports: ExportStagingStore? = null
 

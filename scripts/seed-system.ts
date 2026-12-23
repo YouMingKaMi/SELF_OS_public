@@ -25,8 +25,9 @@ const day = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 }).format(new Date());
 const month = day.slice(0, 7);
+// Treasury rejects future entries. A seed run before noon must work too.
 const at = (daysAgo: number) =>
-  new Date(Date.parse(day + "T04:00:00Z") - daysAgo * 86400000).toISOString();
+  new Date(Date.parse(day + "T00:00:00+08:00") - daysAgo * 86400000).toISOString();
 const exportOnly = process.argv.includes("--export-native");
 const fixtureRecords: unknown[] = [];
 // Seeds go through the same use case as any client, so they obey every rule.

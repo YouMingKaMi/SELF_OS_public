@@ -722,6 +722,16 @@ input[type="datetime-local"] {
 .columns > * {
   min-height: 0;
 }
+.columns > .stack {
+  overflow-y: auto;
+  padding-bottom: 84px;
+}
+.columns > .stack > .panel.grow {
+  flex: none;
+}
+.columns > .stack > .panel.grow > .panel-content {
+  overflow: visible;
+}
 .stack {
   display: flex;
   flex-direction: column;
@@ -750,6 +760,7 @@ input[type="datetime-local"] {
 }
 .mono {
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 .muted-note,
 .editor-hint {
@@ -878,6 +889,7 @@ input[type="datetime-local"] {
   font-weight: 500;
   letter-spacing: -0.02em;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1224,7 +1236,7 @@ button.row-main:hover strong {
 /* Feedback */
 .pomodoro-notice {
   position: fixed;
-  inset: 12px 0 auto;
+  inset: calc(12px + var(--inset-top)) 0 auto;
   z-index: 1000;
   display: flex;
   justify-content: center;
@@ -1313,6 +1325,11 @@ button.row-main:hover strong {
   letter-spacing: -0.02em;
   color: var(--text);
   padding: 0 4px;
+}
+.pomodoro-pause-remaining {
+  display: block;
+  font: 500 var(--fs-xs) / 1.3 var(--mono);
+  color: var(--text-2);
 }
 @keyframes pulse {
   50% {
@@ -1460,6 +1477,10 @@ button.row-main:hover strong {
   .columns > .stack .panel-content {
     overflow: visible;
   }
+  .columns > .stack {
+    overflow-y: visible;
+    padding-bottom: 0;
+  }
   .feature-heading {
     flex-wrap: wrap;
   }
@@ -1483,6 +1504,10 @@ button.row-main:hover strong {
   .columns > .panel .panel-content,
   .columns > .stack .panel-content {
     overflow: visible;
+  }
+  .columns > .stack {
+    overflow-y: visible;
+    padding-bottom: 0;
   }
 }
 @media (max-width: 760px) {

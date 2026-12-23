@@ -1,6 +1,6 @@
 import type { Rules } from "../kernel/index.ts";
 import type { AnyEntity } from "../../packages/contracts/entities.ts";
-import { isPomodoro, pomodoroDeadline, pomodoroSeconds } from "./domain/time.ts";
+import { isPomodoro, pomodoroDeadline, pomodoroPauseDeadline, pomodoroSeconds } from "./domain/time.ts";
 
 type Placement = {
   domainId?: string;
@@ -79,9 +79,30 @@ export const rules: Rules = {
   session: {
     ...placed,
     prepare({ data, current, occurredAt }) {
-      if (!current || !isPomodoro(current) ||
-          !["paused", "finished", "cancelled"].includes(data.status) ||
-          !["running", "paused"].includes(current.data.status)) return data;
+      if (!current || !isPomodoro(current)) return data;
+      if (current.data.pomodoroPauseLimit === "expired" && !data.manual) {
+        // An older offline client may still upload more timer operations after the timeout was saved.
+        const sameFocusTime = data.elapsedSeconds === current.data.elapsedSeconds &&
+          JSON.stringify(data.segments) === JSON.stringify(current.data.segments);
+        const status = sameFocusTime && data.status === "cancelled" ? "cancelled" : "finished";
+        return {
+          ...data, status, endedAt: current.data.endedAt, runningSince: undefined,
+          elapsedSeconds: current.data.elapsedSeconds, segments: current.data.segments,
+          timerMode: "pomodoro", pomodoroPauseLimit: "expired",
+        };
+      }
+      if (current.data.status === "paused" && ["running", "finished", "cancelled"].includes(data.status)) {
+        const pauseDeadline = pomodoroPauseDeadline(current);
+        const changedAt = Date.parse((data.status === "running" ? data.runningSince : data.endedAt) ?? occurredAt);
+        if (pauseDeadline !== undefined && changedAt >= pauseDeadline) {
+          return {
+            ...data, status: "finished", endedAt: new Date(pauseDeadline).toISOString(),
+            runningSince: undefined, elapsedSeconds: current.data.elapsedSeconds,
+            segments: current.data.segments, timerMode: "pomodoro", pomodoroPauseLimit: "expired",
+          };
+        }
+      }
+      if (current.data.status !== "running" || !["paused", "finished", "cancelled"].includes(data.status)) return data;
       // An older client can still pause or cancel an active countdown without knowing its mode.
       const deadline = pomodoroDeadline(current);
       const lastSegment = data.segments?.at(-1)?.split("/");
@@ -90,7 +111,16 @@ export const rules: Rules = {
       ));
       if (!Number.isFinite(stopped)) return data;
       const expired = deadline !== undefined && deadline <= stopped;
-      if (!expired) return data;
+      if (!expired) {
+        if (data.status === "paused" && current.data.pomodoroPauseLimit === "enabled" &&
+            current.data.runningSince && lastSegment?.[0] !== current.data.runningSince) {
+          return {
+            ...data, segments: [...(current.data.segments ?? []),
+              current.data.runningSince + "/" + new Date(Math.max(stopped, Date.parse(current.data.runningSince))).toISOString()],
+          };
+        }
+        return data;
+      }
       const start = current.data.runningSince;
       const end = new Date(deadline).toISOString();
       const segments = [...(current.data.segments ?? [])];

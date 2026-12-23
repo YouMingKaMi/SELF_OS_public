@@ -119,7 +119,7 @@ export async function purgeConfirmedTrash(
       mode.selection ?? tombstones.map(trashTarget),
       rows.map((row) => {
         const target = trashTarget(row);
-        return { ...target, deleted: row.deleted === true && !protectedRows.has(trashKey(target)) };
+        return { ...target, peerId: row.type === "walletEntry" && typeof row.data.transferPeerId === "string" ? row.data.transferPeerId : undefined, deleted: row.deleted === true && !protectedRows.has(trashKey(target)) };
       }),
       references,
     );

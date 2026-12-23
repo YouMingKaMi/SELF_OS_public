@@ -349,6 +349,11 @@
 .ms-live-digits.paused {
   color: var(--text-2);
 }
+.ms-live-digits .timer-digits {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
 .ms-more-circle {
   width: 46px;
   height: 46px;
@@ -468,14 +473,36 @@
   background: transparent;
   border-color: transparent;
 }
+.ms-inline-more-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  height: auto;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 500;
+  width: 100%;
+  text-align: left;
+}
+.ms-inline-more-row:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
 .ms-inline-add-row {
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
   height: auto;
-  min-height: 38px;
-  padding: 6px 0 0;
+  min-height: 44px;
+  padding: 4px 0 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1053,7 +1080,7 @@
   color: var(--solid-text);
 }
 :root[data-theme="light"] .ms-tab-pill,
-:root[data-theme="light"] .ms-tab-search {
+:root[data-theme="light"] .ms-tab-search:not(.active) {
   background: rgba(255, 255, 255, 0.9);
   border-color: rgba(0, 0, 0, 0.08);
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.1);
@@ -1164,7 +1191,7 @@
   white-space: normal;
 }
 .ms-sheet-row:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
   border-color: var(--line);
 }
 .ms-sheet-row:last-child {

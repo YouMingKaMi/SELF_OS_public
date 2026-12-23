@@ -26,6 +26,7 @@ final class MacPracticeControls: NSObject {
         let sessionID: String
         let deadline: Date
         let sound: Bool
+        let pauseLimit: Bool
 
         init?(message: [String: Any]) {
             guard let id = message["sessionID"] as? String, !id.isEmpty, id.count <= 128,
@@ -34,23 +35,28 @@ final class MacPracticeControls: NSObject {
             sessionID = id
             deadline = Date(timeIntervalSince1970: instant / 1000)
             self.sound = sound
+            pauseLimit = message["pauseLimit"] as? Bool ?? false
         }
 
         func matches(_ other: PomodoroAlarm?) -> Bool {
-            sessionID == other?.sessionID && deadline == other?.deadline
+            sessionID == other?.sessionID && deadline == other?.deadline && pauseLimit == other?.pauseLimit
         }
     }
 
     private let toggle: () -> Void
     private let loadAlarm: @MainActor () -> (any PracticeAlarmPlayer)?
     private let onPomodoroDeadline: () -> Void
+    private let alarmMaxDuration: TimeInterval
     private var hotKey: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private var statusItem: NSStatusItem?
     private var panel: NSPanel?
     private var dismiss: DispatchWorkItem?
+    private var alarmStop: DispatchWorkItem?
     private var alarm: (any PracticeAlarmPlayer)?
-    private var completionVisible = false
+    private var pinnedKind: String?
+    private var completionVisible: Bool { pinnedKind == "completed" }
+    private var pinnedVisible: Bool { pinnedKind != nil }
     private var pendingAlarm: PomodoroAlarm?
     private var deadlineWork: DispatchWorkItem?
     private var lastCompleted: PomodoroAlarm?
@@ -60,9 +66,11 @@ final class MacPracticeControls: NSObject {
 
     init(loadAlarm: (@MainActor () -> (any PracticeAlarmPlayer)?)? = nil,
          onPomodoroDeadline: @escaping () -> Void = {},
+         alarmMaxDuration: TimeInterval = 120.0,
          toggle: @escaping () -> Void) {
         self.loadAlarm = loadAlarm ?? { MacPracticeControls.systemAlarm() }
         self.onPomodoroDeadline = onPomodoroDeadline
+        self.alarmMaxDuration = alarmMaxDuration
         self.toggle = toggle
     }
 
@@ -143,7 +151,7 @@ final class MacPracticeControls: NSObject {
         guard let next else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pendingAlarm == next else { return }
-            self.completePomodoro(next)
+            if !next.pauseLimit { self.completePomodoro(next) }
             self.onPomodoroDeadline()
         }
         deadlineWork = work
@@ -191,6 +199,9 @@ final class MacPracticeControls: NSObject {
         let title = label + " · ⌃⇧T"
         statusItem?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         statusItem?.button?.toolTip = title
+        if (pinnedKind == "paused" && state != .paused) || (pinnedKind == "completed" && state == .running) {
+            dismissPinned()
+        }
     }
 
     // MARK: - Hint pill (Apple Focus / Liquid Glass style)
@@ -248,6 +259,11 @@ final class MacPracticeControls: NSObject {
             return HintContent(
                 symbol: "checkmark.circle.fill", tint: live, opticalOffsetX: 0,
                 title: "番茄钟完成", subtitle: "已记录 25 分钟", monoSubtitle: false
+            )
+        case "pauseLimitExpired":
+            return HintContent(
+                symbol: "exclamationmark.circle.fill", tint: amber, opticalOffsetX: 0,
+                title: "番茄钟暂停超时", subtitle: "专注时间已保留", monoSubtitle: false
             )
         default:
             return nil
@@ -351,7 +367,11 @@ final class MacPracticeControls: NSObject {
     }
 
     @objc func dismissCompletion() {
-        guard completionVisible else { return }
+        dismissPinned()
+    }
+
+    @objc private func dismissPinned() {
+        guard pinnedVisible else { return }
         showGeneration &+= 1
         dismiss?.cancel()
         dismiss = nil
@@ -360,10 +380,16 @@ final class MacPracticeControls: NSObject {
         stopAlarm()
     }
 
-    private func stopAlarm() {
+    private func stopAlarmAudio() {
+        alarmStop?.cancel()
+        alarmStop = nil
         alarm?.stop()
         alarm = nil
-        completionVisible = false
+    }
+
+    private func stopAlarm() {
+        stopAlarmAudio()
+        pinnedKind = nil
         updateBackgroundActivity()
     }
 
@@ -378,20 +404,23 @@ final class MacPracticeControls: NSObject {
     }
 
     @objc private func repositionCompletion(_ notification: Notification) {
-        guard completionVisible, let panel else { return }
+        guard pinnedVisible, let panel else { return }
         positionCompletion(panel)
         panel.orderFrontRegardless()
     }
 
     func show(kind: String, text: String, sound: Bool = false) {
         let completed = kind == "completed"
-        if completionVisible && !completed { return }
+        let paused = kind == "paused"
+        let pinned = completed || paused
+        if completionVisible && !completed && (kind == "bound" || kind == "blocked") { return }
         let fullText = String(text.prefix(120))
         guard let content = Self.content(kind: kind, text: fullText) else { return }
 
         showGeneration &+= 1
         let generation = showGeneration
         dismiss?.cancel()
+        dismiss = nil
         stopAlarm()
         if let old = panel {
             old.orderOut(nil)
@@ -441,14 +470,14 @@ final class MacPracticeControls: NSObject {
         titleField.frame = NSRect(x: textX, y: blockBottom + subH + lineGap, width: textWidth, height: titleH)
         inner.addSubview(titleField)
         inner.addSubview(subtitleField)
-        if completed {
+        if pinned {
             let close = PracticeCompletionButton(frame: pillRect)
             close.setButtonType(.momentaryPushIn)
             close.isBordered = false
             close.title = ""
             close.target = self
-            close.action = #selector(dismissCompletion)
-            close.setAccessibilityLabel("关闭番茄钟提醒")
+            close.action = #selector(dismissPinned)
+            close.setAccessibilityLabel(completed ? "关闭番茄钟提醒" : "关闭暂停提醒")
             inner.addSubview(close)
         }
 
@@ -484,15 +513,15 @@ final class MacPracticeControls: NSObject {
             pillHost.layer?.shadowOffset = CGSize(width: 0, height: -4)
         }
         hint.level = .statusBar
-        hint.collectionBehavior = completed
+        hint.collectionBehavior = pinned
             ? [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
             : [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        hint.ignoresMouseEvents = !completed
+        hint.ignoresMouseEvents = !pinned
         hint.hidesOnDeactivate = false
         hint.contentView = canvas
         hint.setAccessibilityLabel(fullText)
 
-        if completed {
+        if pinned {
             positionCompletion(hint)
         } else {
             let (area, centerX) = anchorScreenAndCenterX(pillWidth: pillSize.width)
@@ -502,12 +531,20 @@ final class MacPracticeControls: NSObject {
         }
 
         panel = hint
-        completionVisible = completed
+        pinnedKind = pinned ? kind : nil
         updateBackgroundActivity()
         hint.orderFrontRegardless()
         if completed && sound, let player = loadAlarm() {
             player.numberOfLoops = -1
-            if player.play() { alarm = player }
+            if player.play() {
+                alarm = player
+                let stopWork = DispatchWorkItem { [weak self] in
+                    guard let self, self.showGeneration == generation else { return }
+                    self.stopAlarmAudio()
+                }
+                alarmStop = stopWork
+                DispatchQueue.main.asyncAfter(deadline: .now() + alarmMaxDuration, execute: stopWork)
+            }
         }
 
         // Animate around top-center pivot (keeping default AppKit anchorPoint intact) so it emerges out from under the menu bar.
@@ -535,12 +572,10 @@ final class MacPracticeControls: NSObject {
             ]
         )
 
+        if pinned { return }
+
         let hide = DispatchWorkItem { [weak self, weak hint, weak pillHost] in
             guard let self, let hint, self.showGeneration == generation else { return }
-            if completed {
-                self.stopAlarm()
-                hint.ignoresMouseEvents = true
-            }
             guard let layer = pillHost?.layer else {
                 hint.orderOut(nil)
                 if self.panel === hint { self.panel = nil }
@@ -577,7 +612,7 @@ final class MacPracticeControls: NSObject {
             CATransaction.commit()
         }
         dismiss = hide
-        let seconds = completed ? 20.0 : kind == "blocked" ? 2.4 : 1.6
+        let seconds = kind == "blocked" ? 2.4 : 1.6
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: hide)
     }
 }

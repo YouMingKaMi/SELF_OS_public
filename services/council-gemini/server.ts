@@ -11,7 +11,12 @@ const origin = new URL(COUNCIL_GEMINI_ORIGIN);
 if (origin.protocol !== "https:" || origin.origin !== COUNCIL_GEMINI_ORIGIN)
   throw new Error("Set the public HTTPS origin without a path");
 const pool = createPool({ host: "/var/run/postgresql", database: "council_next", user: "council_gemini" });
+const { rows } = await pool.query<{ table_name: string }>(`
+  SELECT table_name FROM information_schema.tables
+  WHERE table_schema = 'council' AND table_type = 'BASE TABLE'
+    AND has_table_privilege(format('%I.%I', table_schema, table_name), 'SELECT')`);
 const app = buildGeminiApp({
+  readableTables: new Set(rows.map(row => row.table_name)),
   origin: origin.origin,
   databasePath: join(STATE_DIRECTORY, "oauth.sqlite"),
   read: createCouncilReader(pool, COUNCIL_QUERY_OWNER),
