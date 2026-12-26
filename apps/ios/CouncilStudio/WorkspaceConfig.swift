@@ -213,7 +213,7 @@ struct DepartmentFolderEditorSheet: View {
                 .font(.system(size: 16, weight: .semibold, design: .serif))
                 .foregroundStyle(letterActive ? Ink.bg : Ink.text2)
                 .frame(maxWidth: .infinity)
-                .frame(height: 42)
+                .frame(height: 44)
                 .background(
                   RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(letterActive ? Ink.text : Ink.card)
@@ -222,8 +222,10 @@ struct DepartmentFolderEditorSheet: View {
                   RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(letterActive ? Ink.text : Ink.line, lineWidth: 1)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("文字首字图标")
 
             ForEach(FolderIconCatalog.all) { opt in
               let active = iconKey == opt.key
@@ -234,7 +236,7 @@ struct DepartmentFolderEditorSheet: View {
                   .font(.system(size: 17, weight: .light))
                   .foregroundStyle(active ? Ink.bg : Ink.text2)
                   .frame(maxWidth: .infinity)
-                  .frame(height: 42)
+                  .frame(height: 44)
                   .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                       .fill(active ? Ink.text : Ink.card)
@@ -243,6 +245,7 @@ struct DepartmentFolderEditorSheet: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                       .strokeBorder(active ? Ink.text : Ink.line, lineWidth: 1)
                   )
+                  .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
               }
               .buttonStyle(.plain)
               .accessibilityLabel(opt.label)
@@ -281,6 +284,7 @@ struct DepartmentFolderEditorSheet: View {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                   .foregroundStyle(on ? Ink.text : Ink.text3)
               }
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
           }
@@ -322,6 +326,7 @@ struct DepartmentFolderEditorSheet: View {
       }
       .scrollContentBackground(.hidden)
       .background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle(folder == nil ? "新建文件夹" : "编辑文件夹")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -332,6 +337,7 @@ struct DepartmentFolderEditorSheet: View {
           Button("保存") {
             Task { await save() }
           }
+          .fontWeight(.semibold)
           .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
         }
       }
@@ -344,7 +350,7 @@ struct DepartmentFolderEditorSheet: View {
           iconKey = "dept-folder"
         }
       }
-    }
+    }.studioSheet()
   }
 
   private func save() async {
@@ -411,22 +417,15 @@ struct TrashScreen: View {
                   .foregroundStyle(Ink.text)
                   .lineLimit(2)
                 Text("\(Studio.recordKindLabels[row.type] ?? row.type) · \(String(row.updatedAt.prefix(10)))")
-                  .font(.system(size: 12))
+                  .font(.system(size: 12)).monospacedDigit()
                   .foregroundStyle(Ink.text3)
-              }
-              Spacer()
+              }.frame(maxWidth: .infinity, alignment: .leading)
               Button(row.text("transferPeerId").isEmpty ? "恢复" : "恢复划转") {
                 Task { await restore(row) }
               }
-              .font(Ink.meta)
+              .lineLimit(1).fixedSize(horizontal: true, vertical: false)
               .buttonStyle(.chip)
-              .disabled(busy)
-              Button("彻底删") {
-                purgeTarget = row
-              }
-              .font(Ink.meta)
-              .foregroundStyle(Ink.danger)
-              .buttonStyle(.plain)
+              .layoutPriority(1)
               .disabled(busy)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {

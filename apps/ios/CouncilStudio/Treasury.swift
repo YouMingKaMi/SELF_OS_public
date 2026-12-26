@@ -27,19 +27,30 @@ extension Studio {
 }
 
 enum Yuan {
-  /// Yuan shown in another currency.
+  private static func rounded(_ value: Decimal, scale: Int) -> Decimal {
+    var input = value
+    var result = Decimal()
+    NSDecimalRound(&result, &input, scale, .plain)
+    return result
+  }
+  /// Yuan shown in another currency (exact Decimal formatting without Int64 overflow or negative zero).
   static func format(_ value: Decimal?, in unit: MoneyUnit) -> String {
     guard let value else { return "未知" }
-    if unit.isYuan { return format(value) }
+    let converted = unit.isYuan || unit.rate == 0 ? value : value / unit.rate
+    let n = rounded(converted, scale: 2)
+    let mag = n < 0 ? -n : n
     let f = NumberFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
     f.numberStyle = .decimal
+    f.usesGroupingSeparator = true
     f.minimumFractionDigits = 2
     f.maximumFractionDigits = 2
-    let n = value / unit.rate
-    return (n < 0 ? "−" : "") + unit.sign + (f.string(from: NSDecimalNumber(decimal: abs(n))) ?? "")
+    return (n < 0 ? "−" : "") + unit.sign + (f.string(from: NSDecimalNumber(decimal: mag)) ?? "")
   }
   /// Treasury values are in yuan with full precision; show cents.
-  static func format(_ value: Decimal?) -> String { value.map { Money.format($0 * 100) } ?? "未知" }
+  static func format(_ value: Decimal?) -> String {
+    format(value, in: .cny)
+  }
   /// Plain decimal for editing (no grouping separators).
   static func plain(_ value: Decimal) -> String { NSDecimalNumber(decimal: value).stringValue }
   static func quantity(_ value: Decimal?) -> String {
@@ -65,6 +76,19 @@ enum CostMoney {
     MoneyUnit(currency: currency, rate: 1).sign
   }
 
+  /// Dynamic decimal cap for unit prices so sub-micro prices (e.g. $0.0000000003) never collapse to zero.
+  static func unitPriceFractionDigits(for magnitude: Decimal) -> Int {
+    guard magnitude > 0 && magnitude < 1 else { return 2 }
+    let tenth = Decimal(sign: .plus, exponent: -1, significand: 1)
+    var scaled = magnitude
+    var leadingZeros = 0
+    while scaled < tenth && leadingZeros < 11 {
+      scaled *= 10
+      leadingZeros += 1
+    }
+    return min(12, max(6, leadingZeros + 4))
+  }
+
   static func format(
     _ value: Decimal?,
     currency: String,
@@ -73,20 +97,51 @@ enum CostMoney {
     empty: String = "—"
   ) -> String {
     guard let value else { return empty }
-    let magnitude = value < 0 ? -value : value
+    let rawMag = value < 0 ? -value : value
+    let scale = unitPrice ? unitPriceFractionDigits(for: rawMag) : 2
+    var input = value
+    var rounded = Decimal()
+    NSDecimalRound(&rounded, &input, scale, .plain)
+    let magnitude = rounded < 0 ? -rounded : rounded
     let f = NumberFormatter()
     f.numberStyle = .decimal
     f.minimumFractionDigits = 2
-    f.maximumFractionDigits = (unitPrice && magnitude > 0 && magnitude < 1) ? 6 : 2
-    let prefix = value < 0 ? "−" : (signed && value > 0 ? "+" : "")
+    f.maximumFractionDigits = scale
+    let prefix = rounded < 0 ? "−" : (signed && rounded > 0 ? "+" : "")
     return prefix + sign(currency) + (f.string(from: NSDecimalNumber(decimal: magnitude)) ?? "")
+  }
+
+  static func formatRawAmount(_ raw: String, currency: String, unitPrice: Bool = false, empty: String = "—") -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let value = Decimal(string: trimmed, locale: posix) else { return empty }
+    return format(value, currency: currency, unitPrice: unitPrice, empty: empty)
+  }
+
+  static func formatRate(_ raw: String, empty: String = "—") -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let value = Decimal(string: trimmed, locale: posix) else { return empty }
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.minimumFractionDigits = 0
+    f.maximumFractionDigits = 6
+    return f.string(from: NSDecimalNumber(decimal: value)) ?? trimmed
+  }
+
+  static func formatChangePct(_ value: Double?) -> (text: String, color: Color) {
+    guard let value, value.isFinite else { return ("—", Ink.text3) }
+    let normalized = abs(value) < 0.005 ? 0 : value
+    if normalized == 0 { return ("0.00%", Ink.text3) }
+    let prefix = normalized < 0 ? "−" : "+"
+    return (prefix + String(format: "%.2f%%", abs(normalized)), normalized > 0 ? Ink.live : Ink.danger)
   }
 
   static func formatPct(_ value: Decimal?) -> String {
     guard let value else { return "—" }
     let d = NSDecimalNumber(decimal: value).doubleValue
-    let prefix = d < 0 ? "−" : (d > 0 ? "+" : "")
-    return prefix + String(format: "%.2f%%", abs(d))
+    let normalized = abs(d) < 0.005 ? 0 : d
+    if normalized == 0 { return "0.00%" }
+    let prefix = normalized < 0 ? "−" : "+"
+    return prefix + String(format: "%.2f%%", abs(normalized))
   }
 
   static func formatSignedQty(_ value: Decimal) -> String {
@@ -224,12 +279,28 @@ struct TreasuryScreen: View {
           if list.isEmpty {
             Button { sheet = .search(kind.0) } label: {
               Label("添加第一个标的", systemImage: "plus").font(Ink.meta).foregroundStyle(Ink.text2)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
           } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-              Text(missing && valued.isEmpty ? "估值未知" : (missing ? "已估 " : "") + Yuan.format(sum, in: unit))
-                .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
-              if !unit.isYuan && !valued.isEmpty { Text("≈ " + Yuan.format(sum)).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3) }
+            let mainText = missing && valued.isEmpty ? "估值未知" : (missing ? "已估 " : "") + Yuan.format(sum, in: unit)
+            let cnyText = !unit.isYuan && !valued.isEmpty ? "≈ " + Yuan.format(sum) : nil
+            ViewThatFits(in: .horizontal) {
+              HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(mainText)
+                  .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text).fixedSize(horizontal: true, vertical: false)
+                if let cnyText {
+                  Text(cnyText).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3).fixedSize(horizontal: true, vertical: false)
+                }
+              }
+              VStack(alignment: .leading, spacing: 2) {
+                Text(mainText)
+                  .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
+                  .lineLimit(1).minimumScaleFactor(0.65)
+                if let cnyText {
+                  Text(cnyText).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                }
+              }
             }
             if !missing { Meter(value: share(sum), height: 3) }
             RowList(items: list) { asset in
@@ -262,6 +333,7 @@ struct TreasuryScreen: View {
         }
         Button { sheet = .account(nil) } label: {
           Label("添加交易所 / 钱包 / 券商", systemImage: "plus").font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).padding(.top, accounts.isEmpty ? 0 : 6)
       }
       Text("加密与股票以标的为主体，数量是所有钱包的合计；估值变化含价格与汇率，不等同投资收益。")
@@ -382,16 +454,18 @@ struct TreasuryRow: View {
   let value: Decimal?
   var unit: MoneyUnit = .cny
   var body: some View {
-    HStack {
+    HStack(spacing: 8) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(title).font(Ink.row).foregroundStyle(Ink.text)
-        Text(detail).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-      }
-      Spacer()
-      Text(Yuan.format(value, in: unit)).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
-        .foregroundStyle(value == nil ? Ink.text3 : Ink.text)
-      Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
-    }.padding(.vertical, 10)
+        Text(title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+        Text(detail).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(2)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 6) {
+        Text(Yuan.format(value, in: unit)).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+          .foregroundStyle(value == nil ? Ink.text3 : Ink.text)
+          .lineLimit(1).minimumScaleFactor(0.8)
+        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
+      }.layoutPriority(1)
+    }.padding(.vertical, 10).contentShape(Rectangle())
   }
 }
 
@@ -403,38 +477,52 @@ struct AssetRow: View {
   var unit: MoneyUnit = .cny
   var wallets = 0
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 10) {
       // Letters read well as a badge (BTC, NVDA); numeric codes (01810) do not, so use the name.
       let symbol = asset.text("symbol")
       Text(symbol.contains { $0.isLetter } ? String(symbol.prefix(4)) : String(asset.title.prefix(2)))
         .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(Ink.text)
+        .lineLimit(1).minimumScaleFactor(0.75)
         .frame(width: 38, height: 38).background(Ink.raised, in: Circle())
       VStack(alignment: .leading, spacing: 2) {
         Text(asset.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-        HStack(spacing: 6) {
-          Text(Yuan.quantity(total?.quantity) + " " + asset.text("symbol") + (wallets > 1 ? " · \(wallets) 个钱包" : ""))
-          if let change = quote?.changePercent {
-            Text((change >= 0 ? "+" : "") + String(format: "%.2f%%", change))
-              .foregroundStyle(change >= 0 ? Ink.live : Ink.danger)
-          }
-        }.font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+        Text(Yuan.quantity(total?.quantity) + (symbol.isEmpty ? "" : " " + symbol) + (wallets > 1 ? " · \(wallets) 个钱包" : ""))
+          .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+          .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         if let cost, cost.hasCost {
           HStack(spacing: 6) {
             if let avg = cost.averageCost {
               Text("均价 " + CostMoney.format(avg, currency: cost.currency, unitPrice: true))
+                .lineLimit(1).minimumScaleFactor(0.8)
             }
             if cost.status == .unreconciled {
-              Text("待核对").foregroundStyle(Ink.amber)
+              Text("待核对").foregroundStyle(Ink.amber).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
           }.font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
         }
-      }
-      Spacer()
-      Text(Yuan.format(total?.value, in: unit)).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
-        .foregroundStyle(total?.value == nil ? Ink.text3 : Ink.text)
-      Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
-    }.padding(.vertical, 9)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 6) {
+        VStack(alignment: .trailing, spacing: 2) {
+          Text(Yuan.format(total?.value, in: unit))
+            .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+            .foregroundStyle(total?.value == nil ? Ink.text3 : Ink.text)
+            .lineLimit(1).minimumScaleFactor(0.8)
+          if quote?.changePercent != nil {
+            let pct = CostMoney.formatChangePct(quote?.changePercent)
+            Text(pct.text)
+              .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+              .foregroundStyle(pct.color)
+              .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+          }
+        }
+        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
+      }.layoutPriority(1)
+    }.padding(.vertical, 9).contentShape(Rectangle())
   }
+}
+
+enum AssetChartMode: String, Hashable {
+  case fiat, quantity
 }
 
 /// One asset: its total, live price, and which wallets hold how much.
@@ -442,6 +530,7 @@ struct AssetScreen: View {
   @Environment(Studio.self) private var studio
   let assetId: String
   @State private var range = 90
+  @State private var chartMode: AssetChartMode = .fiat
   @State private var sheet: TreasurySheet?
   var body: some View {
     let asset = studio.record(assetId, in: "asset")
@@ -461,32 +550,67 @@ struct AssetScreen: View {
     let wallets = studio.all("wallet")
     let holders = (total?.byWallet ?? [:]).filter { $0.value != 0 }.sorted { $0.value > $1.value }
     let others = wallets.filter { isAccount($0) && (total?.byWallet[$0.id] ?? 0) == 0 }
+    let symbol = asset.map { $0.text("symbol").isEmpty ? $0.title : $0.text("symbol") } ?? ""
+    let kind = asset?.text("kind") ?? ""
+    let quantityModeLabel: String? = kind == "crypto" ? "币本位" : kind == "stock" ? "股数" : nil
+    let priceText: String = {
+      if let q = quote {
+        return CostMoney.formatRawAmount(q.price, currency: q.currency, unitPrice: true, empty: "未知")
+      }
+      if let p = total?.price {
+        return CostMoney.format(p, currency: "CNY", unitPrice: true, empty: "未知")
+      }
+      return "未知"
+    }()
+    let changeDisplay = CostMoney.formatChangePct(quote?.changePercent)
+
     List {
       Section {
         ValueHero(
           title: asset?.title ?? "标的", report: scoped, range: $range,
           note: asset.flatMap { studio.quoteStatus($0.text("quoteId")) } ?? "账本估值",
-          unit: asset.map { studio.unit(of: $0) } ?? .cny)
+          unit: asset.map { studio.unit(of: $0) } ?? .cny,
+          chartMode: quantityModeLabel != nil ? $chartMode : nil,
+          quantityModeLabel: quantityModeLabel,
+          assetSymbol: symbol,
+          currentQuantity: total?.quantity,
+          quantityPoints: scoped.quantityHistory[assetId])
           .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
       Section {
-        StatRow(items: [
-          ("总数量", Yuan.quantity(total?.quantity)),
-          ("现价", quote.map { MoneyUnit(currency: $0.currency, rate: 1).sign + trimmed($0.price) } ?? total?.price.map { "¥" + trimmed("\($0)") } ?? "未知"),
-          ("涨跌", quote?.changePercent.map { ($0 >= 0 ? "+" : "") + String(format: "%.2f%%", $0) } ?? "—"),
-        ]).cardRow()
-      }
-      if let asset, asset.text("kind") != "fiat", let cost {
-        let showCostOrEarn = !TreasuryCostRules.isStablecoin(asset) || entries.contains {
-          AssetCostCard.isStablecoinYieldEntry($0, assetId: asset.id)
-        }
-        if showCostOrEarn {
-          Section {
-            AssetCostCard(asset: asset, cost: cost, entries: entries, quote: quote) {
-              sheet = .costBasis(assetId: asset.id)
-            }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        VStack(alignment: .leading, spacing: 12) {
+          VStack(alignment: .leading, spacing: 3) {
+            Text("总数量").font(Ink.micro).foregroundStyle(Ink.text3)
+            Text(Yuan.quantity(total?.quantity) + (symbol.isEmpty ? "" : " " + symbol))
+              .font(.system(size: 20, weight: .semibold, design: .rounded))
+              .monospacedDigit().foregroundStyle(Ink.text)
+              .lineLimit(1).minimumScaleFactor(0.7)
           }
+          Hairline()
+          HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+              Text("现价").font(Ink.micro).foregroundStyle(Ink.text3)
+              Text(priceText)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .monospacedDigit().foregroundStyle(Ink.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("涨跌").font(Ink.micro).foregroundStyle(Ink.text3)
+              Text(changeDisplay.text)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .monospacedDigit().foregroundStyle(changeDisplay.color)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+          }
+        }.cardRow()
+      }
+      if let asset, !TreasuryCostRules.skipsCostTracking(asset), let cost {
+        Section {
+          AssetCostCard(asset: asset, cost: cost, quote: quote) {
+            sheet = .costBasis(assetId: asset.id)
+          }
+          .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
         }
       }
       Section {
@@ -501,12 +625,12 @@ struct AssetScreen: View {
                 Spacer()
                 Text(Yuan.format(total?.price.map { quantity * $0 }, in: asset.map { studio.unit(of: $0) } ?? .cny))
                   .font(.system(size: 15, weight: .semibold, design: .rounded))
-                  .monospacedDigit().foregroundStyle(Ink.text)
+                  .monospacedDigit().foregroundStyle(Ink.text).layoutPriority(1)
               }
               if let part { Meter(value: part, height: 3) }
-              Text(Yuan.quantity(quantity) + " " + (asset?.text("symbol") ?? "") + (part.map { String(format: " · %.1f%%", $0 * 100) } ?? ""))
+              Text(Yuan.quantity(quantity) + (symbol.isEmpty ? "" : " " + symbol) + (part.map { String(format: " · %.1f%%", $0 * 100) } ?? ""))
                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-            }
+            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
           }.buttonStyle(.plain).cardRow()
         }
         if !others.isEmpty || holders.isEmpty {
@@ -515,20 +639,36 @@ struct AssetScreen: View {
             Button("新的交易所 / 钱包…", systemImage: "plus") { sheet = .account(nil) }
           } label: {
             Label("在钱包中添加", systemImage: "plus").font(Ink.meta).foregroundStyle(Ink.text2)
+              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
           }.cardRow()
         }
       } header: {
         Text("来自哪些钱包").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2).textCase(nil)
       }
-      FlowSection(
-        entries: entries,
-        changes: scoped.entryChanges,
-        unit: { _ in asset?.text("symbol") ?? "" },
-        costCurrency: { _ in asset.map(CostMoney.currency(of:)) ?? "USD" },
-        isStablecoin: { _ in asset.map(TreasuryCostRules.isStablecoin) ?? false },
-        label: { entry in wallets.first { $0.id == entry.text("walletId") }?.title ?? "钱包" }
-      ) {
-        sheet = .holding(walletId: $0.text("walletId"), assetId: assetId, entry: $0)
+      if let asset, asset.text("kind") != "fiat", let cost {
+        AssetFlowAndEarnSection(
+          asset: asset,
+          cost: cost,
+          entries: entries,
+          changes: scoped.entryChanges,
+          assetPriceCny: total?.price,
+          quote: quote,
+          wallets: wallets
+        ) {
+          sheet = .holding(walletId: $0.text("walletId"), assetId: assetId, entry: $0)
+        }
+      } else {
+        FlowSection(
+          entries: entries,
+          changes: scoped.entryChanges,
+          unit: { _ in symbol },
+          costCurrency: { _ in asset.map(CostMoney.currency(of:)) ?? "USD" },
+          isStablecoin: { _ in asset.map(TreasuryCostRules.isStablecoin) ?? false },
+          fallbackPriceCny: { _ in total?.price },
+          label: { entry in wallets.first { $0.id == entry.text("walletId") }?.title ?? "钱包" }
+        ) {
+          sheet = .holding(walletId: $0.text("walletId"), assetId: assetId, entry: $0)
+        }
       }
     }
     .studioList()
@@ -541,13 +681,6 @@ struct AssetScreen: View {
       }.accessibilityLabel("编辑标的")
     }
     .sheet(item: $sheet) { $0.view }
-  }
-  func trimmed(_ value: String) -> String {
-    guard let d = Decimal(string: value) else { return value }
-    let f = NumberFormatter()
-    f.numberStyle = .decimal
-    f.maximumFractionDigits = d < 1 ? 6 : 2
-    return f.string(from: NSDecimalNumber(decimal: d)) ?? value
   }
 }
 
@@ -578,6 +711,7 @@ struct AccountScreen: View {
         }
         Button { sheet = .holding(walletId: walletId, assetId: nil) } label: {
           Label("设定一个标的的数量", systemImage: "plus").font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).cardRow()
       } header: {
         Text("持仓 · 点一项可调整").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2).textCase(nil)
@@ -588,6 +722,7 @@ struct AccountScreen: View {
         unit: { studio.record($0.text("assetId"), in: "asset")?.text("symbol") ?? "" },
         costCurrency: { studio.record($0.text("assetId"), in: "asset").map(CostMoney.currency(of:)) ?? "USD" },
         isStablecoin: { studio.record($0.text("assetId"), in: "asset").map(TreasuryCostRules.isStablecoin) ?? false },
+        fallbackPriceCny: { scoped.assets[$0.text("assetId")]?.price },
         label: { studio.record($0.text("assetId"), in: "asset")?.title ?? "标的" }
       ) {
         let asset = $0.text("assetId")
@@ -607,25 +742,65 @@ struct AccountScreen: View {
   }
 }
 
+/// Presentation helper matching Web's micro-sync filter (< ¥1 CNY automated holding `set` snapshots).
+private func isMicroSyncFlowEntry(
+  _ entry: Record,
+  change: TreasuryEntryChange?,
+  fallbackPriceCny: Decimal?
+) -> Bool {
+  guard entry.text("mode") == "set", !entry.text("assetId").isEmpty else { return false }
+  guard let change, let prev = change.previous, prev != 0, change.after != 0, let delta = change.delta else {
+    return false
+  }
+  let reason = entry.text("reason").trimmingCharacters(in: .whitespacesAndNewlines)
+  guard reason.isEmpty || reason == "自动同步" else { return false }
+  let price = CostMoney.parseUnsigned(entry.text("unitPrice")) ?? fallbackPriceCny
+  guard let price, price > 0 else { return false }
+  let absDelta = delta < 0 ? -delta : delta
+  return absDelta * price < 1
+}
+
+private func formatFlowStamp(_ iso: String) -> String {
+  guard let date = Clock.parse(iso) else { return "" }
+  let cal = CalendarDays.calendar
+  let curYear = cal.component(.year, from: Date())
+  let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+  let y = comps.year ?? curYear
+  let m = comps.month ?? 1
+  let d = comps.day ?? 1
+  let datePart = y != curYear
+    ? String(format: "%04d/%02d/%02d", y, m, d)
+    : String(format: "%02d/%02d", m, d)
+  return String(format: "%@ %02d:%02d", datePart, comps.hour ?? 0, comps.minute ?? 0)
+}
+
 struct FlowSection: View {
   @Environment(Studio.self) private var studio
   @State private var flowLimit = 100
+  @State private var showMicroSync = false
   let entries: [Record]
   let changes: [String: TreasuryEntryChange]
   let unit: (Record) -> String
   var costCurrency: (Record) -> String = { _ in "USD" }
   var isStablecoin: (Record) -> Bool = { _ in false }
+  var fallbackPriceCny: (Record) -> Decimal? = { _ in nil }
   let label: (Record) -> String
   let open: (Record) -> Void
   var body: some View {
-    let visible = entries.filter { !TreasuryCostRules.isCostOnlyEntry($0) && $0.text("costSourceId").isEmpty }
+    let rawVisible = entries.filter { !TreasuryCostRules.isCostOnlyEntry($0) && $0.text("costSourceId").isEmpty }
+    let foldedCount = rawVisible.filter {
+      isMicroSyncFlowEntry($0, change: changes[$0.id], fallbackPriceCny: fallbackPriceCny($0))
+    }.count
+    let visible = showMicroSync ? rawVisible : rawVisible.filter {
+      !isMicroSyncFlowEntry($0, change: changes[$0.id], fallbackPriceCny: fallbackPriceCny($0))
+    }
     let ordered = visible.sorted { ($0.text("at"), $0.id) > ($1.text("at"), $1.id) }
     Section {
       ForEach(ordered.prefix(flowLimit)) { entry in
         let set = entry.text("mode") == "set"
         let negative = entry.text("quantity").hasPrefix("-")
         let change = changes[entry.id]
-        let timeText = Clock.parse(entry.text("at"))?.formatted(.dateTime.year().month().day().hour().minute()) ?? ""
+        let timeText = formatFlowStamp(entry.text("at"))
         let u = unit(entry)
         let unitSuffix = u.isEmpty ? "" : " " + u
         let costSuffix: String = {
@@ -643,41 +818,59 @@ struct FlowSection: View {
         }()
         let amountDisplay: (text: String, color: Color, sub: String) = {
           if set, let change, let delta = change.delta {
-            let afterText = Yuan.plain(change.after)
+            let afterText = Yuan.quantity(change.after)
             if delta > 0 {
-              return ("+" + Yuan.plain(delta), Ink.live, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
+              return ("+" + Yuan.quantity(delta), Ink.live, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
             } else if delta < 0 {
-              return (Yuan.plain(delta), Ink.danger, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
+              return ("−" + Yuan.quantity(-delta), Ink.danger, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
             } else {
               return ("0", Ink.text3, "\(timeText) · 余额未变（\(afterText)\(unitSuffix)）")
             }
           }
           if set {
-            return ("= " + entry.text("quantity"), Ink.text, "\(timeText) · 初始设定")
+            let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.quantity($0) } ?? entry.text("quantity")
+            return ("= " + formatted, Ink.text, "\(timeText) · 初始设定")
           }
-          return ((negative ? "" : "+") + entry.text("quantity"), negative ? Ink.danger : Ink.live, timeText + costSuffix)
+          let absQty = CostMoney.parseDecimal(entry.text("quantity")).map { abs($0) }
+          let qtyText = absQty.map { Yuan.quantity($0) } ?? (negative ? String(entry.text("quantity").dropFirst()) : entry.text("quantity"))
+          return ((negative ? "−" : "+") + qtyText, negative ? Ink.danger : Ink.live, timeText + costSuffix)
         }()
-        HStack {
-          VStack(alignment: .leading, spacing: 3) {
-            Text(label(entry) + (entry.text("reason").isEmpty ? "" : " · " + entry.text("reason"))).font(Ink.row)
-              .foregroundStyle(Ink.text).lineLimit(1)
-            Text(amountDisplay.sub)
-              .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label(entry) + (entry.text("reason").isEmpty ? "" : " · " + entry.text("reason")))
+              .font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(amountDisplay.text)
+              .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+              .foregroundStyle(amountDisplay.color)
+              .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
           }
-          Spacer()
-          Text(amountDisplay.text)
-            .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
-            .foregroundStyle(amountDisplay.color)
-        }.contentShape(Rectangle()).onTapGesture { open(entry) }.cardRow()
+          Text(amountDisplay.sub)
+            .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+            .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).onTapGesture { open(entry) }.cardRow()
           .swipeActions {
             Button(entry.text("transferPeerId").isEmpty ? "删除" : "撤销关联的两笔流水", systemImage: "trash", role: .destructive) { Task { await studio.remove(entry) } }
           }
       }
       if ordered.count > flowLimit {
-        Button("查看更多流水") { flowLimit += 100 }
-          .font(Ink.meta).foregroundStyle(Ink.text2).cardRow()
+        Button { flowLimit += 100 } label: {
+          Text("查看更多流水").font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).cardRow()
       }
-      if visible.isEmpty { Text("还没有记录").font(Ink.meta).foregroundStyle(Ink.text3).cardRow() }
+      if foldedCount > 0 {
+        Button {
+          withAnimation(.snappy) { showMicroSync.toggle() }
+        } label: {
+          Text(showMicroSync ? "收起微额自动同步快照（< ¥1）" : "已折叠 \(foldedCount) 条微额自动同步快照（< ¥1）· 点击查看")
+            .font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).cardRow()
+      }
+      if visible.isEmpty && foldedCount == 0 {
+        Text("还没有记录").font(Ink.meta).foregroundStyle(Ink.text3).cardRow()
+      }
     } header: {
       Text("流水").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2).textCase(nil)
     }
@@ -789,7 +982,7 @@ struct HoldingSheet: View {
           TextField(mode == "set" ? "现在持有多少" : "+ 买入，- 卖出", text: $quantity)
             .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
             .keyboardType(.numbersAndPunctuation).focused($focused)
-          if let current { Text("当前 " + Yuan.quantity(current)).font(.system(size: 12)).foregroundStyle(Ink.text3) }
+          if let current { Text("当前 " + Yuan.quantity(current)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3) }
           TextField("说明（可选）", text: $reason)
           DatePicker("发生时间", selection: Binding(
             get: { at },
@@ -799,7 +992,7 @@ struct HoldingSheet: View {
         if showBuyCost {
           Section {
             TextField("买入均价（\(currency)，可选）", text: $buyPrice)
-              .keyboardType(.decimalPad)
+              .keyboardType(.decimalPad).monospacedDigit()
             if let totalStr = buyTotalStr, let totalDec = CostMoney.parseUnsigned(totalStr) {
               Text("折算本次投入：" + CostMoney.format(totalDec, currency: currency))
                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
@@ -822,7 +1015,7 @@ struct HoldingSheet: View {
           Section {
             Toggle("按卖出扣减成本", isOn: $recordSell)
             if recordSell {
-              TextField("扣费后实收（\(currency)，可选）", text: $sellAmount).keyboardType(.decimalPad)
+              TextField("扣费后实收（\(currency)，可选）", text: $sellAmount).keyboardType(.decimalPad).monospacedDigit()
             }
           } footer: {
             Text("开启后按原均价同比例扣减成本；如仅钱包间划转请保持关闭。")
@@ -830,6 +1023,7 @@ struct HoldingSheet: View {
         }
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle(entry == nil ? "持仓" : "纠正持仓").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -949,7 +1143,9 @@ struct AssetSearchSheet: View {
           HStack {
             TextField(kind == "stock" ? "英伟达、NVDA、CRCL、小米、00700" : "Bitcoin、ETH、SOL", text: $query)
               .textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit(search)
-            Button(busy ? "…" : "搜索", action: search).disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button(busy ? "…" : "搜索", action: search)
+              .buttonStyle(.borderless)
+              .disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty)
           }.listRowBackground(Ink.raised)
           if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.amber).listRowBackground(Color.clear) }
         }
@@ -999,6 +1195,7 @@ struct AssetSearchSheet: View {
         }
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle("添加标的").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
       .onChange(of: kind) { results = nil }
@@ -1025,6 +1222,11 @@ struct ValueHero: View {
   @Binding var range: Int
   var note: String? = nil
   var unit: MoneyUnit = .cny
+  var chartMode: Binding<AssetChartMode>? = nil
+  var quantityModeLabel: String? = nil
+  var assetSymbol: String? = nil
+  var currentQuantity: Decimal? = nil
+  var quantityPoints: [TreasuryQuantityPoint]? = nil
   private struct DisplayPoint: Identifiable {
     let id: String
     let at: Date
@@ -1033,6 +1235,8 @@ struct ValueHero: View {
   }
   var body: some View {
     let from = range == 0 ? nil : Date().addingTimeInterval(-Double(range) * 86400)
+    let isQuantityMode = quantityModeLabel != nil && chartMode?.wrappedValue == .quantity
+    let symbol = assetSymbol ?? ""
     let rate = 1.0 // 历史点按当时人民币价格显示
     let sampled = TreasuryRules.trend(report.points, from: from)
     var segment = 0
@@ -1042,38 +1246,140 @@ struct ValueHero: View {
     }
     let change: Double? = sampled.count > 1 && sampled.first?.unknownWallets == 0 && sampled.last?.unknownWallets == 0
       ? (sampled.last!.amount - sampled.first!.amount) / rate : nil
-    Card {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(title + (unit.isYuan ? " · 折合人民币" : " · 以\(unit.currency)计价") + (note.map { " · " + $0 } ?? ""))
-          .font(Ink.meta).foregroundStyle(Ink.text3)
-        Text((report.unknownWallets > 0 && report.total != nil ? "已估 " : "") + Yuan.format(report.total, in: unit)).font(Ink.figure).monospacedDigit().foregroundStyle(Ink.text)
-          .lineLimit(1).minimumScaleFactor(0.5)
-        if !unit.isYuan && report.total != nil {
-          Text("≈ " + Yuan.format(report.total)).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3)
-        }
-        HStack(spacing: 6) {
-          if let change {
-            Text((change >= 0 ? "+" : "−") + Yuan.format(Decimal(abs(change))))
-              .foregroundStyle(change >= 0 ? Ink.live : Ink.danger)
-            Text(range == 0 ? "全部时间" : "近 \(range) 天").foregroundStyle(Ink.text3)
-          }
-          if report.unknownWallets > 0 {
-            Text("· \(report.unknownWallets) 项估值未知").foregroundStyle(Ink.text3)
-          }
-        }.font(.system(size: 13, weight: .medium)).monospacedDigit()
+    let rawQuantityPoints = quantityPoints ?? []
+    let sampledQtyPoints: [TreasuryPoint] = {
+      guard !rawQuantityPoints.isEmpty else { return [] }
+      let mapped = rawQuantityPoints.map {
+        TreasuryPoint(id: $0.id, at: $0.at, amount: NSDecimalNumber(decimal: $0.quantity).doubleValue, unknownWallets: 0)
       }
-      if points.count > 1 {
-        Chart(points) { p in
-          LineMark(x: .value("时间", p.at), y: .value("估值", p.amount), series: .value("区间", p.segment))
-            .foregroundStyle(Ink.text).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.stepEnd)
-          if p.id == points.last?.id {
-            PointMark(x: .value("时间", p.at), y: .value("估值", p.amount)).foregroundStyle(Ink.text).symbolSize(36)
+      return TreasuryRules.trend(mapped, from: from)
+    }()
+    let qtyChange: Decimal? = {
+      guard rawQuantityPoints.count > 1, let lastQty = rawQuantityPoints.last?.quantity else { return nil }
+      if let from {
+        let opening = rawQuantityPoints.last(where: { $0.at <= from }) ?? rawQuantityPoints.first(where: { $0.at >= from })
+        guard let opening, sampledQtyPoints.count > 1 else { return nil }
+        return lastQty - opening.quantity
+      }
+      guard let firstQty = rawQuantityPoints.first?.quantity else { return nil }
+      return lastQty - firstQty
+    }()
+    let rangeLabel = range == 0 ? "全部时间" : "近 \(range) 天"
+
+    Card {
+      if let chartMode, let modeLabel = quantityModeLabel {
+        Picker("视图口径", selection: chartMode) {
+          Text("法币").tag(AssetChartMode.fiat)
+          Text(modeLabel).tag(AssetChartMode.quantity)
+        }
+        .pickerStyle(.segmented)
+      }
+
+      if isQuantityMode {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("\(title) · \(quantityModeLabel ?? "币本位")" + (symbol.isEmpty ? "" : "（\(symbol)）"))
+            .font(Ink.meta).foregroundStyle(Ink.text3)
+          Text(Yuan.quantity(currentQuantity) + (symbol.isEmpty ? "" : " " + symbol))
+            .font(Ink.figure).monospacedDigit().foregroundStyle(Ink.text)
+            .lineLimit(1).minimumScaleFactor(0.5)
+          if let qtyChange {
+            let prefix = qtyChange > 0 ? "+" : (qtyChange < 0 ? "−" : "")
+            let color = qtyChange > 0 ? Ink.live : (qtyChange < 0 ? Ink.danger : Ink.text3)
+            (
+              Text(prefix + Yuan.quantity(qtyChange < 0 ? -qtyChange : qtyChange) + (symbol.isEmpty ? "" : " " + symbol))
+                .foregroundStyle(color)
+              + Text("  \(rangeLabel) · 纯数量变化").foregroundStyle(Ink.text3)
+            ).font(.system(size: 13, weight: .medium)).monospacedDigit()
+          } else {
+            Text("纯持仓数量（不含价格与汇率波动）")
+              .font(.system(size: 12.5)).foregroundStyle(Ink.text3)
           }
         }
-        .chartYScale(domain: .automatic(includesZero: false))
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { AxisValueLabel(format: .dateTime.month().day()).foregroundStyle(Ink.text3) } }
-        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
-        .frame(height: 150)
+        if sampledQtyPoints.count > 1 {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Text("\(title) · 数量历史").font(Ink.micro).foregroundStyle(Ink.text3)
+              Spacer()
+              if !symbol.isEmpty {
+                Text("单位：\(symbol)").font(Ink.micro).foregroundStyle(Ink.text3)
+              }
+            }
+            Chart(sampledQtyPoints) { p in
+              LineMark(x: .value("时间", p.at), y: .value("数量", p.amount))
+                .foregroundStyle(Ink.text).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.stepEnd)
+              if p.id == sampledQtyPoints.last?.id {
+                PointMark(x: .value("时间", p.at), y: .value("数量", p.amount))
+                  .foregroundStyle(Ink.text).symbolSize(36)
+              }
+            }
+            .chartYScale(domain: .automatic(includesZero: false))
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { AxisValueLabel(format: .dateTime.month().day()).foregroundStyle(Ink.text3) } }
+            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
+            .frame(height: 150)
+          }
+        } else {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("\(title) · 数量历史" + (symbol.isEmpty ? "" : "（\(symbol)）"))
+              .font(Ink.micro).foregroundStyle(Ink.text3)
+            Text("当前时间范围内暂无足够的历史数量点位。")
+              .font(.system(size: 12.5)).foregroundStyle(Ink.text3)
+              .padding(12)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(Ink.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          }
+        }
+      } else {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title + (unit.isYuan ? " · 折合人民币" : " · 以\(unit.currency)计价") + (note.map { " · " + $0 } ?? ""))
+            .font(Ink.meta).foregroundStyle(Ink.text3)
+          Text((report.unknownWallets > 0 && report.total != nil ? "已估 " : "") + Yuan.format(report.total, in: unit))
+            .font(Ink.figure).monospacedDigit().foregroundStyle(Ink.text)
+            .lineLimit(1).minimumScaleFactor(0.5)
+          if !unit.isYuan && report.total != nil {
+            Text("≈ " + Yuan.format(report.total) + " CNY").font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3)
+          }
+          if change != nil || report.unknownWallets > 0 {
+            let deltaBlock: Text = {
+              var out = Text("")
+              if let change {
+                var raw = Decimal(change)
+                var rounded = Decimal()
+                NSDecimalRound(&rounded, &raw, 2, .plain)
+                let prefix = rounded > 0 ? "+" : (rounded < 0 ? "−" : "")
+                let color = rounded > 0 ? Ink.live : (rounded < 0 ? Ink.danger : Ink.text3)
+                let mag = rounded < 0 ? -rounded : rounded
+                out = Text(prefix + Yuan.format(mag) + (unit.isYuan ? "" : " CNY")).foregroundStyle(color)
+                  + Text("  " + (unit.isYuan ? rangeLabel : "\(rangeLabel)（按历史人民币）")).foregroundStyle(Ink.text3)
+              }
+              if report.unknownWallets > 0 {
+                out = out + Text((change == nil ? "" : " · ") + "\(report.unknownWallets) 项估值未知").foregroundStyle(Ink.text3)
+              }
+              return out
+            }()
+            deltaBlock.font(.system(size: 13, weight: .medium)).monospacedDigit()
+          }
+        }
+        if points.count > 1 {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Text(unit.isYuan ? "历史估值曲线（CNY）" : "历史估值曲线（CNY · 按历史人民币价格）")
+                .font(Ink.micro).foregroundStyle(Ink.text3)
+              Spacer()
+              Text("单位：CNY").font(Ink.micro).foregroundStyle(Ink.text3)
+            }
+            Chart(points) { p in
+              LineMark(x: .value("时间", p.at), y: .value("估值", p.amount), series: .value("区间", p.segment))
+                .foregroundStyle(Ink.text).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.stepEnd)
+              if p.id == points.last?.id {
+                PointMark(x: .value("时间", p.at), y: .value("估值", p.amount)).foregroundStyle(Ink.text).symbolSize(36)
+              }
+            }
+            .chartYScale(domain: .automatic(includesZero: false))
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { AxisValueLabel(format: .dateTime.month().day()).foregroundStyle(Ink.text3) } }
+            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
+            .frame(height: 150)
+          }
+        }
       }
       HStack(spacing: 6) {
         ForEach([(30, "30天"), (90, "90天"), (365, "一年"), (0, "全部")], id: \.0) { option in
@@ -1096,6 +1402,9 @@ struct WalletScreen: View {
     let entries = studio.all("walletEntry").filter { $0.text("walletId") == walletId }
     let visibleEntries = entries.filter { !TreasuryCostRules.isCostOnlyEntry($0) && $0.text("costSourceId").isEmpty }
     let report = TreasuryRules.report(wallets: wallet.map { [$0] } ?? [], entries: entries, now: Date())
+    let walletCurrency = wallet.map { $0.text("currency").isEmpty ? "CNY" : $0.text("currency") } ?? "CNY"
+    let unitPriceText = wallet.map { CostMoney.formatRawAmount($0.text("unitPrice"), currency: walletCurrency, unitPrice: true) } ?? "—"
+    let exchangeRateText = wallet.map { CostMoney.formatRate($0.text("exchangeRate")) } ?? "—"
     List {
       Section {
         ValueHero(title: wallet?.title ?? "", report: report, range: $range)
@@ -1104,8 +1413,8 @@ struct WalletScreen: View {
       Section {
         StatRow(items: [
           ("数量", Yuan.quantity(report.balances[walletId]?.quantity)),
-          ("单价", wallet?.text("unitPrice", "—").ifEmpty("—") ?? "—"),
-          ("汇率", wallet?.text("exchangeRate", "—").ifEmpty("—") ?? "—"),
+          ("单价", unitPriceText),
+          ("汇率", exchangeRateText),
         ]).cardRow()
       }
       Section {
@@ -1114,12 +1423,12 @@ struct WalletScreen: View {
           let negative = entry.text("quantity").hasPrefix("-")
           let change = report.entryChanges[entry.id]
           let reason = entry.text("reason")
-          let timeText = Clock.parse(entry.text("at"))?.formatted(.dateTime.year().month().day().hour().minute()) ?? ""
+          let timeText = formatFlowStamp(entry.text("at"))
           let rowInfo: (title: String, sub: String, figure: String, color: Color) = {
             if set, let change, let delta = change.delta {
-              let afterText = Yuan.plain(change.after)
+              let afterText = Yuan.quantity(change.after)
               if delta > 0 {
-                let dText = Yuan.plain(delta)
+                let dText = Yuan.quantity(delta)
                 return (
                   reason.isEmpty ? "增加 \(dText) 元" : reason,
                   "\(timeText) · 余额 \(afterText) 元",
@@ -1127,12 +1436,11 @@ struct WalletScreen: View {
                   Ink.live
                 )
               } else if delta < 0 {
-                let dText = Yuan.plain(delta)
-                let absText = Yuan.plain(-delta)
+                let absText = Yuan.quantity(-delta)
                 return (
                   reason.isEmpty ? "减少 \(absText) 元" : reason,
                   "\(timeText) · 余额 \(afterText) 元",
-                  dText,
+                  "−" + absText,
                   Ink.danger
                 )
               } else {
@@ -1145,33 +1453,37 @@ struct WalletScreen: View {
               }
             }
             if set {
+              let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.quantity($0) } ?? entry.text("quantity")
               return (
-                reason.isEmpty ? "初始设为 \(entry.text("quantity")) 元" : reason,
+                reason.isEmpty ? "初始设为 \(formatted) 元" : reason,
                 timeText,
-                "= " + entry.text("quantity"),
+                "= " + formatted,
                 Ink.text
               )
             }
             let raw = entry.text("quantity")
-            let absRaw = raw.hasPrefix("-") ? String(raw.dropFirst()) : raw
+            let absQty = CostMoney.parseDecimal(raw).map { abs($0) }
+            let absText = absQty.map { Yuan.quantity($0) } ?? (raw.hasPrefix("-") ? String(raw.dropFirst()) : raw)
             return (
-              reason.isEmpty ? (negative ? "减少 \(absRaw) 元" : "增加 \(absRaw) 元") : reason,
+              reason.isEmpty ? (negative ? "减少 \(absText) 元" : "增加 \(absText) 元") : reason,
               timeText,
-              (negative ? "" : "+") + raw,
+              (negative ? "−" : "+") + absText,
               negative ? Ink.danger : Ink.live
             )
           }()
-          HStack {
-            VStack(alignment: .leading, spacing: 3) {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
               Text(rowInfo.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-              Text(rowInfo.sub)
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(1)
+              Spacer(minLength: 8)
+              Text(rowInfo.figure)
+                .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(rowInfo.color)
+                .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
             }
-            Spacer()
-            Text(rowInfo.figure)
-              .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
-              .foregroundStyle(rowInfo.color)
-          }.contentShape(Rectangle()).onTapGesture { correcting = entry }.cardRow()
+            Text(rowInfo.sub)
+              .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+              .fixedSize(horizontal: false, vertical: true)
+          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).onTapGesture { correcting = entry }.cardRow()
             .swipeActions {
               Button("删除", systemImage: "trash", role: .destructive) { Task { await studio.remove(entry) } }
             }
@@ -1226,27 +1538,30 @@ struct EntrySheet: View {
   }
   var body: some View {
     NavigationStack {
-      VStack(alignment: .leading, spacing: 18) {
-        Picker("方式", selection: $mode) {
-          Text("增加 / 减少").tag("delta")
-          Text("设为余额").tag("set")
-        }.pickerStyle(.segmented)
-        TextField(mode == "set" ? "现在的余额" : "+ 增加，- 减少", text: $quantity)
-          .font(.system(size: 44, weight: .semibold, design: .rounded)).monospacedDigit()
-          .keyboardType(.numbersAndPunctuation).focused($focusedField, equals: .quantity)
-          .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-          .background(Color.clear.contentShape(Rectangle()).onTapGesture { focusedField = .quantity })
-        TextField("说明（可选）", text: $reason)
-          .focused($focusedField, equals: .reason)
-          .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-          .padding(14)
-          .studioInputBox(cornerRadius: 14, fill: Ink.raised) { focusedField = .reason }
-        DatePicker("发生时间", selection: Binding(
-          get: { at },
-          set: { newDate in at = newDate; atTouched = true }
-        ))
-        Spacer()
-      }.padding(20).background(Ink.card)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          Picker("方式", selection: $mode) {
+            Text("增加 / 减少").tag("delta")
+            Text("设为余额").tag("set")
+          }.pickerStyle(.segmented)
+          TextField(mode == "set" ? "现在的余额" : "+ 增加，- 减少", text: $quantity)
+            .font(.system(size: 44, weight: .semibold, design: .rounded)).monospacedDigit()
+            .keyboardType(.numbersAndPunctuation).focused($focusedField, equals: .quantity)
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .background(Color.clear.contentShape(Rectangle()).onTapGesture { focusedField = .quantity })
+          TextField("说明（可选）", text: $reason)
+            .focused($focusedField, equals: .reason)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(14)
+            .studioInputBox(cornerRadius: 14, fill: Ink.raised) { focusedField = .reason }
+          DatePicker("发生时间", selection: Binding(
+            get: { at },
+            set: { newDate in at = newDate; atTouched = true }
+          ))
+        }.padding(20)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .background(Ink.card)
         .environment(\.locale, Locale(identifier: "zh_CN"))
         .navigationTitle(entry == nil ? "记录变化" : "纠正").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1268,7 +1583,7 @@ struct EntrySheet: View {
             }.fontWeight(.semibold).disabled(!valid)
           }
         }
-    }.studioSheet().presentationDetents([.medium])
+    }.studioSheet().presentationDetents([.medium, .large])
       .onAppear {
         guard !initialized else { return }
         initialized = true
@@ -1289,15 +1604,12 @@ struct EntrySheet: View {
   }
 }
 
-/// Original-currency cost summary, average-cost curve, and read-only cost history for one asset.
+/// Original-currency cost summary and average-cost curve for one asset.
 struct AssetCostCard: View {
   let asset: Record
   let cost: TreasuryCost
-  let entries: [Record]
   let quote: Quote?
   let onCalibrate: () -> Void
-  @State private var showAllHistory = false
-  @State private var showAllYieldDays = false
   @State private var showGuide = false
 
   private struct CurvePoint: Identifiable {
@@ -1305,44 +1617,6 @@ struct AssetCostCard: View {
     let at: Date
     let avg: Double
     let segment: Int
-  }
-
-  private struct HistoryItem: Identifiable {
-    let id: String
-    let at: Date?
-    let title: String
-    let subtitle: String
-    let amount: String
-    let badge: String?
-  }
-
-  private struct YieldDayItem: Identifiable {
-    let id: String
-    let date: Date
-    let count: Int
-    let quantity: Decimal
-  }
-
-  private struct YieldSummary {
-    let totalCount: Int
-    let totalQuantity: Decimal
-    let sinceDate: Date?
-    let presentValue: Decimal?
-    let days: [YieldDayItem]
-  }
-
-  private func formatDate(_ date: Date, includeTime: Bool) -> String {
-    let cal = CalendarDays.calendar
-    let curYear = cal.component(.year, from: Date())
-    let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-    let y = comps.year ?? curYear
-    let m = comps.month ?? 1
-    let d = comps.day ?? 1
-    let datePart = y != curYear
-      ? String(format: "%04d/%02d/%02d", y, m, d)
-      : String(format: "%02d/%02d", m, d)
-    if !includeTime { return datePart }
-    return String(format: "%@ %02d:%02d", datePart, comps.hour ?? 0, comps.minute ?? 0)
   }
 
   private var isZeroBasis: Bool {
@@ -1375,74 +1649,18 @@ struct AssetCostCard: View {
     return out
   }
 
-  private var tradeHistoryItems: [HistoryItem] {
+  private var basisSummaryText: String? {
+    guard cost.hasBasis,
+          let basisQty = CostMoney.parseUnsigned(asset.text("costBasisQuantity")),
+          let basisAmt = CostMoney.parseUnsigned(asset.text("costBasisAmount"))
+    else { return nil }
     let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
-    let acceptedIds = Set(cost.points.filter { $0.kind != .basis }.map(\.id))
-    var items: [HistoryItem] = []
-
-    let ordered = entries
-      .filter { !$0.deleted && acceptedIds.contains($0.id) && $0.text("costKind") != "yield" }
-      .sorted { ($0.text("at"), $0.id) > ($1.text("at"), $1.id) }
-
-    for entry in ordered {
-      guard let entryDate = Clock.parse(entry.text("at")) else { continue }
-      let kind = entry.text("costKind")
-      let pure = TreasuryCostRules.isCostOnlyEntry(entry)
-      guard let delta = CostMoney.parseDecimal(entry.text("quantity")) else { continue }
-      let q = CostMoney.parseUnsigned(entry.text("costQuantity")) ?? (pure ? 0 : abs(delta))
-      guard q > 0 else { continue }
-
-      if kind == "buy", pure || delta > 0, let amt = CostMoney.parseUnsigned(entry.text("costAmount")) {
-        let unitAvg = CostMoney.fixed(amt / q, scale: 12)
-        let reason = entry.text("reason")
-        items.append(HistoryItem(
-          id: entry.id,
-          at: entryDate,
-          title: reason.isEmpty ? (pure ? (entry.text("costSourceId").isEmpty ? "补记买入" : "自动定投买入") : "手动买入") : reason,
-          subtitle: "+\(Yuan.quantity(q)) \(symbol) · 单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
-          amount: CostMoney.format(amt, currency: cost.currency),
-          badge: entry.text("costSourceId").isEmpty ? nil : "自动"
-        ))
-      } else if kind == "sell", pure || delta < 0 {
-        let reason = entry.text("reason")
-        items.append(HistoryItem(
-          id: entry.id,
-          at: entryDate,
-          title: reason.isEmpty ? "手动卖出" : reason,
-          subtitle: "−\(Yuan.quantity(q)) \(symbol) · 按原均价扣减成本",
-          amount: CostMoney.parseUnsigned(entry.text("costAmount")).map { CostMoney.format($0, currency: cost.currency) } ?? "缺实收",
-          badge: entry.text("costSourceId").isEmpty ? nil : "自动"
-        ))
-      }
+    let when = formatFlowStamp(asset.text("costBasisAt"))
+    if basisQty == 0 {
+      return "空仓起算点：\(when) · 从 0 \(symbol) 起算（含该时刻及之后买入与收益）"
     }
-
-    if cost.hasBasis,
-       let basisQty = CostMoney.parseUnsigned(asset.text("costBasisQuantity")),
-       let basisAmt = CostMoney.parseUnsigned(asset.text("costBasisAmount")) {
-      let basisDate = Clock.parse(asset.text("costBasisAt"))
-      if basisQty == 0 {
-        items.append(HistoryItem(
-          id: "basis-\(asset.id)",
-          at: basisDate,
-          title: "空仓起算点",
-          subtitle: "从 0 \(symbol) 开始统计（含该时刻及之后买入与收益）",
-          amount: CostMoney.format(0, currency: cost.currency),
-          badge: "基线"
-        ))
-      } else {
-        let unitAvg = CostMoney.fixed(basisAmt / basisQty, scale: 12)
-        items.append(HistoryItem(
-          id: "basis-\(asset.id)",
-          at: basisDate,
-          title: "初始 / 校准成本基线",
-          subtitle: "\(Yuan.quantity(basisQty)) \(symbol) · 均价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
-          amount: CostMoney.format(basisAmt, currency: cost.currency),
-          badge: "基线"
-        ))
-      }
-    }
-
-    return items
+    let unitAvg = CostMoney.fixed(basisAmt / basisQty, scale: 12)
+    return "起算基线：\(when) · \(Yuan.quantity(basisQty)) \(symbol) · 均价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))"
   }
 
   static func isStablecoinYieldEntry(_ entry: Record, assetId: String) -> Bool {
@@ -1454,7 +1672,416 @@ struct AssetCostCard: View {
       Clock.parse(entry.text("at")) != nil
   }
 
-  private func earnYieldSummary(matchingQuote: Quote?) -> YieldSummary {
+  var body: some View {
+    let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
+    let statusInfo: (text: String, color: Color) = {
+      switch cost.status {
+      case .reconciled: return ("数量相符", Ink.live)
+      case .unreconciled: return ("待核对", Ink.amber)
+      case .none: return ("未设置", Ink.text3)
+      }
+    }()
+    let matchingQuote = quote?.currency == cost.currency ? quote : nil
+    let points = curvePoints
+
+    let waitingFirstBuy = isZeroBasis && cost.coveredQuantity == 0 && cost.points.count <= 1
+    let showCoveredPnl = cost.status == .unreconciled && !cost.oversold && cost.coveredQuantity > 0
+    let displayedPnl = showCoveredPnl ? cost.coveredUnrealizedPnl : cost.unrealizedPnl
+    let displayedReturnPct = showCoveredPnl ? cost.coveredUnrealizedReturnPct : cost.unrealizedReturnPct
+    let averageText = cost.averageCost.map { CostMoney.format($0, currency: cost.currency, unitPrice: true) }
+      ?? (waitingFirstBuy ? "待首笔买入" : "已清仓")
+    let liveQuoteText: String? = matchingQuote.flatMap { q in
+      let formatted = CostMoney.formatRawAmount(q.price, currency: q.currency, unitPrice: true, empty: "")
+      return formatted.isEmpty ? nil : "现价 " + formatted
+    }
+
+    Card {
+      HStack(spacing: 8) {
+        Image(systemName: "chart.xyaxis.line").font(.system(size: 14, weight: .medium))
+          .foregroundStyle(Ink.text2).frame(width: 18)
+        Text("成本与均价（\(cost.currency)）").font(Ink.title).foregroundStyle(Ink.text)
+        Spacer(minLength: 8)
+        Button { showGuide = true } label: {
+          Image(systemName: "questionmark.circle")
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(Ink.text2)
+            .frame(width: 36, height: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("自动化记均价说明")
+        Text(statusInfo.text)
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(statusInfo.color)
+          .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 8).padding(.vertical, 3)
+          .background(Ink.raised, in: Capsule())
+      }
+
+      if !cost.hasCost {
+        Text("按标的本币（\(cost.currency)）记录平均成本。设置起算基线后，仅统计起算点之后的定投买入与余币宝生息，不会混入历史旧账。")
+          .font(.system(size: 13)).foregroundStyle(Ink.text3)
+        Button(action: onCalibrate) {
+          Text("设置成本基线")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Ink.bg)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Ink.text, in: Capsule())
+        }.buttonStyle(.plain)
+      } else {
+        if cost.status == .unreconciled {
+          let alertText: String = {
+            if !cost.oversold && cost.unreconciledDelta == 0 {
+              return "持仓数量相符，交易所仍有未核对的交易或费用。请等下一次完整核对。"
+            }
+            if cost.oversold {
+              return "成本待核对：已记录卖出数量超过当前持仓，已暂停展示浮盈亏，请核对买卖记录后校准基线。"
+            }
+            let tail = showCoveredPnl
+              ? "下方浮盈亏按已覆盖持仓计算；若为漏记现货买卖或跨钱包变动，请补记或校准基线。"
+              : "请核对定投或转入记录后再校准基线，系统不会按零成本摊薄。"
+            return "成本待核对：已记录成本覆盖 \(CostMoney.plainFixed(cost.coveredQuantity)) \(symbol)，实际持仓 \(CostMoney.plainFixed(cost.actualQuantity)) \(symbol)（差 \(CostMoney.formatSignedQty(cost.unreconciledDelta)) \(symbol)）。\(tail)"
+          }()
+          Text(alertText)
+            .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text2)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Ink.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .lastTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("当前均价（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
+              Text(averageText)
+                .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            Spacer(minLength: 8)
+            if let liveQuoteText {
+              Text(liveQuoteText)
+                .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text3)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+          }
+          VStack(alignment: .leading, spacing: 4) {
+            Text("当前均价（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
+            Text(averageText)
+              .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
+              .lineLimit(1).minimumScaleFactor(0.65)
+            if let liveQuoteText {
+              Text(liveQuoteText)
+                .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text3)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            }
+          }
+        }
+
+        Hairline()
+        let costVal = CostMoney.format(cost.totalCost, currency: cost.currency)
+        let pnlLabel = showCoveredPnl ? "已覆盖浮盈亏" : "浮盈亏"
+        let pnlVal = CostMoney.format(displayedPnl, currency: cost.currency, signed: true)
+        let pnlColor = displayedPnl.map { $0 > 0 ? Ink.live : ($0 < 0 ? Ink.danger : Ink.text) } ?? Ink.text3
+        let pctLabel = showCoveredPnl ? "已覆盖收益率" : "收益率"
+        let pctVal = CostMoney.formatPct(displayedReturnPct)
+        let pctColor = displayedReturnPct.map { $0 > 0 ? Ink.live : ($0 < 0 ? Ink.danger : Ink.text) } ?? Ink.text3
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .top, spacing: 10) {
+            costMetric("剩余持仓成本", costVal, Ink.text, fixed: true)
+            costMetric(pnlLabel, pnlVal, pnlColor, fixed: true)
+            costMetric(pctLabel, pctVal, pctColor, fixed: true)
+          }
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+              costMetric("剩余持仓成本", costVal, Ink.text)
+              costMetric(pctLabel, pctVal, pctColor)
+            }
+            costMetric(pnlLabel, pnlVal, pnlColor)
+          }
+        }
+
+        if cost.realizedPnl != nil || cost.missingSalePrices > 0 {
+          Hairline()
+          VStack(alignment: .leading, spacing: 4) {
+            if let realized = cost.realizedPnl {
+              HStack {
+                Text("已实现盈亏").font(Ink.meta).foregroundStyle(Ink.text2)
+                Spacer()
+                Text(CostMoney.format(realized, currency: cost.currency, signed: true))
+                  .font(.system(size: 15, weight: .semibold, design: .rounded))
+                  .monospacedDigit()
+                  .foregroundStyle(realized > 0 ? Ink.live : (realized < 0 ? Ink.danger : Ink.text))
+              }
+            }
+            if cost.missingSalePrices > 0 {
+              Text("已实现盈亏仅统计有售价的卖出，缺少 \(cost.missingSalePrices) 笔售价。")
+                .font(.system(size: 12)).foregroundStyle(Ink.amber)
+            }
+          }
+        }
+
+        Hairline()
+        if points.count >= 2 {
+          let segmentCounts = Dictionary(grouping: points, by: \.segment).mapValues(\.count)
+          VStack(alignment: .leading, spacing: 6) {
+            Text("当前均价曲线（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
+            Chart(points) { p in
+              LineMark(x: .value("时间", p.at), y: .value("均价", p.avg), series: .value("区间", p.segment))
+                .foregroundStyle(Ink.text).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.linear)
+              if p.id == points.last?.id || (segmentCounts[p.segment] ?? 0) == 1 {
+                PointMark(x: .value("时间", p.at), y: .value("均价", p.avg)).foregroundStyle(Ink.text).symbolSize(34)
+              }
+            }
+            .chartYScale(domain: .automatic(includesZero: false))
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { AxisValueLabel(format: .dateTime.month().day()).foregroundStyle(Ink.text3) } }
+            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
+            .frame(height: 136)
+          }
+        } else {
+          Text(cost.averageCost.map { "已记录当前均价 \(CostMoney.format($0, currency: cost.currency, unitPrice: true))，下一笔买入、定投或生息后自动生成均价曲线。" } ?? (waitingFirstBuy ? "已设空仓起算点；首笔定投或买入入账后自动计算均价与曲线。" : "当前已清仓；下次买入或设置基线后重新开始记录均价曲线。"))
+            .font(.system(size: 12.5)).foregroundStyle(Ink.text3)
+        }
+
+        if let basisSummaryText {
+          Text(basisSummaryText)
+            .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Button(action: onCalibrate) {
+          Label(cost.hasBasis ? "校准成本基线" : "设置成本基线", systemImage: "slider.horizontal.3")
+            .font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.top, 2)
+      }
+    }
+    .sheet(isPresented: $showGuide) { CostAutomationGuideSheet() }
+  }
+
+  private func costMetric(_ label: String, _ value: String, _ color: Color, fixed: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(label).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.85)
+      if fixed {
+        Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
+          .monospacedDigit().foregroundStyle(color).fixedSize(horizontal: true, vertical: false)
+      } else {
+        Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
+          .monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// Unified trade / auto-DCA / manual flow / Simple Earn yield section for crypto and stock assets.
+private struct AssetFlowAndEarnSection: View {
+  enum FlowTab: String { case trades, earn }
+  enum TradeFilter: String, CaseIterable {
+    case all, dca, manual
+    var label: String {
+      switch self {
+      case .all: "全部"
+      case .dca: "仅定投"
+      case .manual: "仅手动"
+      }
+    }
+  }
+
+  private struct AutoTradeRow: Identifiable {
+    let id: String
+    let at: String
+    let walletId: String
+    let title: String
+    let badge: String
+    let isDca: Bool
+    let qtyLine: String
+    let priceLine: String
+    let amountText: String
+    let amountColor: Color
+  }
+
+  private enum UnifiedRow: Identifiable {
+    case auto(AutoTradeRow)
+    case manual(Record)
+    var id: String {
+      switch self {
+      case .auto(let r): "auto:\(r.id)"
+      case .manual(let e): "manual:\(e.id)"
+      }
+    }
+    var at: String {
+      switch self {
+      case .auto(let r): r.at
+      case .manual(let e): e.text("at")
+      }
+    }
+  }
+
+  private struct YieldDayItem: Identifiable {
+    let id: String
+    let date: Date
+    let count: Int
+    let quantity: Decimal
+  }
+
+  private struct YieldSummary {
+    let totalCount: Int
+    let totalQuantity: Decimal
+    let sinceDate: Date?
+    let presentValue: Decimal?
+    let days: [YieldDayItem]
+  }
+
+  @Environment(Studio.self) private var studio
+  let asset: Record
+  let cost: TreasuryCost
+  let entries: [Record]
+  let changes: [String: TreasuryEntryChange]
+  let assetPriceCny: Decimal?
+  let quote: Quote?
+  let wallets: [Record]
+  let onEdit: (Record) -> Void
+
+  @State private var tab: FlowTab = .trades
+  @State private var filter: TradeFilter = .all
+  @State private var showFoldedSync = false
+  @State private var flowLimit = 80
+  @State private var showAllYieldDays = false
+
+  private func walletName(_ id: String) -> String {
+    wallets.first { $0.id == id }?.title ?? "钱包"
+  }
+
+  private func formatDayOnly(_ date: Date) -> String {
+    let cal = CalendarDays.calendar
+    let curYear = cal.component(.year, from: Date())
+    let comps = cal.dateComponents([.year, .month, .day], from: date)
+    let y = comps.year ?? curYear
+    let m = comps.month ?? 1
+    let d = comps.day ?? 1
+    return y != curYear
+      ? String(format: "%04d/%02d/%02d", y, m, d)
+      : String(format: "%02d/%02d", m, d)
+  }
+
+  private func buildAutoTradeRows() -> [AutoTradeRow] {
+    guard !TreasuryCostRules.isStablecoin(asset) else { return [] }
+    let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
+    let acceptedIds = Set(cost.points.filter { $0.kind == .buy || $0.kind == .sell }.map(\.id))
+    guard !acceptedIds.isEmpty else { return [] }
+
+    return entries
+      .filter {
+        !$0.deleted && acceptedIds.contains($0.id) &&
+          !$0.text("costSourceId").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+          ($0.text("costKind") == "buy" || $0.text("costKind") == "sell")
+      }
+      .sorted { ($0.text("at"), $0.id) > ($1.text("at"), $1.id) }
+      .compactMap { entry in
+        let kind = entry.text("costKind")
+        let sourceId = entry.text("costSourceId").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSpot = sourceId.contains(":spot:")
+        let pure = TreasuryCostRules.isCostOnlyEntry(entry)
+        guard let delta = CostMoney.parseDecimal(entry.text("quantity")) else { return nil }
+        let q = CostMoney.parseUnsigned(entry.text("costQuantity")) ?? (pure ? 0 : abs(delta))
+        guard q > 0 else { return nil }
+        let reason = entry.text("reason").trimmingCharacters(in: .whitespacesAndNewlines)
+        let customReason = (!reason.isEmpty && reason != "自动同步") ? reason : nil
+
+        if kind == "buy", let amt = CostMoney.parseUnsigned(entry.text("costAmount")) {
+          let unitAvg = CostMoney.fixed(amt / q, scale: 12)
+          return AutoTradeRow(
+            id: entry.id,
+            at: entry.text("at"),
+            walletId: entry.text("walletId"),
+            title: customReason ?? (isSpot ? "现货买入" : "自动定投买入"),
+            badge: isSpot ? "自动现货" : "自动定投",
+            isDca: !isSpot,
+            qtyLine: "\(formatFlowStamp(entry.text("at"))) · \(walletName(entry.text("walletId"))) · +\(Yuan.quantity(q)) \(symbol)",
+            priceLine: "成交单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
+            amountText: CostMoney.format(amt, currency: cost.currency),
+            amountColor: Ink.live
+          )
+        } else if kind == "sell" {
+          let proceeds = CostMoney.parseUnsigned(entry.text("costAmount"))
+          let priceLine: String = {
+            if let proceeds {
+              let unitAvg = CostMoney.fixed(proceeds / q, scale: 12)
+              return "卖出单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))"
+            }
+            return "按原均价扣减成本"
+          }()
+          return AutoTradeRow(
+            id: entry.id,
+            at: entry.text("at"),
+            walletId: entry.text("walletId"),
+            title: customReason ?? (isSpot ? "现货卖出" : "自动卖出"),
+            badge: isSpot ? "自动现货" : "自动",
+            isDca: false,
+            qtyLine: "\(formatFlowStamp(entry.text("at"))) · \(walletName(entry.text("walletId"))) · −\(Yuan.quantity(q)) \(symbol)",
+            priceLine: priceLine,
+            amountText: proceeds.map { CostMoney.format($0, currency: cost.currency) } ?? "缺实收",
+            amountColor: Ink.danger
+          )
+        }
+        return nil
+      }
+  }
+
+  /// Match Web's `buildAutoSyncMatchedSetIds` presentation filter so synced balance ticks explaining
+  /// the same DCA/Earn window are folded instead of duplicating auto-DCA rows.
+  private func buildAutoSyncMatchedSetIds() -> Set<String> {
+    guard !TreasuryCostRules.isStablecoin(asset) else { return [] }
+    let acceptedAutoIds = Set(cost.points.filter { $0.kind == .buy || $0.kind == .yield }.map(\.id))
+    guard !acceptedAutoIds.isEmpty else { return [] }
+
+    var autoEventsByWallet: [String: [(time: Date, isBuy: Bool, qty: Decimal)]] = [:]
+    for entry in entries {
+      guard !entry.deleted, acceptedAutoIds.contains(entry.id),
+            !entry.text("costSourceId").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      let kind = entry.text("costKind")
+      guard kind == "buy" || kind == "yield",
+            let q = CostMoney.parseUnsigned(entry.text("costQuantity")), q > 0,
+            let t = Clock.parse(entry.text("at")) else { continue }
+      autoEventsByWallet[entry.text("walletId"), default: []].append((t, kind == "buy", q))
+    }
+    guard !autoEventsByWallet.isEmpty else { return [] }
+
+    var setsByWallet: [String: [(id: String, time: Date, reason: String)]] = [:]
+    for entry in entries {
+      guard !entry.deleted, entry.text("assetId") == asset.id,
+            !TreasuryCostRules.isCostOnlyEntry(entry), entry.text("mode") == "set" else { continue }
+      let wid = entry.text("walletId")
+      guard autoEventsByWallet[wid] != nil, let t = Clock.parse(entry.text("at")) else { continue }
+      setsByWallet[wid, default: []].append((entry.id, t, entry.text("reason").trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    let tolerance = Decimal(sign: .plus, exponent: -6, significand: 1)
+    var matched = Set<String>()
+    for (wid, rawSets) in setsByWallet {
+      let sets = rawSets.sorted { $0.time != $1.time ? $0.time < $1.time : $0.id < $1.id }
+      let events = autoEventsByWallet[wid] ?? []
+      var prevTime = Date.distantPast
+      for s in sets {
+        if (s.reason.isEmpty || s.reason == "自动同步"),
+           let ch = changes[s.id], let prev = ch.previous, prev > 0, ch.after > 0, let delta = ch.delta, delta > 0 {
+          var autoSum = Decimal.zero
+          var hasBuy = false
+          for ev in events where ev.time > prevTime && ev.time <= s.time {
+            autoSum += ev.qty
+            if ev.isBuy { hasBuy = true }
+          }
+          let diff = delta > autoSum ? delta - autoSum : autoSum - delta
+          if hasBuy && diff <= tolerance {
+            matched.insert(s.id)
+          }
+        }
+        prevTime = s.time
+      }
+    }
+    return matched
+  }
+
+  private func buildEarnSummary(matchingQuote: Quote?) -> YieldSummary {
     let stablecoin = TreasuryCostRules.isStablecoin(asset)
     let acceptedIds: Set<String>? = stablecoin
       ? nil
@@ -1469,9 +2096,10 @@ struct AssetCostCard: View {
 
     for entry in entries {
       if let acceptedIds {
-        guard !entry.deleted, acceptedIds.contains(entry.id), entry.text("costKind") == "yield" else { continue }
+        guard !entry.deleted, acceptedIds.contains(entry.id), entry.text("costKind") == "yield",
+              TreasuryCostRules.isCostOnlyEntry(entry) else { continue }
       } else {
-        guard Self.isStablecoinYieldEntry(entry, assetId: asset.id) else { continue }
+        guard AssetCostCard.isStablecoinYieldEntry(entry, assetId: asset.id) else { continue }
       }
       guard let q = CostMoney.parseUnsigned(entry.text("costQuantity")), q > 0,
             let d = Clock.parse(entry.text("at")) else { continue }
@@ -1506,254 +2134,378 @@ struct AssetCostCard: View {
   var body: some View {
     let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
     let stablecoin = TreasuryCostRules.isStablecoin(asset)
-    let statusInfo: (text: String, color: Color) = {
-      switch cost.status {
-      case .reconciled: return ("数量相符", Ink.live)
-      case .unreconciled: return ("待核对", Ink.amber)
-      case .none: return ("未设置", Ink.text3)
-      }
-    }()
     let matchingQuote = quote?.currency == cost.currency ? quote : nil
-    let points = stablecoin ? [] : curvePoints
-    let history = stablecoin ? [] : tradeHistoryItems
-    let visibleHistory = showAllHistory ? history : Array(history.prefix(6))
-    let earn = earnYieldSummary(matchingQuote: matchingQuote)
-    let visibleYieldDays = showAllYieldDays ? earn.days : Array(earn.days.prefix(5))
+    let earn = buildEarnSummary(matchingQuote: matchingQuote)
+    let showEarnTab = asset.text("kind") == "crypto" || earn.totalCount > 0
+    let activeTab: FlowTab = showEarnTab ? tab : .trades
+    let effectiveFilter: TradeFilter = stablecoin ? .manual : filter
 
-    let waitingFirstBuy = isZeroBasis && cost.coveredQuantity == 0 && cost.points.count <= 1
-    let showCoveredPnl = cost.status == .unreconciled && !cost.oversold && cost.coveredQuantity > 0
-    let displayedPnl = showCoveredPnl ? cost.coveredUnrealizedPnl : cost.unrealizedPnl
-    let displayedReturnPct = showCoveredPnl ? cost.coveredUnrealizedReturnPct : cost.unrealizedReturnPct
+    let autoRows = buildAutoTradeRows()
+    let matchedSetIds = buildAutoSyncMatchedSetIds()
 
-    if !stablecoin {
-      Card {
-      HStack(spacing: 8) {
-        Image(systemName: "chart.xyaxis.line").font(.system(size: 14, weight: .medium))
-          .foregroundStyle(Ink.text2).frame(width: 18)
-        Text("成本与均价（\(cost.currency)）").font(Ink.title).foregroundStyle(Ink.text)
-        Spacer(minLength: 8)
-        Button { showGuide = true } label: {
-          Image(systemName: "questionmark.circle")
-            .font(.system(size: 15, weight: .regular))
-            .foregroundStyle(Ink.text2)
-            .frame(width: 24, height: 24)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("自动化记均价说明")
-        Text(statusInfo.text)
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(statusInfo.color)
-          .padding(.horizontal, 8).padding(.vertical, 3)
-          .background(Ink.raised, in: Capsule())
+    let manualBase = entries.filter { entry in
+      guard !entry.deleted, entry.text("costSourceId").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return false
       }
-
-      if !cost.hasCost {
-        Text("按标的本币（\(cost.currency)）记录平均成本。设置起算基线后，仅统计起算点之后的定投买入与余币宝生息，不会混入历史旧账。")
-          .font(.system(size: 13)).foregroundStyle(Ink.text3)
-        Button(action: onCalibrate) {
-          Text("设置成本基线")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Ink.bg)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(Ink.text, in: Capsule())
-        }.buttonStyle(.plain)
-      } else {
-        if cost.missingSalePrices > 0 {
-          Text("已实现盈亏仅统计有售价的卖出，缺少 \(cost.missingSalePrices) 笔售价。").font(Ink.meta).foregroundStyle(Ink.amber)
-        }
-        if let realized = cost.realizedPnl {
-          Text("已实现盈亏 " + CostMoney.format(realized, currency: cost.currency)).font(Ink.meta)
-        }
-        if cost.status == .unreconciled {
-          let alertText: String = {
-            if !cost.oversold && cost.unreconciledDelta == 0 {
-              return "持仓数量相符，交易所仍有未核对的交易或费用。请等下一次完整核对。"
-            }
-            if cost.oversold {
-              return "成本待核对：已记录卖出数量超过当前持仓，已暂停展示浮盈亏，请核对买卖记录后校准基线。"
-            }
-            let tail = showCoveredPnl
-              ? "下方浮盈亏按已覆盖持仓计算；若为漏记现货买卖或跨钱包变动，请补记或校准基线。"
-              : "请核对定投或转入记录后再校准基线，系统不会按零成本摊薄。"
-            return "成本待核对：已记录成本覆盖 \(CostMoney.plainFixed(cost.coveredQuantity)) \(symbol)，实际持仓 \(CostMoney.plainFixed(cost.actualQuantity)) \(symbol)（差 \(CostMoney.formatSignedQty(cost.unreconciledDelta)) \(symbol)）。\(tail)"
-          }()
-          Text(alertText)
-            .font(.system(size: 12.5)).foregroundStyle(Ink.text2)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ink.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("当前均价（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
-            Text(cost.averageCost.map { CostMoney.format($0, currency: cost.currency, unitPrice: true) } ?? (waitingFirstBuy ? "待首笔买入" : "已清仓"))
-              .font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
-              .lineLimit(1).minimumScaleFactor(0.6)
-          }
-          Spacer()
-          if let q = matchingQuote, let qDec = CostMoney.parseUnsigned(q.price) {
-            Text("现价 " + CostMoney.format(qDec, currency: q.currency, unitPrice: true))
-              .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text3)
-          }
-        }
-
-        Hairline()
-        HStack(alignment: .top, spacing: 0) {
-          costMetric("剩余持仓成本", CostMoney.format(cost.totalCost, currency: cost.currency), Ink.text)
-          costMetric(
-            showCoveredPnl ? "已覆盖浮盈亏" : "浮盈亏",
-            CostMoney.format(displayedPnl, currency: cost.currency, signed: true),
-            displayedPnl.map { $0 >= 0 ? Ink.live : Ink.danger } ?? Ink.text3
-          )
-          costMetric(
-            showCoveredPnl ? "已覆盖收益率" : "收益率",
-            CostMoney.formatPct(displayedReturnPct),
-            displayedReturnPct.map { $0 >= 0 ? Ink.live : Ink.danger } ?? Ink.text3
-          )
-        }
-
-        Hairline()
-        if points.count >= 2 {
-          let segmentCounts = Dictionary(grouping: points, by: \.segment).mapValues(\.count)
-          VStack(alignment: .leading, spacing: 6) {
-            Text("当前均价曲线（\(cost.currency)）").font(Ink.micro).foregroundStyle(Ink.text3)
-            Chart(points) { p in
-              LineMark(x: .value("时间", p.at), y: .value("均价", p.avg), series: .value("区间", p.segment))
-                .foregroundStyle(Ink.text).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.linear)
-              if p.id == points.last?.id || (segmentCounts[p.segment] ?? 0) == 1 {
-                PointMark(x: .value("时间", p.at), y: .value("均价", p.avg)).foregroundStyle(Ink.text).symbolSize(34)
-              }
-            }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { AxisValueLabel(format: .dateTime.month().day()).foregroundStyle(Ink.text3) } }
-            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
-            .frame(height: 136)
-          }
-        } else {
-          Text(cost.averageCost.map { "已记录当前均价 \(CostMoney.format($0, currency: cost.currency, unitPrice: true))，下一笔买入、定投或生息后自动生成均价曲线。" } ?? (waitingFirstBuy ? "已设空仓起算点；首笔定投或买入入账后自动计算均价与曲线。" : "当前已清仓；下次买入或设置基线后重新开始记录均价曲线。"))
-            .font(.system(size: 12.5)).foregroundStyle(Ink.text3)
-        }
-
-        if !history.isEmpty {
-          Hairline()
-          Text("定投 / 买卖记录").font(Ink.micro).foregroundStyle(Ink.text3)
-          VStack(spacing: 0) {
-            ForEach(Array(visibleHistory.enumerated()), id: \.element.id) { idx, item in
-              if idx > 0 { Hairline() }
-              HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 5) {
-                    Text(item.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-                    if let badge = item.badge {
-                      Text(badge)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Ink.text3)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Ink.raised, in: Capsule())
-                    }
-                  }
-                  let dateStr = item.at.map { formatDate($0, includeTime: true) + " · " } ?? ""
-                  Text(dateStr + item.subtitle)
-                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3).lineLimit(1)
-                }
-                Spacer()
-                Text(item.amount)
-                  .font(.system(size: 14, weight: .semibold, design: .rounded))
-                  .monospacedDigit().foregroundStyle(Ink.text)
-              }.padding(.vertical, 8)
-            }
-            if history.count > 6 {
-              Hairline()
-              Button(showAllHistory ? "收起记录" : "查看全部定投 / 买卖记录（共 \(history.count) 条）") {
-                showAllHistory.toggle()
-              }
-              .font(Ink.meta).foregroundStyle(Ink.text2)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.top, 8)
-            }
-          }
-        }
-
-        Button(action: onCalibrate) {
-          Label(cost.hasBasis ? "校准成本基线" : "设置成本基线", systemImage: "slider.horizontal.3")
-            .font(Ink.meta).foregroundStyle(Ink.text2)
-        }.buttonStyle(.plain).padding(.top, 2)
+      if TreasuryCostRules.isCostOnlyEntry(entry) {
+        let kind = entry.text("costKind")
+        return kind == "buy" || kind == "sell"
       }
-      }
-      .sheet(isPresented: $showGuide) { CostAutomationGuideSheet() }
+      return true
     }
 
-    if earn.totalCount > 0 {
-      Card {
-        HStack(spacing: 8) {
-          Image(systemName: "sparkles").font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Ink.live).frame(width: 18)
-          Text("余币宝利息（\(symbol)）").font(Ink.title).foregroundStyle(Ink.text)
-          Spacer(minLength: 8)
-          Text("共 \(earn.totalCount) 笔")
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(Ink.text2)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Ink.raised, in: Capsule())
-        }
-
-        HStack(alignment: .top, spacing: 0) {
-          costMetric(stablecoin ? "累计余币宝生息" : "起算后累计生息", "+\(CostMoney.plainFixed(earn.totalQuantity, scale: 12)) \(symbol)", Ink.live)
-          costMetric("按现价折合", earn.presentValue.map { CostMoney.format($0, currency: cost.currency) } ?? "—", Ink.text)
-        }
-
-        if let since = earn.sinceDate {
-          Text(stablecoin
-            ? "\(formatDate(since, includeTime: false)) 起按日汇总展示 OKX 余币宝利息收益（稳定币不计持仓均价）。"
-            : "\(formatDate(since, includeTime: false)) 起按 0 成本摊薄上方持仓均价，下方按日汇总展示。")
-            .font(.system(size: 12)).foregroundStyle(Ink.text3)
-        }
-
-        Hairline()
-        VStack(spacing: 0) {
-          ForEach(Array(visibleYieldDays.enumerated()), id: \.element.id) { idx, day in
-            if idx > 0 { Hairline() }
-            HStack(spacing: 8) {
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                  Text(formatDate(day.date, includeTime: false)).font(Ink.row).foregroundStyle(Ink.text)
-                  Text("\(day.count) 笔")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Ink.text3)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Ink.raised, in: Capsule())
-                }
-                Text(stablecoin ? "OKX 余币宝按日汇总" : "余币宝按日汇总 · 0 成本摊薄")
-                  .font(.system(size: 12)).foregroundStyle(Ink.text3)
-              }
-              Spacer()
-              Text("+\(CostMoney.plainFixed(day.quantity, scale: 12))")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .monospacedDigit().foregroundStyle(Ink.live)
-            }.padding(.vertical, 8)
-          }
-          if earn.days.count > 5 {
-            Hairline()
-            Button(showAllYieldDays ? "收起按日明细" : "查看全部 \(earn.days.count) 天余币宝收益") {
-              showAllYieldDays.toggle()
-            }
-            .font(Ink.meta).foregroundStyle(Ink.text2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
-          }
+    let manualPartition: (visible: [Record], folded: Int) = {
+      var visible: [Record] = []
+      var folded = 0
+      for entry in manualBase {
+        let isFolded = isMicroSyncFlowEntry(entry, change: changes[entry.id], fallbackPriceCny: assetPriceCny)
+          || matchedSetIds.contains(entry.id)
+        if isFolded {
+          folded += 1
+          if showFoldedSync { visible.append(entry) }
+        } else {
+          visible.append(entry)
         }
       }
+      return (visible, folded)
+    }()
+    let manualVisible = manualPartition.visible
+    let foldedCount = manualPartition.folded
+
+    let unifiedRows: [UnifiedRow] = {
+      var out: [UnifiedRow] = []
+      if effectiveFilter == .all {
+        out.append(contentsOf: autoRows.map { .auto($0) })
+      } else if effectiveFilter == .dca {
+        out.append(contentsOf: autoRows.filter(\.isDca).map { .auto($0) })
+      }
+      if effectiveFilter == .all || effectiveFilter == .manual {
+        out.append(contentsOf: manualVisible.map { .manual($0) })
+      }
+      return out.sorted { ($0.at, $0.id) > ($1.at, $1.id) }
+    }()
+
+    let visibleYieldDays = showAllYieldDays ? earn.days : Array(earn.days.prefix(7))
+    let basisAt = asset.text("costBasisAt")
+
+    Section {
+      if showEarnTab || !stablecoin {
+        VStack(alignment: .leading, spacing: 10) {
+          if showEarnTab {
+            Picker("流水视图", selection: $tab) {
+              Text(stablecoin ? "资产流水" : "买卖与定投").tag(FlowTab.trades)
+              Text(earn.totalCount > 0 ? "余币宝收益 (\(earn.totalCount))" : "余币宝收益").tag(FlowTab.earn)
+            }
+            .pickerStyle(.segmented)
+          }
+          if activeTab == .trades && !stablecoin {
+            HStack(spacing: 6) {
+              ForEach(TradeFilter.allCases, id: \.self) { item in
+                Chip(text: item.label, selected: filter == item) {
+                  withAnimation(.snappy) { filter = item }
+                }
+              }
+            }
+          }
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+      }
+
+      if activeTab == .trades {
+        ForEach(unifiedRows.prefix(flowLimit)) { item in
+          switch item {
+          case .auto(let row):
+            VStack(alignment: .leading, spacing: 3) {
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(row.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+                Text(row.badge)
+                  .font(.system(size: 10, weight: .medium))
+                  .foregroundStyle(Ink.text2)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                  .padding(.horizontal, 6).padding(.vertical, 2)
+                  .background(Ink.raised, in: Capsule())
+                Spacer(minLength: 8)
+                Text(row.amountText)
+                  .font(.system(size: 15, weight: .semibold, design: .rounded))
+                  .monospacedDigit().foregroundStyle(row.amountColor)
+                  .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
+              }
+              Text(row.qtyLine)
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+                .fixedSize(horizontal: false, vertical: true)
+              Text(row.priceLine)
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading).cardRow()
+
+          case .manual(let entry):
+            manualEntryRow(entry: entry, symbol: symbol, stablecoin: stablecoin)
+          }
+        }
+
+        if unifiedRows.count > flowLimit {
+          Button { flowLimit += 80 } label: {
+            Text("查看更多流水（剩余 \(unifiedRows.count - flowLimit) 条）")
+              .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).cardRow()
+        }
+
+        if effectiveFilter != .dca && foldedCount > 0 {
+          Button {
+            withAnimation(.snappy) { showFoldedSync.toggle() }
+          } label: {
+            Text(
+              stablecoin
+                ? (showFoldedSync ? "收起微额自动同步快照（< ¥1）" : "已折叠 \(foldedCount) 条微额自动同步快照（< ¥1）· 点击查看")
+                : (showFoldedSync ? "收起已折叠的自动同步快照" : "已折叠 \(foldedCount) 条自动同步快照 · 点击查看")
+            )
+            .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).cardRow()
+        }
+
+        if unifiedRows.isEmpty {
+          let emptyText: String = {
+            if stablecoin { return "暂无资产流水记录" }
+            switch effectiveFilter {
+            case .dca:
+              if cost.hasBasis {
+                return "起算点 \(formatFlowStamp(basisAt)) 之后暂无自动定投买入，请核对交易所连接中的追踪币种。"
+              }
+              return "请先设置成本起算基线，并在交易所连接中开启定投追踪。"
+            case .manual:
+              return foldedCount > 0 ? "暂无手动买卖记录（下方可展开自动同步快照）" : "暂无手动买卖或持仓调整记录"
+            case .all:
+              return foldedCount > 0 ? "暂无买卖或定投流水（下方可展开自动同步快照）" : "暂无交易与定投流水"
+            }
+          }()
+          Text(emptyText).font(Ink.meta).foregroundStyle(Ink.text3)
+            .fixedSize(horizontal: false, vertical: true).cardRow()
+        }
+      } else {
+        if earn.totalCount > 0 {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(stablecoin ? "累计余币宝生息" : "起算后累计生息").font(Ink.micro).foregroundStyle(Ink.text3)
+                Text("+\(Yuan.quantity(earn.totalQuantity)) \(symbol)")
+                  .font(.system(size: 16, weight: .semibold, design: .rounded))
+                  .monospacedDigit().foregroundStyle(Ink.live)
+                  .lineLimit(1).minimumScaleFactor(0.65)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+              VStack(alignment: .leading, spacing: 3) {
+                Text("按现价折合").font(Ink.micro).foregroundStyle(Ink.text3)
+                Text(earn.presentValue.map { CostMoney.format($0, currency: cost.currency) } ?? "—")
+                  .font(.system(size: 16, weight: .semibold, design: .rounded))
+                  .monospacedDigit().foregroundStyle(Ink.text)
+                  .lineLimit(1).minimumScaleFactor(0.7)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let since = earn.sinceDate {
+              Text(
+                stablecoin
+                  ? "\(formatDayOnly(since)) 起 · 共 \(earn.totalCount) 笔（\(earn.days.count) 天），稳定币不计持仓均价。"
+                  : "\(formatDayOnly(since)) 起 · 共 \(earn.totalCount) 笔（\(earn.days.count) 天），按 0 成本摊薄均价。"
+              )
+              .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+              .fixedSize(horizontal: false, vertical: true)
+            }
+          }.cardRow()
+
+          ForEach(visibleYieldDays) { day in
+            VStack(alignment: .leading, spacing: 3) {
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(formatDayOnly(day.date)).font(Ink.row).monospacedDigit().foregroundStyle(Ink.text).lineLimit(1)
+                Text("\(day.count) 笔")
+                  .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                  .foregroundStyle(Ink.text3)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                  .padding(.horizontal, 6).padding(.vertical, 2)
+                  .background(Ink.raised, in: Capsule())
+                Spacer(minLength: 8)
+                Text("+\(Yuan.quantity(day.quantity))")
+                  .font(.system(size: 14, weight: .semibold, design: .rounded))
+                  .monospacedDigit().foregroundStyle(Ink.live)
+                  .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
+              }
+              Text(stablecoin ? "OKX 余币宝按日汇总" : "余币宝按日汇总 · 0 成本摊薄")
+                .font(.system(size: 12)).foregroundStyle(Ink.text3)
+            }.frame(maxWidth: .infinity, alignment: .leading).cardRow()
+          }
+
+          if earn.days.count > 7 {
+            Button {
+              withAnimation(.snappy) { showAllYieldDays.toggle() }
+            } label: {
+              Text(showAllYieldDays ? "收起按日明细" : "查看全部 \(earn.days.count) 天余币宝收益")
+                .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).cardRow()
+          }
+        } else {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(
+              stablecoin
+                ? "暂未同步到余币宝收益"
+                : cost.hasBasis
+                  ? "起算点 \(formatFlowStamp(basisAt)) 之后暂无新到账的余币宝收益"
+                  : "尚未设置成本起算基线"
+            )
+            .font(Ink.row).foregroundStyle(Ink.text2)
+            Text(
+              stablecoin
+                ? "稳定币不计持仓均价；若该币种在 OKX 存有余币宝，启用生息追踪后将自动按日汇总。"
+                : cost.hasBasis
+                  ? "下次整点结息同步后，这里将按日汇总新增余币宝收益；起算前旧利息已自动隔离。"
+                  : "在上方「成本与均价」中设置起算基线后，系统会自动按日汇总起算点之后的余币宝收益。"
+            )
+            .font(.system(size: 12)).foregroundStyle(Ink.text3)
+            .fixedSize(horizontal: false, vertical: true)
+          }.cardRow()
+        }
+      }
+    } header: {
+      Text(showEarnTab ? "流水与收益" : "买卖与定投流水")
+        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2).textCase(nil)
     }
   }
 
-  private func costMetric(_ label: String, _ value: String, _ color: Color) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(label).font(Ink.micro).foregroundStyle(Ink.text3)
-      Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
-        .monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.6)
-    }.frame(maxWidth: .infinity, alignment: .leading)
+  @ViewBuilder
+  private func manualEntryRow(entry: Record, symbol: String, stablecoin: Bool) -> some View {
+    let pureCost = TreasuryCostRules.isCostOnlyEntry(entry)
+    let set = entry.text("mode") == "set"
+    let timeText = formatFlowStamp(entry.text("at"))
+    let wName = walletName(entry.text("walletId"))
+    let reason = entry.text("reason").trimmingCharacters(in: .whitespacesAndNewlines)
+    let unitSuffix = symbol.isEmpty ? "" : " " + symbol
+
+    let tagLabel: String = {
+      if pureCost {
+        return entry.text("costKind") == "sell" ? "补记卖出" : "补记买入"
+      }
+      if set { return "持仓记录" }
+      if stablecoin { return "手动变动" }
+      switch entry.text("costKind") {
+      case "buy": return "手动买入"
+      case "sell": return "手动卖出"
+      case "yield": return "零成本"
+      default: return "手动变动"
+      }
+    }()
+
+    let rowMeta: (sub1: String, sub2: String?, figure: String, color: Color) = {
+      if pureCost {
+        let q = CostMoney.parseUnsigned(entry.text("costQuantity")) ?? 0
+        let kind = entry.text("costKind")
+        let amt = CostMoney.parseUnsigned(entry.text("costAmount"))
+        if kind == "buy", let amt, q > 0 {
+          let unitAvg = CostMoney.fixed(amt / q, scale: 12)
+          return (
+            "\(timeText) · +\(Yuan.quantity(q))\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)"),
+            "单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true)) · 仅补成本",
+            CostMoney.format(amt, currency: cost.currency),
+            Ink.live
+          )
+        }
+        let priceDesc: String = {
+          if let amt, q > 0 {
+            let unitAvg = CostMoney.fixed(amt / q, scale: 12)
+            return "卖出单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true)) · 仅补成本"
+          }
+          return "按原均价扣减成本 · 仅补成本"
+        }()
+        return (
+          "\(timeText) · −\(Yuan.quantity(q))\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)"),
+          priceDesc,
+          amt.map { CostMoney.format($0, currency: cost.currency) } ?? "卖出",
+          Ink.danger
+        )
+      }
+
+      if set, let change = changes[entry.id], let delta = change.delta {
+        let afterText = Yuan.quantity(change.after)
+        let sub = "\(timeText) · 余额 \(afterText)\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)")
+        if delta > 0 { return (sub, nil, "+" + Yuan.quantity(delta), Ink.live) }
+        if delta < 0 { return (sub, nil, "−" + Yuan.quantity(-delta), Ink.danger) }
+        return ("\(timeText) · 余额未变（\(afterText)\(unitSuffix)）" + (reason.isEmpty ? "" : " · \(reason)"), nil, "0", Ink.text3)
+      }
+      if set {
+        let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.quantity($0) } ?? entry.text("quantity")
+        return ("\(timeText) · 初始设定" + (reason.isEmpty ? "" : " · \(reason)"), nil, "= " + formatted, Ink.text)
+      }
+
+      let rawQty = entry.text("quantity")
+      let negative = rawQty.hasPrefix("-")
+      let absQty = CostMoney.parseDecimal(rawQty).map { abs($0) }
+      let figText = (negative ? "−" : "+") + (absQty.map { Yuan.quantity($0) } ?? (negative ? String(rawQty.dropFirst()) : rawQty))
+      let costLine: String? = {
+        guard !stablecoin else { return nil }
+        let kind = entry.text("costKind")
+        if kind == "buy", let amt = CostMoney.parseUnsigned(entry.text("costAmount")) {
+          if let q = absQty, q > 0 {
+            let unitAvg = CostMoney.fixed(amt / q, scale: 12)
+            return "单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true)) · 成本 \(CostMoney.format(amt, currency: cost.currency))"
+          }
+          return "买入成本 \(CostMoney.format(amt, currency: cost.currency))"
+        }
+        if kind == "yield" { return "0 成本增股 / 分红 · 摊薄均价" }
+        if kind == "sell" {
+          guard let amt = CostMoney.parseUnsigned(entry.text("costAmount")) else { return "按原均价扣减成本 · 未记卖出实收" }
+          if let q = absQty, q > 0 {
+            let unitAvg = CostMoney.fixed(amt / q, scale: 12)
+            return "卖出单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true)) · 实收 \(CostMoney.format(amt, currency: cost.currency))"
+          }
+          return "卖出实收 \(CostMoney.format(amt, currency: cost.currency))"
+        }
+        return nil
+      }()
+      return (
+        timeText + (reason.isEmpty ? "" : " · \(reason)"),
+        costLine,
+        figText,
+        negative ? Ink.danger : Ink.live
+      )
+    }()
+
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text(wName).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+        Text(tagLabel)
+          .font(.system(size: 10, weight: .medium))
+          .foregroundStyle(Ink.text3)
+          .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 6).padding(.vertical, 2)
+          .background(Ink.raised, in: Capsule())
+        Spacer(minLength: 8)
+        Text(rowMeta.figure)
+          .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+          .foregroundStyle(rowMeta.color)
+          .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
+      }
+      Text(rowMeta.sub1)
+        .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+        .fixedSize(horizontal: false, vertical: true)
+      if let sub2 = rowMeta.sub2 {
+        Text(sub2)
+          .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text2)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
+    .onTapGesture { onEdit(entry) }
+    .cardRow()
+    .swipeActions {
+      Button(entry.text("transferPeerId").isEmpty ? "删除" : "撤销关联的两笔流水", systemImage: "trash", role: .destructive) {
+        Task { await studio.remove(entry) }
+      }
+    }
   }
 }
 
@@ -1865,9 +2617,10 @@ struct CostBasisSheet: View {
 
         if mode == .holding {
           Section {
-            TextField("当前平均成本（\(currency)）", text: $unitPrice)
+            TextField("0.00", text: $unitPrice)
               .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
               .keyboardType(.decimalPad).focused($focused)
+              .accessibilityLabel("平均成本（\(currency)）")
             if let totalStr = totalAmountStr, let totalDec = CostMoney.parseUnsigned(totalStr) {
               Text("折算总成本：" + CostMoney.format(totalDec, currency: currency))
                 .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Ink.text3)
@@ -1889,6 +2642,7 @@ struct CostBasisSheet: View {
                     exactAtIso = CostMoney.isoString(now)
                   }
                 }
+                .buttonStyle(.borderless)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Ink.text2)
               }
@@ -1933,6 +2687,7 @@ struct CostBasisSheet: View {
         }
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle(hasExisting ? "校准成本基线" : "设置成本基线").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -2020,8 +2775,8 @@ struct AssetEditSheet: View {
             studio.all("assetPrice").contains { $0.text("assetId") == asset.id }
           TextField("代码", text: $symbol).disabled(locked)
           if locked { Text("已有行情、成本或流水。更改代码请新建标的，以保留原账。").font(Ink.meta) }
-          TextField("备用价格（人民币，可选）", text: $manualPrice)
-            .keyboardType(.decimalPad)
+          TextField("备用价格（元，可选）", text: $manualPrice)
+            .keyboardType(.decimalPad).monospacedDigit()
           if !priceValid {
             Text("备用价格需为非负数字，最多 12 位小数")
               .font(.system(size: 12)).foregroundStyle(Ink.danger)
@@ -2043,6 +2798,7 @@ struct AssetEditSheet: View {
         }.listRowBackground(Ink.raised)
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle("编辑标的").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
@@ -2061,7 +2817,7 @@ struct AssetEditSheet: View {
           }.fontWeight(.semibold).disabled(!valid)
         }
       }
-    }.studioSheet().presentationDetents([.medium])
+    }.studioSheet().presentationDetents([.medium, .large])
       .onAppear {
         guard !initialized else { return }
         initialized = true
@@ -2166,24 +2922,31 @@ private struct TreasuryConnectionsCard: View {
           Button {
             withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
           } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
               Image(systemName: showBody ? "chevron.down" : "chevron.right")
                 .font(.system(size: 11, weight: .semibold))
               if let payload = loadedPayload {
-                Text("工作区 \(payload.workspaceId) · \(payload.deviceName)")
-                  .font(.system(size: 11.5, design: .monospaced))
-                  .lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(payload.deviceName)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                  Text("工作区 \(payload.workspaceId)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Ink.text3)
+                    .lineLimit(1).truncationMode(.middle)
+                }
               } else if case .local = studio.treasuryConnections {
                 Text("仅本机模式").font(.system(size: 12))
               } else {
                 Text("查看连接状态").font(.system(size: 12))
               }
+              Spacer(minLength: 0)
             }
             .foregroundStyle(Ink.text2)
+            .frame(minHeight: 36, alignment: .leading)
+            .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-
-          Spacer()
 
           Button {
             Task {
@@ -2192,8 +2955,9 @@ private struct TreasuryConnectionsCard: View {
             }
           } label: {
             Image(systemName: "arrow.clockwise")
-              .font(.system(size: 12))
+              .font(.system(size: 13))
               .foregroundStyle(Ink.text2)
+              .frame(width: 44, height: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .disabled(studio.treasuryConnectionsLoading)
@@ -2351,21 +3115,21 @@ private struct TreasuryConnectionsCard: View {
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(Ink.text)
           .fixedSize(horizontal: false, vertical: true)
-        Spacer()
+        Spacer(minLength: 6)
         Text(desc.label)
           .font(.system(size: 11, weight: .medium))
           .foregroundStyle(desc.color)
+          .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
       }
 
-      HStack(spacing: 6) {
-        Text(providerLabel(conn.provider) + (conn.suffix.map { " · 尾号 \($0)" } ?? ""))
-        Text("·")
-        Text((conn.deviceName ?? "未记录设备") + (conn.thisDevice ? "（本机）" : ""))
-        if let mins = conn.intervalMinutes {
-          Text("· 每 \(mins) 分钟")
-        }
-      }
-      .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
+      let metaParts: [String] = [
+        providerLabel(conn.provider) + (conn.suffix.map { " · 尾号 \($0)" } ?? ""),
+        (conn.deviceName ?? "未记录设备") + (conn.thisDevice ? "（本机）" : ""),
+        conn.intervalMinutes.map { "每 \($0) 分钟" },
+      ].compactMap { $0 }
+      Text(metaParts.joined(separator: " · "))
+        .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
+        .fixedSize(horizontal: false, vertical: true)
 
       if conn.paused && conn.state != "paused" {
         Text("已暂停接收").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.amber)
@@ -2403,7 +3167,7 @@ private struct TreasuryConnectionsCard: View {
 
       if let gapAt = conn.gapAt, !gapAt.isEmpty {
         Text("自 \(localStamp(gapAt)) 起可能缺少利息记录")
-          .font(.system(size: 11.5)).foregroundStyle(Ink.amber)
+          .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.amber)
       }
 
       if hasPendingError, let op = pendingOp {

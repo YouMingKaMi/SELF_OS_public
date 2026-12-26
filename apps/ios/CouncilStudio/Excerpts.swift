@@ -174,19 +174,31 @@ struct ExcerptsScreen: View {
       if let stroll = strollRecord {
         Section {
           VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 4) {
               Text("RANDOM REVISIT · 随机重温")
                 .font(Ink.micro)
                 .tracking(1.0)
                 .foregroundStyle(Ink.text3)
-              Spacer()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+              Spacer(minLength: 4)
               Button("换一句") { pickRandom() }
                 .font(Ink.meta)
                 .foregroundStyle(Ink.text)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 34)
+                .contentShape(Rectangle())
                 .buttonStyle(.plain)
               Button("收起") { strollId = nil }
                 .font(Ink.meta)
                 .foregroundStyle(Ink.text3)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 34)
+                .contentShape(Rectangle())
                 .buttonStyle(.plain)
             }
             Text(stroll.text("text"))
@@ -204,14 +216,17 @@ struct ExcerptsScreen: View {
                   Rectangle().fill(Ink.line).frame(width: 2)
                 }
             }
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
               Text(attributionLine(for: stroll))
                 .font(Ink.meta)
                 .foregroundStyle(Ink.text3)
-              Spacer()
+                .lineLimit(3)
+              Spacer(minLength: 6)
               Text(stroll.text("day", String(stroll.updatedAt.prefix(10))))
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(Ink.text3)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             }
           }
           .padding(.leading, 10)
@@ -243,9 +258,7 @@ struct ExcerptsScreen: View {
       } else {
         Section {
           ForEach(items) { item in
-            excerptCard(item)
-              .contentShape(Rectangle())
-              .onTapGesture { editing = item }
+            excerptCard(item) { editing = item }
               .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button {
                   Task { await toggleStar(item) }
@@ -293,8 +306,7 @@ struct ExcerptsScreen: View {
       }
     }
     .studioList()
-    .navigationTitle(Feature.excerpts.name)
-    .toolbarBackground(Ink.bg, for: .navigationBar)
+    .studioScreen(Feature.excerpts.name)
     .searchable(text: $query, prompt: "搜索金句、书名、作者、批注…")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -340,37 +352,45 @@ struct ExcerptsScreen: View {
     } label: {
       Text(title)
         .font(Ink.meta)
+        .lineLimit(1)
         .foregroundStyle(active ? Ink.bg : Ink.text2)
         .padding(.horizontal, 11)
-        .padding(.vertical, 5)
+        .frame(minHeight: 34)
         .background(
           Capsule().fill(active ? Ink.text : Ink.raised)
         )
         .overlay(
           Capsule().strokeBorder(active ? Ink.text : Ink.line, lineWidth: 1)
         )
+        .contentShape(Capsule())
     }
     .buttonStyle(.plain)
   }
 
-  private func excerptCard(_ item: Record) -> some View {
+  private func excerptCard(_ item: Record, onEdit: @escaping () -> Void) -> some View {
     let starred = item.flag("starred")
     let thought = item.text("thought").trimmingCharacters(in: .whitespacesAndNewlines)
     let tags = excerptTags(item)
-    return VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .top) {
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .center) {
         Text("“")
           .font(.system(size: 24, design: .serif))
           .foregroundStyle(Ink.text3)
-          .frame(height: 16, alignment: .top)
-        Spacer()
-        HStack(spacing: 12) {
+          .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+          .contentShape(Rectangle())
+          .onTapGesture(perform: onEdit)
+        HStack(spacing: 4) {
           Button {
             copyExcerpt(item)
           } label: {
             Text(copiedId == item.id ? "已复制" : "复制")
               .font(Ink.micro)
               .foregroundStyle(Ink.text3)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 8)
+              .frame(minHeight: 34)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
 
@@ -380,44 +400,54 @@ struct ExcerptsScreen: View {
             Image(systemName: starred ? "star.fill" : "star")
               .font(.system(size: 13))
               .foregroundStyle(starred ? Ink.text : Ink.text3)
+              .frame(width: 36, height: 36)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityLabel(starred ? "取消星标" : "星标")
         }
       }
 
-      Text(item.text("text"))
-        .font(.system(size: 16.5))
-        .lineSpacing(6.5)
-        .foregroundStyle(Ink.text)
+      VStack(alignment: .leading, spacing: 10) {
+        Text(item.text("text"))
+          .font(.system(size: 16.5))
+          .lineSpacing(6.5)
+          .foregroundStyle(Ink.text)
 
-      if !thought.isEmpty {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("批注")
-            .font(Ink.micro)
-            .foregroundStyle(Ink.text3)
-          Text(thought)
-            .font(Ink.body)
-            .lineSpacing(4.5)
+        if !thought.isEmpty {
+          VStack(alignment: .leading, spacing: 3) {
+            Text("批注")
+              .font(Ink.micro)
+              .foregroundStyle(Ink.text3)
+            Text(thought)
+              .font(Ink.body)
+              .lineSpacing(4.5)
+              .foregroundStyle(Ink.text2)
+          }
+          .padding(.leading, 10)
+          .padding(.vertical, 4)
+          .overlay(alignment: .leading) {
+            Rectangle().fill(Ink.line).frame(width: 2)
+          }
+        }
+
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(attributionLine(for: item))
+            .font(Ink.meta)
             .foregroundStyle(Ink.text2)
+            .lineLimit(3)
+          Spacer(minLength: 6)
+          Text(item.text("day", String(item.updatedAt.prefix(10))))
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(Ink.text3)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.leading, 10)
-        .padding(.vertical, 4)
-        .overlay(alignment: .leading) {
-          Rectangle().fill(Ink.line).frame(width: 2)
-        }
+        .padding(.top, 4)
       }
-
-      HStack(alignment: .firstTextBaseline) {
-        Text(attributionLine(for: item))
-          .font(Ink.meta)
-          .foregroundStyle(Ink.text2)
-          .lineLimit(2)
-        Spacer()
-        Text(item.text("day", String(item.updatedAt.prefix(10))))
-          .font(.system(size: 12, design: .monospaced))
-          .foregroundStyle(Ink.text3)
-      }
-      .padding(.top, 4)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .onTapGesture(perform: onEdit)
 
       if !tags.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -589,6 +619,7 @@ private struct ExcerptEditorSheet: View {
       }
       .scrollContentBackground(.hidden)
       .background(Ink.bg)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle(record == nil ? "记一句书摘" : "编辑书摘")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -599,6 +630,7 @@ private struct ExcerptEditorSheet: View {
           Button("保存") {
             Task { await save() }
           }
+          .fontWeight(.semibold)
           .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
         }
       }
@@ -619,6 +651,7 @@ private struct ExcerptEditorSheet: View {
         }
       }
     }
+    .studioSheet()
   }
 
   private func save() async {

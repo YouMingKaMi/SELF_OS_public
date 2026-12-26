@@ -59,6 +59,8 @@
   align-items: center;
   gap: 3px;
   height: 36px;
+  max-width: 42vw;
+  min-width: 0;
   padding: 0 12px 0 8px;
   border: 0;
   border-radius: 999px;
@@ -66,6 +68,12 @@
   color: var(--text);
   font-size: 14px;
   font-weight: 500;
+}
+.ms-nav-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .ms-nav-icon-btn {
   display: inline-flex;
@@ -104,6 +112,9 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.ms-scroll > * {
+  flex-shrink: 0;
 }
 .ms-scroll.pushed {
   padding-bottom: calc(28px + var(--inset-bottom));
@@ -338,13 +349,14 @@
   gap: 10px;
 }
 .ms-live-digits {
-  font-size: 40px;
+  font-size: clamp(28px, 9.2vw, 40px);
   font-weight: 500;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   color: var(--text);
   margin-right: auto;
+  min-width: 0;
 }
 .ms-live-digits.paused {
   color: var(--text-2);
@@ -718,6 +730,7 @@
   overflow-x: auto;
   scrollbar-width: none;
   padding: 2px 0 4px;
+  flex: none;
 }
 .ms-chip-bar::-webkit-scrollbar {
   display: none;
@@ -796,6 +809,7 @@
 :root[data-theme="light"] .ms-squircle.dept {
   background: linear-gradient(180deg, #ffffff 0%, #ebe8e1 100%);
   border: 0.75px solid rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.07);
 }
 .ms-squircle.ghost {
   background: transparent;
@@ -818,6 +832,15 @@
   border-radius: 50%;
   background: var(--live);
   border: 2px solid var(--bg);
+}
+.ms-pin-pip {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-2);
 }
 .ms-icon-label {
   font-size: 12px;
@@ -1128,8 +1151,9 @@
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1138,6 +1162,7 @@
   width: 100%;
   max-height: 85dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border-radius: 28px 28px 0 0;
   padding: 18px 18px calc(20px + var(--inset-bottom));
@@ -1145,6 +1170,12 @@
   flex-direction: column;
   gap: 14px;
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.7);
+}
+:root[data-theme="light"] .ms-sheet {
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.14);
+}
+.ms-sheet > * {
+  flex-shrink: 0;
 }
 .ms-sheet-head {
   display: flex;
@@ -1165,12 +1196,17 @@
   font-weight: 600;
   padding: 4px 6px;
 }
+.ms-sheet-done:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
 .ms-sheet-list {
   display: flex;
   flex-direction: column;
   border-radius: 18px;
   background: var(--surface-2);
   overflow: hidden;
+  flex: none;
 }
 .ms-sheet-row {
   display: flex;
@@ -1208,7 +1244,8 @@
   color: var(--solid-text);
   border-color: transparent;
 }
-.ms-sheet-row.danger {
+.ms-sheet-row.danger,
+.ms-sheet-row.danger:hover:not(:disabled) {
   color: var(--danger);
 }
 .ms-sheet-row-left {
@@ -1225,12 +1262,18 @@
 .ms-sheet-form textarea,
 .ms-sheet-form select {
   width: 100%;
+  height: auto;
+  min-height: 44px;
   border: 0;
   border-radius: 14px;
-  background: var(--surface-2);
+  background-color: var(--surface-2);
   color: var(--text);
   font-size: 15px;
-  padding: 11px 14px;
+  padding: 10px 14px;
+}
+.ms-sheet-form select {
+  padding-right: 30px;
+  background-position: right 14px center, right 10px center;
 }
 .ms-sheet-form textarea {
   min-height: 96px;
@@ -1254,7 +1297,7 @@
   gap: 6px;
 }
 .ms-mini-pill {
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
   border: 0;
   border-radius: 999px;
@@ -1262,6 +1305,10 @@
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
+}
+.ms-mini-pill:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
 }
 .ms-mini-pill.on {
   background: var(--solid);
@@ -1275,7 +1322,6 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  container-type: inline-size;
 }
 /* Inside pushed feature screens, top navbar already shows the title — hide duplicate giant h1 */
 .ms-pushed-body .feature-heading {
@@ -1381,7 +1427,8 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.ms-focus-act.live {
+.ms-focus-act.live,
+.ms-focus-act.live:hover:not(:disabled) {
   background: color-mix(in srgb, var(--live) 20%, var(--surface-2));
   color: var(--live);
 }
@@ -1422,9 +1469,18 @@
 .ms-sch-pill.tone-slate,
 .ms-sch-pill.tone-sage,
 .ms-sch-pill.tone-amber,
-.ms-sch-pill.tone-rose {
+.ms-sch-pill.tone-rose,
+.ms-sch-pill.tone-slate:hover:not(:disabled),
+.ms-sch-pill.tone-sage:hover:not(:disabled),
+.ms-sch-pill.tone-amber:hover:not(:disabled),
+.ms-sch-pill.tone-rose:hover:not(:disabled) {
   background: var(--surface-2);
+  color: var(--text);
 }
+.ms-sch-pill.tone-slate:hover:not(:disabled) { border-left-color: #7c93ad; }
+.ms-sch-pill.tone-sage:hover:not(:disabled)  { border-left-color: #769c84; }
+.ms-sch-pill.tone-amber:hover:not(:disabled) { border-left-color: #c29457; }
+.ms-sch-pill.tone-rose:hover:not(:disabled)  { border-left-color: #b87985; }
 .ms-sch-past-btn {
   align-self: flex-start;
   height: 26px;

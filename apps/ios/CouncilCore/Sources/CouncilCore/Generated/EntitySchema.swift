@@ -40,6 +40,11 @@ public enum EntityType: String, Codable, Sendable, CaseIterable {
   case checklistRun
   case achievement
   case focus
+  case sprint
+  case sprintLine
+  case sprintStage
+  case sprintNode
+  case sprintEntry
   case habit
   case habitRule
   case habitLog
@@ -218,6 +223,51 @@ public enum EntitySchema {
       FieldSpec(name: "activityId", column: "activity_id", kind: .ref, required: false, storage: "TEXT", target: "activity"),
       FieldSpec(name: "habitIds", column: "habit_ids", kind: .strings, required: false, storage: "TEXT"),
       FieldSpec(name: "achievementIds", column: "achievement_ids", kind: .strings, required: false, storage: "TEXT"),
+    ]),
+    EntitySpec(type: "sprint", module: "sprint", table: "sprints", fields: [
+      FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "goal", column: "goal", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "why", column: "why", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "startDay", column: "start_day", kind: .day, required: true, storage: "TEXT"),
+      FieldSpec(name: "endDay", column: "end_day", kind: .day, required: true, storage: "TEXT"),
+      FieldSpec(name: "status", column: "status", kind: .choice, required: true, storage: "TEXT", values: ["active", "completed", "archived"]),
+      FieldSpec(name: "domains", column: "domains", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "result", column: "result", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "order", column: "order", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+    ]),
+    EntitySpec(type: "sprintLine", module: "sprint", table: "sprint_lines", fields: [
+      FieldSpec(name: "sprintId", column: "sprint_id", kind: .ref, required: true, storage: "TEXT", target: "sprint"),
+      FieldSpec(name: "kind", column: "kind", kind: .choice, required: true, storage: "TEXT", values: ["main", "quantity"]),
+      FieldSpec(name: "title", column: "title", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "short", column: "short", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "domainId", column: "domain_id", kind: .ref, required: false, storage: "TEXT", target: "domain"),
+      FieldSpec(name: "unit", column: "unit", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "total", column: "total", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "daily", column: "daily", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "weight", column: "weight", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "order", column: "order", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
+      FieldSpec(name: "milestoneValues", column: "milestone_values", kind: .strings, required: false, storage: "TEXT"),
+      FieldSpec(name: "milestoneLabels", column: "milestone_labels", kind: .strings, required: false, storage: "TEXT"),
+    ]),
+    EntitySpec(type: "sprintStage", module: "sprint", table: "sprint_stages", fields: [
+      FieldSpec(name: "lineId", column: "line_id", kind: .ref, required: true, storage: "TEXT", target: "sprintLine"),
+      FieldSpec(name: "title", column: "title", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "order", column: "order", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
+    ]),
+    EntitySpec(type: "sprintNode", module: "sprint", table: "sprint_nodes", fields: [
+      FieldSpec(name: "stageId", column: "stage_id", kind: .ref, required: true, storage: "TEXT", target: "sprintStage"),
+      FieldSpec(name: "title", column: "title", kind: .string, required: true, storage: "TEXT"),
+      FieldSpec(name: "meta", column: "meta", kind: .string, required: false, storage: "TEXT"),
+      FieldSpec(name: "planDay", column: "plan_day", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
+      FieldSpec(name: "completedDay", column: "completed_day", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
+      FieldSpec(name: "order", column: "order", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
+    ]),
+    EntitySpec(type: "sprintEntry", module: "sprint", table: "sprint_entries", fields: [
+      FieldSpec(name: "lineId", column: "line_id", kind: .ref, required: true, storage: "TEXT", target: "sprintLine"),
+      FieldSpec(name: "day", column: "day", kind: .day, required: true, storage: "TEXT"),
+      FieldSpec(name: "amount", column: "amount", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "habit", module: "habits", table: "habit_definitions", fields: [
       FieldSpec(name: "name", column: "name", kind: .string, required: true, storage: "TEXT"),

@@ -205,8 +205,9 @@ struct TodayScheduleCard: View {
           Image(systemName: "plus")
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Ink.text2)
-            .frame(width: 28, height: 28)
+            .frame(width: 34, height: 34)
             .background(Ink.raised, in: Circle())
+            .contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel("添加今日日程")
       }
 
@@ -256,22 +257,26 @@ struct TodayScheduleCard: View {
               Button {
                 selectedOccurrence = OccurrenceSheetItem(occ)
               } label: {
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
                   Text(occ.startTime ?? "")
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(past ? Ink.text3 : Ink.text2)
                     .frame(width: 42, alignment: .leading)
+                    .padding(.top, 2)
                   RoundedRectangle(cornerRadius: 2).fill(tone.color).frame(width: 3, height: 22)
                   VStack(alignment: .leading, spacing: 2) {
                     Text(occ.data["title"]?.stringValue ?? "")
-                      .font(Ink.row).foregroundStyle(past ? Ink.text3 : Ink.text).lineLimit(1)
+                      .font(Ink.row).foregroundStyle(past ? Ink.text3 : Ink.text)
+                      .lineLimit(2).multilineTextAlignment(.leading)
                     if let loc = occ.data["location"]?.stringValue, !loc.isEmpty {
                       Text(loc).font(.system(size: 11.5)).foregroundStyle(Ink.text3).lineLimit(1)
                     }
                   }
-                  Spacer(minLength: 4)
+                  Spacer(minLength: 6)
                   if let end = occ.endTime {
                     Text("→ \(end)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text3)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                      .padding(.top, 2)
                   }
                 }
                 .padding(.vertical, 9)
@@ -282,7 +287,7 @@ struct TodayScheduleCard: View {
             case .task(let task, _, _):
               let done = task.text("status") == "completed"
               let dur = Int(task.number("scheduleDuration"))
-              HStack(spacing: 10) {
+              HStack(spacing: 8) {
                 Text(task.text("scheduleTime"))
                   .font(.system(size: 12, weight: .medium, design: .monospaced))
                   .foregroundStyle(done ? Ink.text3 : Ink.text2)
@@ -291,7 +296,8 @@ struct TodayScheduleCard: View {
                   Task { await studio.task(task, done ? "reopen" : "complete") }
                 } label: {
                   Ring(value: done ? 1 : 0, size: 19)
-                }.buttonStyle(.plain)
+                    .frame(width: 36, height: 36).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.horizontal, -6)
                 Button {
                   editingTask = task
                 } label: {
@@ -300,22 +306,26 @@ struct TodayScheduleCard: View {
                       .font(Ink.row)
                       .foregroundStyle(done ? Ink.text3 : Ink.text)
                       .strikethrough(done, color: Ink.text3)
-                      .lineLimit(1)
-                    Spacer(minLength: 4)
+                      .lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
                     if dur > 0 {
                       Text(ScheduleClock.durationLabel(dur))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Ink.text3)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                     }
                   }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-              }.padding(.vertical, 9)
+              }.padding(.vertical, 4)
             }
           }
         }
         if rows.count > 5 {
-          Button("查看全部 \(rows.count) 项安排", action: onOpen)
-            .font(Ink.meta).foregroundStyle(Ink.text2)
+          Button(action: onOpen) {
+            Text("查看全部 \(rows.count) 项安排")
+              .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+          }.buttonStyle(.plain)
         }
       }
     }
@@ -515,9 +525,10 @@ struct ScheduleScreen: View {
             ForEach(impDays) { imp in
               HStack(spacing: 8) {
                 Image(systemName: "gift.fill").font(.system(size: 12)).foregroundStyle(Ink.amber)
-                Text(imp.title).font(Ink.row).foregroundStyle(Ink.text)
-                Spacer()
+                Text(imp.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
+                Spacer(minLength: 6)
                 Text("重要日子").font(.system(size: 11)).foregroundStyle(Ink.amber)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
               }
               .padding(.horizontal, 12).padding(.vertical, 9)
               .background(Ink.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -530,17 +541,20 @@ struct ScheduleScreen: View {
                 HStack(spacing: 8) {
                   RoundedRectangle(cornerRadius: 2).fill(tone.color).frame(width: 3, height: 18)
                   Text(occ.data["title"]?.stringValue ?? "")
-                    .font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-                  Spacer()
+                    .font(Ink.row).foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
+                  Spacer(minLength: 6)
                   if occ.startDay != occ.endDay {
                     Text("\(Day.short(occ.startDay))–\(Day.short(occ.endDay))")
                       .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text3)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                   } else {
                     Text("全天").font(.system(size: 11)).foregroundStyle(Ink.text3)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                   }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(tone.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(Rectangle())
               }.buttonStyle(.plain)
             }
           }
@@ -636,35 +650,46 @@ struct ScheduleScreen: View {
                     }
                   }.frame(width: 44, alignment: .trailing)
 
-                  HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 2).fill(tone.color).frame(width: 3)
-                    VStack(alignment: .leading, spacing: 4) {
-                      HStack(spacing: 6) {
-                        Text(occ.data["title"]?.stringValue ?? "")
-                          .font(.system(size: 15, weight: .semibold))
-                          .foregroundStyle(past ? Ink.text2 : Ink.text)
-                          .lineLimit(2)
-                        Spacer(minLength: 4)
-                        if occ.isRecurring {
-                          Image(systemName: "repeat")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Ink.text3)
-                        }
+                  VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                      Text(occ.data["title"]?.stringValue ?? "")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(past ? Ink.text2 : Ink.text)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                      Spacer(minLength: 4)
+                      if occ.isRecurring {
+                        Image(systemName: "repeat")
+                          .font(.system(size: 11))
+                          .foregroundStyle(Ink.text3)
                       }
-                      if !loc.isEmpty || focusTitle != nil {
+                    }
+                    if !loc.isEmpty || focusTitle != nil {
+                      ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
+                          if !loc.isEmpty {
+                            Label(loc, systemImage: "mappin").fixedSize(horizontal: true, vertical: false)
+                          }
+                          if let focusTitle {
+                            Label(focusTitle, systemImage: "target").fixedSize(horizontal: true, vertical: false)
+                          }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
                           if !loc.isEmpty {
                             Label(loc, systemImage: "mappin").lineLimit(1)
                           }
                           if let focusTitle {
                             Label(focusTitle, systemImage: "target").lineLimit(1)
                           }
-                        }.font(.system(size: 11.5)).foregroundStyle(Ink.text3)
-                      }
+                        }
+                      }.font(.system(size: 11.5)).foregroundStyle(Ink.text3)
                     }
                   }
-                  .padding(.horizontal, 12).padding(.vertical, 10)
+                  .padding(.leading, 13).padding(.trailing, 12).padding(.vertical, 10)
                   .frame(maxWidth: .infinity, alignment: .leading)
+                  .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(tone.color).frame(width: 3)
+                      .padding(.vertical, 10).padding(.leading, 4)
+                  }
                   .background(tone.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .opacity(past ? 0.58 : 1)
@@ -686,12 +711,13 @@ struct ScheduleScreen: View {
                   }
                 }.frame(width: 44, alignment: .trailing)
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                   Button {
                     Task { await studio.task(task, done ? "reopen" : "complete") }
                   } label: {
                     Ring(value: done ? 1 : 0, size: 21)
-                  }.buttonStyle(.plain)
+                      .frame(width: 36, height: 36).contentShape(Rectangle())
+                  }.buttonStyle(.plain).padding(.horizontal, -6)
                     .sensoryFeedback(.success, trigger: done) { _, new in new }
 
                   Button {
@@ -703,11 +729,12 @@ struct ScheduleScreen: View {
                           .font(.system(size: 15, weight: .medium))
                           .foregroundStyle(done ? Ink.text3 : Ink.text)
                           .strikethrough(done, color: Ink.text3)
-                          .lineLimit(2)
+                          .lineLimit(2).multilineTextAlignment(.leading)
                         Spacer(minLength: 4)
                         Text("任务")
                           .font(.system(size: 10.5))
                           .foregroundStyle(Ink.text3)
+                          .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                           .padding(.horizontal, 6).padding(.vertical, 2)
                           .background(Ink.card, in: Capsule())
                       }
@@ -764,6 +791,8 @@ struct ScheduleScreen: View {
     let hourHeight: CGFloat = 56
     let nowMins = ScheduleClock.nowMinutes()
 
+    let gridHeight = hourHeight * 24
+
     return Card(icon: "clock", title: "24 小时时间轴", meta: "点整点可新建") {
       ZStack(alignment: .topLeading) {
         // Hour background rows
@@ -792,8 +821,9 @@ struct ScheduleScreen: View {
 
         // Practice trace bars (right edge subtle band)
         ForEach(traces) { iv in
-          let top = CGFloat(iv.startMinutes) / 60 * hourHeight
-          let height = max(18, CGFloat(iv.endMinutes - iv.startMinutes) / 60 * hourHeight)
+          let top = max(0, min(gridHeight - 18, CGFloat(iv.startMinutes) / 60 * hourHeight))
+          let rawH = max(0, CGFloat(iv.endMinutes - iv.startMinutes) / 60 * hourHeight)
+          let height = max(18, min(rawH, gridHeight - top))
           HStack(spacing: 4) {
             Capsule().fill(Ink.live).frame(width: 3)
             Text(sessionById[iv.sessionId]?.title ?? "推进")
@@ -812,9 +842,9 @@ struct ScheduleScreen: View {
         // Timed Calendar Events
         ForEach(timedEvents, id: \.sourceId) { occ in
           let s = ScheduleClock.minutes(occ.startTime)
-          let e = max(s + 25, occ.endTime.map(ScheduleClock.minutes) ?? min(1440, s + 60))
-          let top = CGFloat(s) / 60 * hourHeight
-          let height = max(28, CGFloat(e - s) / 60 * hourHeight - 2)
+          let e = min(1440, max(s + 25, occ.endTime.map(ScheduleClock.minutes) ?? min(1440, s + 60)))
+          let top = max(0, min(gridHeight - 24, CGFloat(s) / 60 * hourHeight))
+          let height = max(24, min(max(28, CGFloat(e - s) / 60 * hourHeight - 2), gridHeight - top))
           let tone = ScheduleTone.of(occ.data["tone"]?.stringValue ?? "")
           let past = ScheduleClock.isPast(day: selectedDay, endMinutes: e, today: today, nowMins: nowMins)
 
@@ -826,14 +856,14 @@ struct ScheduleScreen: View {
               VStack(alignment: .leading, spacing: 2) {
                 Text(occ.data["title"]?.stringValue ?? "")
                   .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
-                if height >= 42 {
+                if height >= 48 {
                   Text("\(occ.startTime ?? "")\(occ.endTime.map { " – \($0)" } ?? "")")
-                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.text3)
+                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.text3).lineLimit(1)
                 }
               }
               Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .padding(.horizontal, 8).padding(.vertical, height < 36 ? 3 : 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: height, alignment: .top)
             .background(tone.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -849,8 +879,8 @@ struct ScheduleScreen: View {
         ForEach(timedTasks) { task in
           let s = ScheduleClock.minutes(task.text("scheduleTime"))
           let dur = max(25, Int(task.number("scheduleDuration")) > 0 ? Int(task.number("scheduleDuration")) : 30)
-          let top = CGFloat(s) / 60 * hourHeight
-          let height = max(28, CGFloat(dur) / 60 * hourHeight - 2)
+          let top = max(0, min(gridHeight - 24, CGFloat(s) / 60 * hourHeight))
+          let height = max(24, min(max(28, CGFloat(dur) / 60 * hourHeight - 2), gridHeight - top))
           let done = task.text("status") == "completed"
 
           HStack(spacing: 8) {
@@ -870,7 +900,7 @@ struct ScheduleScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
           }
-          .padding(.horizontal, 8).padding(.vertical, 5)
+          .padding(.horizontal, 8).padding(.vertical, height < 36 ? 3 : 5)
           .frame(height: height, alignment: .top)
           .background(Ink.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
           .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Ink.line, lineWidth: 1))
@@ -891,6 +921,7 @@ struct ScheduleScreen: View {
         }
       }
       .frame(height: hourHeight * 24, alignment: .top)
+      .padding(.top, 6)
     }
   }
 }
@@ -1433,14 +1464,15 @@ struct TimeBlockSheet: View {
               } label: {
                 HStack {
                   VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title).font(Ink.row).foregroundStyle(Ink.text)
+                    Text(task.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
                     Text(TaskRules.label(TaskRules.schedule(task)))
-                      .font(.system(size: 11.5)).foregroundStyle(Ink.text3)
+                      .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
                   }
-                  Spacer()
+                  Spacer(minLength: 8)
                   Text("排入 \(formattedClock)")
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Ink.text2)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                 }
               }.listRowBackground(Ink.raised)
             }

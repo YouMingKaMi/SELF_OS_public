@@ -462,11 +462,11 @@ struct StorageIconPickerSheet: View {
             Image(systemName: "magnifyingglass")
               .font(.system(size: 13))
               .foregroundStyle(Ink.text3)
-            TextField("搜索 \(StorageIconCatalog.builtins.count) 枚线框图标（如 耳机、保温杯、吉他）…", text: $search)
+            TextField("搜索 \(StorageIconCatalog.builtins.count) 枚图标（如耳机、工具）…", text: $search)
               .font(.system(size: 14))
               .foregroundStyle(Ink.text)
               .focused($searchFocused)
-              .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             if !search.isEmpty {
               Button {
                 search = ""
@@ -474,14 +474,15 @@ struct StorageIconPickerSheet: View {
                 Image(systemName: "xmark.circle.fill")
                   .font(.system(size: 15))
                   .foregroundStyle(Ink.text3)
-                  .frame(width: 32, height: 32)
+                  .frame(width: 36, height: 36)
                   .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+              .accessibilityLabel("清除搜索")
             }
           }
           .padding(.horizontal, 12)
-          .padding(.vertical, 8)
+          .padding(.vertical, 4)
           .studioInputBox(cornerRadius: 10, fill: Ink.card, stroke: Ink.line) {
             searchFocused = true
           }
@@ -514,7 +515,7 @@ struct StorageIconPickerSheet: View {
               }
               .foregroundStyle(Ink.text2)
               .padding(.horizontal, 12)
-              .padding(.vertical, 9)
+              .frame(minHeight: 44)
               .background(Ink.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
               .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Ink.line))
               .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

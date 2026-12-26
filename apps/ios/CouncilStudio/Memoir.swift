@@ -71,6 +71,9 @@ struct MemoirScreen: View {
             Button("清除") { periodFilter = nil }
               .font(Ink.meta)
               .foregroundStyle(Ink.text2)
+              .padding(.horizontal, 8)
+              .frame(minHeight: 34)
+              .contentShape(Rectangle())
               .buttonStyle(.plain)
           }
           .cardRow()
@@ -204,20 +207,10 @@ struct MemoirScreen: View {
       .replacingOccurrences(of: "\n", with: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     return VStack(alignment: .leading, spacing: 5) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(item.title)
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(Ink.text)
-          .lineLimit(2)
-        Spacer(minLength: 4)
-        if !approx.isEmpty {
-          Text(approx)
-            .font(.system(size: 12))
-            .monospacedDigit()
-            .foregroundStyle(Ink.text3)
-            .lineLimit(1)
-        }
-      }
+      Text(item.title)
+        .font(.system(size: 16, weight: .semibold))
+        .foregroundStyle(Ink.text)
+        .lineLimit(2)
       if !snippet.isEmpty {
         Text(snippet)
           .font(Ink.meta)
@@ -228,6 +221,13 @@ struct MemoirScreen: View {
         Text("点进去补写回忆细节…")
           .font(.system(size: 12))
           .foregroundStyle(Ink.text3)
+      }
+      if !approx.isEmpty {
+        Text(approx)
+          .font(.system(size: 12))
+          .monospacedDigit()
+          .foregroundStyle(Ink.text3)
+          .lineLimit(1)
       }
     }
     .padding(.vertical, 3)
@@ -243,8 +243,9 @@ struct MemoirScreen: View {
             Text(p.title)
               .font(.system(size: 12, weight: draftPeriod == p ? .semibold : .regular))
               .foregroundStyle(draftPeriod == p ? Ink.text : Ink.text3)
+              .lineLimit(1)
               .padding(.horizontal, 12)
-              .frame(minHeight: 32)
+              .frame(minHeight: 34)
               .background(
                 draftPeriod == p ? Ink.raised : Color.clear,
                 in: Capsule()
@@ -273,7 +274,7 @@ struct MemoirScreen: View {
               quickTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? Ink.text3 : Ink.text
             )
-            .frame(width: 38, height: 38)
+            .frame(width: 44, height: 44)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -326,22 +327,25 @@ struct MemoirDetailScreen: View {
           let approx = item.text("approxTime")
           let detail = item.text("detail")
 
-          HStack(spacing: 8) {
+          let cleanDetailCount = detail.trimmingCharacters(in: .whitespacesAndNewlines).count
+          let metaParts = [
+            approx.isEmpty ? nil : approx,
+            cleanDetailCount > 0 ? "\(cleanDetailCount) 字" : nil,
+          ].compactMap { $0 }
+
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(period.title)
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(Ink.text2)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
               .padding(.horizontal, 9)
               .padding(.vertical, 3)
               .background(Ink.raised, in: Capsule())
               .overlay(Capsule().stroke(Ink.line))
-            if !approx.isEmpty {
-              Text(approx)
+            if !metaParts.isEmpty {
+              Text(metaParts.joined(separator: " · "))
                 .font(.system(size: 13))
-                .foregroundStyle(Ink.text3)
-            }
-            if !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              Text("· \(detail.trimmingCharacters(in: .whitespacesAndNewlines).count) 字")
-                .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(Ink.text3)
             }
@@ -407,6 +411,7 @@ struct MemoirDetailScreen: View {
           } label: {
             Image(systemName: "ellipsis.circle")
           }
+          .accessibilityLabel("更多操作")
         }
       }
     }
@@ -440,7 +445,7 @@ struct MemoirEditorSheet: View {
   @State private var saving = false
   @State private var loaded = false
   @State private var saveError: String?
-  private enum EditorField { case title, approx }
+  private enum EditorField { case title, approx, detail }
   @FocusState private var focusedField: EditorField?
 
   var body: some View {
@@ -473,11 +478,14 @@ struct MemoirEditorSheet: View {
           if let latest = studio.record(record.id, in: "memoir") {
             if latest.version != record.version || latest.data != record.data {
               DisclosureGroup("查看当前同步版本") {
-                VStack(alignment: .leading, spacing: 6) {
-                  Text(latest.title).bold()
-                  Text(latest.text("detail")).textSelection(.enabled)
+                ScrollView {
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text(latest.title).bold()
+                    Text(latest.text("detail")).textSelection(.enabled)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxHeight: 160)
               }
               .font(Ink.meta)
             }
@@ -490,6 +498,7 @@ struct MemoirEditorSheet: View {
 
         TextEditor(text: $detail)
           .font(.system(size: 16))
+          .focused($focusedField, equals: .detail)
           .scrollContentBackground(.hidden)
           .overlay(alignment: .topLeading) {
             if detail.isEmpty {
@@ -520,6 +529,10 @@ struct MemoirEditorSheet: View {
           Button("保存") { save() }
             .fontWeight(.semibold)
             .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("完成") { focusedField = nil }
         }
       }
     }

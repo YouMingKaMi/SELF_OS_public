@@ -2131,12 +2131,9 @@ function MobileTaskRail({
                 key={from + "-" + to}
                 d={`M18 ${y1} H${lane + r} Q${lane} ${y1} ${lane} ${y1 + dir * r} V${y2 - dir * r} Q${lane} ${y2} ${lane + r} ${y2} H18`}
                 fill="none"
-                stroke={
-                  ready
-                    ? "rgba(110, 224, 152, 0.55)"
-                    : "var(--line-3)"
-                }
-                strokeWidth="1.2"
+                stroke={ready ? "var(--live)" : "var(--line-3)"}
+                strokeOpacity={ready ? 0.78 : 1}
+                strokeWidth="1.4"
                 strokeLinecap="round"
               />
             );

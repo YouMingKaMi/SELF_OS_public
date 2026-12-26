@@ -69,31 +69,43 @@ struct MetricRow: View {
     let lo = metric.data["minimum"]?.double ?? 0
     let hi = metric.data["maximum"]?.double ?? 10
     let step = hi - lo > 20 ? 1.0 : 0.5
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 3) {
-        Text(metric.title).font(.system(size: 16, weight: selected ? .semibold : .medium)).foregroundStyle(Ink.text)
-        Text("\(TodayMetricsCard.number(lo))–\(TodayMetricsCard.number(hi)) \(metric.text("unit"))")
-          .font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.text3)
+    let isDuplicate = candidates.count > 1
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(metric.title)
+          .font(.system(size: 16, weight: selected ? .semibold : .medium))
+          .foregroundStyle(Ink.text)
+          .lineLimit(2)
+        HStack(spacing: 8) {
+          Text("\(TodayMetricsCard.number(lo))–\(TodayMetricsCard.number(hi)) \(metric.text("unit"))")
+            .font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.text3)
+            .lineLimit(1)
+          Spark(values: recent).frame(width: 48, height: 16)
+        }
       }
       Spacer(minLength: 4)
-      Spark(values: recent).frame(width: 58, height: 22)
       HStack(spacing: 0) {
         Button {
           set(max(lo, (value ?? lo + step) - step), existing: candidates.first)
         } label: {
-          Image(systemName: "minus").frame(width: 38, height: 38).contentShape(Rectangle())
+          Image(systemName: "minus").frame(width: 40, height: 40).contentShape(Rectangle())
         }
-        Text(candidates.count > 1 ? "待核对" : value.map(TodayMetricsCard.number) ?? "—")
-          .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
-          .foregroundStyle(value == nil ? Ink.text3 : Ink.text).frame(minWidth: 36).contentTransition(.numericText())
+        Text(isDuplicate ? "待核对" : value.map(TodayMetricsCard.number) ?? "—")
+          .font(.system(size: isDuplicate ? 13 : 17, weight: .semibold, design: .rounded)).monospacedDigit()
+          .foregroundStyle(isDuplicate ? Ink.amber : (value == nil ? Ink.text3 : Ink.text))
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .frame(minWidth: 36)
+          .contentTransition(.numericText())
         Button {
           set(min(hi, (value ?? lo) + (value == nil ? 0 : step)), existing: candidates.first)
         } label: {
-          Image(systemName: "plus").frame(width: 38, height: 38).contentShape(Rectangle())
+          Image(systemName: "plus").frame(width: 40, height: 40).contentShape(Rectangle())
         }
       }.buttonStyle(.plain).font(.system(size: 12, weight: .bold)).foregroundStyle(Ink.text)
         .background(Ink.raised, in: Capsule()).sensoryFeedback(.selection, trigger: value)
-        .disabled(candidates.count > 1)
+        .disabled(isDuplicate)
+        .layoutPriority(1)
     }.padding(.vertical, 11)
   }
   func set(_ value: Double, existing: Record?) {
@@ -118,7 +130,7 @@ struct MetricMonth: View {
     let days = Dictionary(grouping: monthLogs) { $0.text("day") }
     let samples = days.keys.sorted().compactMap { key in MetricRules.value(days[key] ?? []).map { (key, $0) } }
     let duplicates = days.values.filter { $0.count > 1 }.flatMap { $0 }.sorted { ($0.text("day"), $0.id) < ($1.text("day"), $1.id) }
-    Card(icon: "chart.xyaxis.line", title: metric.title, meta: "缺失的日子不计入平均") {
+    Card(icon: "chart.xyaxis.line", title: metric.title, meta: "缺日不计均") {
       MonthBar(month: $month)
       StatRow(items: [
         ("记录", "\(summary.count) 天"),
@@ -127,13 +139,14 @@ struct MetricMonth: View {
         ("最低", summary.minimum.map(TodayMetricsCard.number) ?? "—"),
       ])
       if !samples.isEmpty {
+        let monthDays = max(28, HabitRules.days(in: month).count)
         Chart(samples, id: \.0) { sample in
           LineMark(x: .value("日", Int(sample.0.suffix(2)) ?? 0), y: .value("值", sample.1))
             .foregroundStyle(Ink.text).interpolationMethod(.monotone)
           PointMark(x: .value("日", Int(sample.0.suffix(2)) ?? 0), y: .value("值", sample.1))
             .foregroundStyle(Ink.text).symbolSize(18)
         }
-        .chartXScale(domain: 1...31)
+        .chartXScale(domain: 1...monthDays)
         .chartXAxis { AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) } }
         .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
         .frame(height: 140)
@@ -145,6 +158,7 @@ struct MetricMonth: View {
           let amount = value.map(TodayMetricsCard.number) ?? "未填数值"
           Text("\(row.text("day")) · \(amount) · \(row.text("note", row.id))")
             .font(Ink.meta)
+            .monospacedDigit()
             .foregroundStyle(Ink.text3)
         }
       }
@@ -175,6 +189,7 @@ struct DaysScreen: View {
               if n > 0 { Text("天后").font(Ink.body).foregroundStyle(Ink.text2) }
             }
             Text(CalendarDays.string(first.date) + " · " + DayRule.lunarText(first.date)).font(Ink.meta)
+              .monospacedDigit()
               .foregroundStyle(Ink.text3)
           }
         }.onTapGesture { editing = first.record }
@@ -202,7 +217,7 @@ struct DaysScreen: View {
               Hairline()
               dayRow(item, date: DayRule.date(item), remaining: nil)
             }
-          }.font(Ink.row)
+          }.font(Ink.row).monospacedDigit()
         }
       }
     }
@@ -220,19 +235,24 @@ struct DaysScreen: View {
 
   private func dayRow(_ item: Record, date: Date?, remaining: Int?) -> some View {
     Button { editing = item } label: {
-      HStack(alignment: .center) {
+      HStack(alignment: .center, spacing: 8) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(item.title).font(Ink.row).foregroundStyle(Ink.text)
+          Text(item.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
           Text(
             (date.map(CalendarDays.string) ?? "日期待检查") + " · "
               + (item.text("calendar") == "lunar" ? "农历" : "公历") + " · " + Words.of(item.text("repeat"))
           ).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
         }
-        Spacer()
+        Spacer(minLength: 6)
         if let n = remaining {
-          Text(n == 0 ? "今天" : "\(n)").font(Ink.figureSmall).monospacedDigit()
-            .foregroundStyle(n <= Int(item.number("remindDays")) ? Ink.amber : Ink.text)
-          if n > 0 { Text("天").font(Ink.meta).foregroundStyle(Ink.text3) }
+          HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(n == 0 ? "今天" : "\(n)").font(Ink.figureSmall).monospacedDigit()
+              .foregroundStyle(n <= Int(item.number("remindDays")) ? Ink.amber : Ink.text)
+            if n > 0 { Text("天").font(Ink.meta).foregroundStyle(Ink.text3) }
+          }
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .layoutPriority(1)
         }
       }.padding(.vertical, 11)
     }.buttonStyle(.row)
@@ -270,12 +290,12 @@ struct DayEditor: View {
             ForEach(["once", "weekly", "monthly", "yearly", "custom"], id: \.self) { Text(Words.of($0)).tag($0) }
           }
           if repeatRule == "custom" {
-            Stepper("每 \(interval) \(Words.of(unit))", value: $interval, in: 1...1000)
+            Stepper("每 \(interval) \(Words.of(unit))", value: $interval, in: 1...1000).monospacedDigit()
             Picker("单位", selection: $unit) {
               ForEach(["day", "week", "month", "year"], id: \.self) { Text(Words.of($0)).tag($0) }
             }.pickerStyle(.segmented)
           }
-          Stepper("提前 \(remind) 天提醒", value: $remind, in: 0...60)
+          Stepper("提前 \(remind) 天提醒", value: $remind, in: 0...60).monospacedDigit()
           TextField("备注", text: $note, axis: .vertical).lineLimit(1...4)
         }.listRowBackground(Ink.raised)
         if let record {
@@ -290,6 +310,7 @@ struct DayEditor: View {
         }
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle(record == nil ? "添加日子" : "编辑日子").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -420,7 +441,7 @@ struct ChecklistsScreen: View {
           HStack(alignment: .firstTextBaseline) {
             Text("\(state.checked.count)").font(Ink.figure).monospacedDigit()
               .contentTransition(.numericText())
-            Text("/ \(state.items.count)").font(Ink.figureSmall).foregroundStyle(Ink.text3)
+            Text("/ \(state.items.count)").font(Ink.figureSmall).monospacedDigit().foregroundStyle(Ink.text3)
             Spacer()
             if !state.checked.isEmpty {
               Button("重置本次") { save(current, run: run, day: day, state: state, checked: []) }.buttonStyle(.chip)
@@ -463,8 +484,9 @@ struct ChecklistsScreen: View {
                 if index > 0 { Hairline() }
                 HStack(spacing: 12) {
                   VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(Ink.row).foregroundStyle(Ink.text2)
-                    Text("\(ChecklistRules.state(item, run: nil).items.count) 项").font(.system(size: 12)).foregroundStyle(Ink.text3)
+                    Text(item.title).font(Ink.row).foregroundStyle(Ink.text2).lineLimit(2)
+                    Text("\(ChecklistRules.state(item, run: nil).items.count) 项")
+                      .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
                   }
                   Spacer()
                   Button("恢复") {
@@ -472,12 +494,12 @@ struct ChecklistsScreen: View {
                       await setChecklistArchived(item, false)
                       selected = item.id
                     }
-                  }.buttonStyle(.chip)
+                  }.buttonStyle(.chip).fixedSize(horizontal: true, vertical: false)
                 }.padding(.vertical, 10)
               }
             }
           }
-          .font(Ink.meta).foregroundStyle(Ink.text2)
+          .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
         }
       }
     }
@@ -491,6 +513,7 @@ struct ChecklistsScreen: View {
       } label: {
         Image(systemName: "ellipsis")
       }
+      .accessibilityLabel("清单操作")
     }
     .sheet(item: $editing) { ChecklistSheet(record: $0) { selected = $0 } }
     .sheet(isPresented: $adding) { ChecklistSheet(record: nil) { selected = $0 } }
@@ -520,24 +543,35 @@ private struct ChecklistSheet: View {
   var body: some View {
     NavigationStack {
       Form {
-        TextField("场景名称", text: $name)
-        if record == nil {
-          TextField("每行一个要准备的东西", text: $input, axis: .vertical).lineLimit(3...10)
-        } else {
-          ForEach($items) { $item in
-            TextField("项目名称", text: $item.label)
-          }.onDelete { items.remove(atOffsets: $0) }
-          Button("添加项目", systemImage: "plus") {
-            items.append(ChecklistItem(id: UUID().uuidString.lowercased(), label: ""))
+        Section {
+          TextField("场景名称", text: $name)
+          if record == nil {
+            TextField("每行一个要准备的东西", text: $input, axis: .vertical).lineLimit(3...10)
+          } else {
+            ForEach($items) { $item in
+              TextField("项目名称", text: $item.label)
+            }.onDelete { items.remove(atOffsets: $0) }
+            Button("添加项目", systemImage: "plus") {
+              items.append(ChecklistItem(id: UUID().uuidString.lowercased(), label: ""))
+            }
           }
-          Button("移入回收站", role: .destructive) { confirmDelete = true }
+        }.listRowBackground(Ink.raised)
+        if record != nil {
+          Section {
+            Button("移入回收站", role: .destructive) { confirmDelete = true }
+          }.listRowBackground(Ink.raised)
         }
       }
+      .scrollContentBackground(.hidden)
+      .background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle(record == nil ? "新清单" : "编辑清单")
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
           Button("保存", action: save)
+            .fontWeight(.semibold)
             .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
               (record == nil ? input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty :
                   !items.contains { !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))

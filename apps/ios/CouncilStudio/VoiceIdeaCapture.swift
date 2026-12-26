@@ -39,6 +39,7 @@ struct VoiceIdeaCapture: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .foregroundStyle(Ink.text)
     .background(Ink.bg)
+    .presentationBackground(Ink.bg)
     .presentationDetents([.height(360), .large])
     .presentationDragIndicator(.visible)
     .interactiveDismissDisabled(capture.isRecording || capture.phase == .processing)
@@ -80,6 +81,7 @@ struct VoiceIdeaCapture: View {
           Text(Clock.digits(timeline.date.timeIntervalSince(started)))
             .font(.system(size: 54, weight: .semibold, design: .rounded))
             .monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.75)
             .accessibilityLabel("录音时长")
             .accessibilityValue(Clock.digits(timeline.date.timeIntervalSince(started)))
         }
@@ -118,20 +120,22 @@ struct VoiceIdeaCapture: View {
           .multilineTextAlignment(.center)
         if capture.hasRecording {
           Button("重试转写") { capture.retry(studio) }
-            .buttonStyle(.borderedProminent)
-            .tint(Ink.text)
-            .foregroundStyle(Ink.bg)
-          HStack(spacing: 20) {
-            Button("试听录音") { capture.play() }
-            Button("舍弃", role: .destructive) { confirmDiscard = true }
+            .buttonStyle(.pillProminent)
+          HStack(spacing: 16) {
+            Button { capture.play() } label: {
+              Text("试听录音").padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(Ink.text2)
+            Button(role: .destructive) { confirmDiscard = true } label: {
+              Text("舍弃").padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(Ink.danger)
           }
           .font(Ink.meta)
         } else if capture.micDenied, let settings = URL(string: UIApplication.openSettingsURLString) {
           Button("打开设置") { openURL(settings) }
-            .buttonStyle(.bordered)
+            .buttonStyle(.pill)
         } else {
           Button("重试录音") { Task { await capture.open() } }
-            .buttonStyle(.bordered)
+            .buttonStyle(.pill)
         }
       }
     }

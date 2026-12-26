@@ -88,22 +88,27 @@ struct JournalScreen: View {
                   .foregroundStyle(Ink.text)
                 Text("保留原日期 \(banner.day)")
                   .font(Ink.meta)
+                  .monospacedDigit()
                   .foregroundStyle(Ink.text3)
               }
-              Spacer()
+              Spacer(minLength: 4)
               Button("去查看") {
                 openDestination = banner
                 transferBanner = nil
               }
               .buttonStyle(.chip)
+              .fixedSize(horizontal: true, vertical: false)
               Button {
                 transferBanner = nil
               } label: {
                 Image(systemName: "xmark")
                   .font(.system(size: 11, weight: .semibold))
                   .foregroundStyle(Ink.text3)
+                  .frame(width: 44, height: 44)
+                  .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+              .accessibilityLabel("关闭")
             }
             .cardRow()
           }
@@ -152,6 +157,7 @@ struct JournalScreen: View {
           } header: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
               Text(String(Int(date.suffix(2)) ?? 0)).font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(Ink.text)
               Text("周" + Day.weekday(date)).font(Ink.meta).foregroundStyle(Ink.text3)
               Spacer()
@@ -225,35 +231,57 @@ struct JournalScreen: View {
     }
   }
   func header(_ title: String, _ meta: String) -> some View {
-    HStack {
-      Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2)
-      Spacer()
-      Text(meta).font(Ink.meta).foregroundStyle(Ink.text3)
+    HStack(spacing: 8) {
+      Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.text2)
+        .lineLimit(1)
+      Spacer(minLength: 4)
+      Text(meta).font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text3)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
     }.textCase(nil)
   }
   @ViewBuilder func line(_ row: Record) -> some View {
     let queued = studio.pending.last { $0.entityId == row.id }?.state == "queued"
-    HStack(alignment: .top, spacing: 10) {
+    let isDone = row.text("status") == "completed"
+    HStack(alignment: .top, spacing: 6) {
       if kind == .idea {
-        Image(systemName: row.text("status") == "completed" ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(row.text("status") == "pending" ? Ink.text3 : Ink.text2)
-          .font(.system(size: 17)).padding(.top, 1)
+        Button {
+          Task {
+            await studio.update(row, ["status": .string(isDone ? "pending" : "completed")])
+          }
+        } label: {
+          Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(row.text("status") == "pending" ? Ink.text3 : Ink.text2)
+            .font(.system(size: 17))
+            .frame(width: 36, height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, -8)
+        .padding(.top, -7)
+        .accessibilityLabel(isDone ? "恢复为待实现" : "标记为已完成")
       }
-      Text(row.text("body"))
-        .font(kind == .raw ? .system(size: 14, design: .monospaced) : Ink.body)
-        .foregroundStyle(row.text("status") == "discarded" ? Ink.text3 : Ink.text)
-        .strikethrough(row.text("status") == "completed", color: Ink.text3)
-        .lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-      if kind == .idea {
-        Text(Day.short(row.text("day"))).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-          .padding(.top, 2)
+      HStack(alignment: .top, spacing: 8) {
+        Text(row.text("body"))
+          .font(kind == .raw ? .system(size: 14, design: .monospaced) : Ink.body)
+          .foregroundStyle(row.text("status") == "discarded" ? Ink.text3 : Ink.text)
+          .strikethrough(isDone, color: Ink.text3)
+          .lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+        if kind == .idea {
+          Text(Day.short(row.text("day"))).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.top, 2)
+        }
+        if queued {
+          Image(systemName: "icloud.and.arrow.up").font(.system(size: 11)).foregroundStyle(Ink.text3)
+            .padding(.top, 3)
+        }
       }
-      if queued {
-        Image(systemName: "icloud.and.arrow.up").font(.system(size: 11)).foregroundStyle(Ink.text3)
-      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .onTapGesture { editing = row }
     }
-    .contentShape(Rectangle())
-    .onTapGesture { editing = row }
     .id(row.id)
     .listRowBackground(highlightedId == row.id ? Ink.raised : Ink.card)
     .listRowSeparatorTint(Ink.line)
@@ -330,35 +358,50 @@ struct TextEditSheet: View {
   let record: Record
   var onTransfer: (() -> Void)? = nil
   @State private var text = ""
+  @FocusState private var editorFocused: Bool
   var transferLabel: String {
     record.type == "idea" ? "移至原料" : "移至想法"
   }
   var body: some View {
     NavigationStack {
-      TextEditor(text: $text).font(Ink.body).scrollContentBackground(.hidden)
-        .padding(.horizontal, 14).background(Ink.card)
+      TextEditor(text: $text)
+        .font(Ink.body)
+        .focused($editorFocused)
+        .scrollContentBackground(.hidden)
+        .padding(.horizontal, 14)
+        .background(Ink.card)
+        .safeAreaInset(edge: .bottom) {
+          if let onTransfer {
+            HStack(spacing: 10) {
+              Button {
+                onTransfer()
+              } label: {
+                Label(transferLabel, systemImage: "arrow.left.arrow.right")
+                  .font(.system(size: 14, weight: .medium))
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+                  .padding(.vertical, 6)
+                  .contentShape(Rectangle())
+              }
+              .disabled(text != record.text("body"))
+              Spacer(minLength: 8)
+              if text != record.text("body") {
+                Text("先保存编辑再迁移")
+                  .font(.system(size: 12))
+                  .foregroundStyle(Ink.text3)
+                  .lineLimit(1)
+                  .minimumScaleFactor(0.85)
+              }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(Ink.card)
+            .overlay(alignment: .top) { Hairline() }
+          }
+        }
         .navigationTitle("编辑").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-          if let onTransfer {
-            ToolbarItem(placement: .bottomBar) {
-              HStack {
-                Button {
-                  onTransfer()
-                } label: {
-                  Label(transferLabel, systemImage: "arrow.left.arrow.right")
-                    .font(.system(size: 14))
-                }
-                .disabled(text != record.text("body"))
-                Spacer()
-                if text != record.text("body") {
-                  Text("先保存编辑再迁移")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Ink.text3)
-                }
-              }
-            }
-          }
           ToolbarItem(placement: .confirmationAction) {
             Button("保存") {
               Task {
@@ -366,6 +409,10 @@ struct TextEditSheet: View {
                 dismiss()
               }
             }.fontWeight(.semibold).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+          }
+          ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("完成") { editorFocused = false }
           }
         }
     }.studioSheet().presentationDetents([.medium, .large])
@@ -477,17 +524,10 @@ struct JournalTransferSheet: View {
   var body: some View {
     NavigationStack {
       VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 6) {
-          Text("移动而非复制")
-          Text("·")
-          Text("保留原日期 \(dayText)")
-          if targetKind == .idea {
-            Text("·")
-            Text("进入待实现")
-          }
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(Ink.text3)
+        Text("移动而非复制 · 保留原日期 \(dayText)" + (targetKind == .idea ? " · 进入待实现" : ""))
+          .font(.system(size: 12))
+          .monospacedDigit()
+          .foregroundStyle(Ink.text3)
 
         if removedExternally {
           Text("这条记录已在另一端移除，无法继续迁移。")
@@ -515,15 +555,21 @@ struct JournalTransferSheet: View {
           .background(Ink.raised, in: RoundedRectangle(cornerRadius: 10))
         }
 
-        HStack {
+        HStack(spacing: 8) {
           Text("长按拖选一段文字可仅移动选段；不选则移动整条。")
             .font(.system(size: 12))
             .foregroundStyle(Ink.text3)
-          Spacer()
+          Spacer(minLength: 4)
           if selection != nil {
             Button("清除选区") { selection = nil }
               .font(.system(size: 12))
               .foregroundStyle(Ink.text2)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 6)
+              .frame(minHeight: 34)
+              .contentShape(Rectangle())
+              .buttonStyle(.plain)
           }
         }
 
@@ -544,6 +590,7 @@ struct JournalTransferSheet: View {
           } else if let slice = selectedSlice {
             Text("移动选段（\(slice.utf16.count) 字符）→ \(targetKind.title)")
               .font(.system(size: 13, weight: .semibold))
+              .monospacedDigit()
               .foregroundStyle(Ink.text)
             Text(removesWholeSource ? "选区已覆盖全部正文，移动后原条目会从原列表移除。" : "未选中的其余文字会留在原条目中。")
               .font(.system(size: 12))
@@ -551,9 +598,11 @@ struct JournalTransferSheet: View {
           } else {
             Text("移动整条（\(bodyText.utf16.count) 字符）→ \(targetKind.title)")
               .font(.system(size: 13, weight: .semibold))
+              .monospacedDigit()
               .foregroundStyle(Ink.text)
             Text("整条移动后原条目将离开原列表，并在 \(dayText) 生成新记录。")
               .font(.system(size: 12))
+              .monospacedDigit()
               .foregroundStyle(Ink.text3)
           }
         }

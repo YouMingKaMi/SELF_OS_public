@@ -145,6 +145,10 @@ struct AchievementsScreen: View {
           }
           .font(Ink.micro)
           .foregroundStyle(Ink.text2)
+          .padding(.horizontal, 6)
+          .frame(minHeight: 32)
+          .contentShape(Rectangle())
+          .buttonStyle(.plain)
         }
         .padding(.horizontal, 4)
       }
@@ -190,6 +194,7 @@ struct AchievementsScreen: View {
         }
       }
     }
+    .toolbar(.hidden, for: .tabBar)
     .studioScreen("成就")
     .safeAreaInset(edge: .bottom) {
       Composer(
@@ -426,94 +431,123 @@ struct MobileAchievementCard: View {
     let completedAt = record.text("completedAt")
     let nextStage = allRecords.first { ($0.data["prevIds"]?.strings ?? []).contains(record.id) }
 
-    HStack(spacing: 13) {
-      AchievementEmblemBox(iconKey: record.text("icon", "check"), done: done, size: 46)
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 13) {
+        AchievementEmblemBox(iconKey: record.text("icon", "check"), done: done, size: 46)
 
-      VStack(alignment: .leading, spacing: 5) {
-        // Row 1: Title + Tag
-        HStack(spacing: 6) {
-          Text(record.title)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(done || ready ? Ink.text : Ink.text.opacity(0.84))
-            .lineLimit(1)
-          Spacer(minLength: 4)
-          if prog.autoSynced && !prog.sourceLabel.isEmpty {
-            Text("联动")
-              .font(.system(size: 10, weight: .semibold))
-              .foregroundStyle(ready ? Ink.amber : Ink.text2)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(ready ? Ink.amber.opacity(0.16) : Ink.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        VStack(alignment: .leading, spacing: 5) {
+          // Row 1: Title + Tag
+          HStack(alignment: .top, spacing: 6) {
+            Text(record.title)
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(done || ready ? Ink.text : Ink.text.opacity(0.84))
+              .lineLimit(2)
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+              if prog.autoSynced && !prog.sourceLabel.isEmpty {
+                Text("联动")
+                  .font(.system(size: 10, weight: .semibold))
+                  .foregroundStyle(ready ? Ink.amber : Ink.text2)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(ready ? Ink.amber.opacity(0.16) : Ink.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+              }
+              Text(tag)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Ink.text3)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Ink.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
           }
-          Text(tag)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(Ink.text3)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Ink.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
 
-        // Row 2: Completion record excerpt when completed, else requirement description
-        Text(
-          done && !note.isEmpty
-            ? note
-            : (prog.autoSynced && !prog.sourceLabel.isEmpty
-              ? "自动监测：\(prog.sourceLabel)"
-              : (desc.isEmpty ? (record.text("scope") == "annual" ? "年度目标" : "人生成就") : desc))
-        )
-          .font(.system(size: 12))
-          .foregroundStyle(ready ? Ink.amber : Ink.text3)
-          .lineLimit(1)
+          // Row 2: Completion record excerpt when completed, else requirement description
+          Text(
+            done && !note.isEmpty
+              ? note
+              : (prog.autoSynced && !prog.sourceLabel.isEmpty
+                ? "自动监测：\(prog.sourceLabel)"
+                : (desc.isEmpty ? (record.text("scope") == "annual" ? "年度目标" : "人生成就") : desc))
+          )
+            .font(.system(size: 12))
+            .foregroundStyle(ready ? Ink.amber : Ink.text3)
+            .lineLimit(2)
 
-        // Row 3: Ready-to-Claim Highlight Button, Progress bar, or Completion Date
-        if ready {
-          HStack(spacing: 8) {
-            Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
-              .font(.system(size: 11, weight: .medium, design: .monospaced))
-              .foregroundStyle(Ink.amber)
-            Spacer()
-            Button("已达标 · 点击达成") {
-              Task {
-                await studio.update(record, [
-                  "completed": .bool(true),
-                  "completedAt": .string(Day.today),
-                  "current": .number(max(current, target)),
-                ])
+          // Row 3 (non-ready): Progress bar or Completion Date
+          if !ready {
+            if (target > 1 || prog.autoSynced) && !done {
+              HStack(spacing: 10) {
+                Meter(value: ratio, tint: Ink.text2, height: 5)
+                Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
+                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                  .foregroundStyle(Ink.text3)
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+              }
+            } else {
+              HStack(spacing: 6) {
+                Text(done ? (completedAt.isEmpty ? "已达成" : "\(completedAt) 达成") : "未完成")
+                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                  .foregroundStyle(done ? Ink.text2 : Ink.text3)
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 4)
+                if target > 1 {
+                  Text("\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Ink.text3)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                } else if let nextStage {
+                  Text("→ \(nextStage.title)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.text3)
+                    .lineLimit(1)
+                }
               }
             }
-            .font(.system(size: 11.5, weight: .bold))
-            .foregroundStyle(.black)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Ink.amber, in: Capsule())
-            .buttonStyle(.plain)
-            .sensoryFeedback(.success, trigger: done)
-          }
-        } else if (target > 1 || prog.autoSynced) && !done {
-          HStack(spacing: 10) {
-            Meter(value: ratio, tint: Ink.text2, height: 5)
-            Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
-              .font(.system(size: 11, weight: .medium, design: .monospaced))
-              .foregroundStyle(Ink.text3)
-          }
-        } else {
-          HStack {
-            Text(done ? (completedAt.isEmpty ? "已达成" : "\(completedAt) 达成") : "未完成")
-              .font(.system(size: 11, weight: .medium, design: .monospaced))
-              .foregroundStyle(done ? Ink.text2 : Ink.text3)
-            Spacer()
-            if target > 1 {
-              Text("\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Ink.text3)
-            } else if let nextStage {
-              Text("→ \(nextStage.title)")
-                .font(.system(size: 11))
-                .foregroundStyle(Ink.text3)
-                .lineLimit(1)
-            }
           }
         }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .onTapGesture(perform: onTap)
+
+      if ready {
+        HStack(spacing: 8) {
+          Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(Ink.amber)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+          Button("已达标 · 点击达成") {
+            Task {
+              await studio.update(record, [
+                "completed": .bool(true),
+                "completedAt": .string(Day.today),
+                "current": .number(max(current, target)),
+              ])
+            }
+          }
+          .font(.system(size: 11.5, weight: .bold))
+          .foregroundStyle(.black)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 12)
+          .frame(minHeight: 32)
+          .background(Ink.amber, in: Capsule())
+          .contentShape(Capsule())
+          .buttonStyle(.plain)
+          .sensoryFeedback(.success, trigger: done)
+        }
+        .padding(.leading, 59)
       }
     }
     .padding(.horizontal, 14)
@@ -526,8 +560,6 @@ struct MobileAchievementCard: View {
       RoundedRectangle(cornerRadius: 18, style: .continuous)
         .stroke(ready ? Ink.amber.opacity(0.65) : (done ? Color.white.opacity(0.14) : Ink.line), lineWidth: ready ? 1.25 : 1)
     )
-    .contentShape(Rectangle())
-    .onTapGesture(perform: onTap)
   }
 }
 
@@ -624,12 +656,14 @@ struct AchievementDetailSheet: View {
             VStack(alignment: .leading, spacing: 2) {
               Text(done ? "已达成 · \(record.text("completedAt", Day.today))" : (prog.readyToClaim ? "已达标 · 等待你亲手确认" : "尚未完成"))
                 .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(prog.readyToClaim ? Ink.amber : Ink.text)
               Text(target > 1 || prog.autoSynced ? "当前数值 \(AchievementFormat.number(current)) / \(AchievementFormat.number(target)) \(unit)" : "真正完成时在此确认，并记录当时的时间与感想")
                 .font(.system(size: 12))
+                .monospacedDigit()
                 .foregroundStyle(Ink.text3)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Button(done ? "撤销完成" : (prog.readyToClaim ? "点击达成" : "确认完成")) {
               var patch: [String: JSONValue] = ["completed": .bool(!done)]
               if !done {
@@ -645,6 +679,7 @@ struct AchievementDetailSheet: View {
               Task { await studio.update(record, patch) }
             }
             .buttonStyle(PillStyle(prominent: !done, compact: true))
+            .fixedSize(horizontal: true, vertical: false)
             .sensoryFeedback(.impact(weight: .medium), trigger: done)
           }
         }
@@ -652,28 +687,27 @@ struct AchievementDetailSheet: View {
         // Direct Numeric Progress Card (no +/- steppers)
         if target > 1 {
           Card(icon: "chart.bar.fill", title: "当前进度", meta: "\(Int((ratio * 100).rounded()))%") {
-            HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
               Figure(
                 value: AchievementFormat.number(current),
                 unit: "/ \(AchievementFormat.number(target)) \(unit)",
                 font: Ink.figureMid
               )
-              Spacer()
-              HStack(spacing: 6) {
-                TextField("数值", text: $progressInput)
+              HStack(spacing: 8) {
+                TextField("输入当前数值", text: $progressInput)
                   .keyboardType(.decimalPad)
                   .font(.system(size: 15, weight: .medium, design: .monospaced))
                   .multilineTextAlignment(.trailing)
                   .focused($focusedField, equals: .progress)
-                  .frame(minHeight: 24)
+                  .frame(maxWidth: .infinity, minHeight: 28)
                   .padding(.horizontal, 10)
                   .padding(.vertical, 6)
-                  .frame(width: 86)
                   .studioInputBox(cornerRadius: 8, fill: Ink.bg, stroke: Ink.line) {
                     focusedField = .progress
                   }
                 Button("更新") { applyDirectProgress() }
                   .buttonStyle(PillStyle(prominent: true, compact: true))
+                  .fixedSize(horizontal: true, vertical: false)
                   .disabled(Double(progressInput.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
               }
             }
@@ -709,7 +743,11 @@ struct AchievementDetailSheet: View {
                 await studio.remove(record)
                 dismiss()
               }
-            }.font(Ink.meta).foregroundStyle(Ink.danger)
+            }
+            .font(Ink.meta)
+            .foregroundStyle(Ink.danger)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
             Spacer()
             Button("保存记录") {
               saveNote()
@@ -734,31 +772,43 @@ struct AchievementDetailSheet: View {
                 Button {
                   if !isCurrent { onSelectOther(stepItem) }
                 } label: {
-                  HStack(spacing: 12) {
-                    VStack(spacing: 0) {
-                      Rectangle()
-                        .fill(idx == 0 ? Color.clear : Ink.line)
-                        .frame(width: 1.5, height: 10)
-                      Circle()
-                        .fill(stepDone ? Ink.text : (isCurrent ? Ink.text2 : Ink.raised))
-                        .frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(Ink.text2, lineWidth: isCurrent ? 2 : 0))
-                      Rectangle()
-                        .fill(idx == progressionChain.count - 1 ? Color.clear : Ink.line)
-                        .frame(width: 1.5, height: 10)
-                    }
+                  HStack(alignment: .center, spacing: 12) {
+                    Circle()
+                      .fill(stepDone ? Ink.text : (isCurrent ? Ink.text2 : Ink.raised))
+                      .frame(width: 10, height: 10)
+                      .overlay(Circle().stroke(Ink.text2, lineWidth: isCurrent ? 2 : 0))
+                      .frame(width: 12)
                     Text("\(idx + 1).")
                       .font(.system(size: 12, design: .monospaced))
                       .foregroundStyle(Ink.text3)
+                      .lineLimit(1)
+                      .fixedSize(horizontal: true, vertical: false)
                     Text(stepItem.title)
                       .font(.system(size: 14, weight: isCurrent ? .bold : .regular))
                       .foregroundStyle(isCurrent ? Ink.text : (stepDone ? Ink.text2 : Ink.text3))
-                    Spacer()
+                      .lineLimit(2)
+                      .multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
                     Text(stepDone ? (stepItem.text("completedAt").isEmpty ? "已完成" : stepItem.text("completedAt")) : "未完成")
                       .font(.system(size: 11, design: .monospaced))
                       .foregroundStyle(stepDone ? Ink.text2 : Ink.text3)
+                      .lineLimit(1)
+                      .fixedSize(horizontal: true, vertical: false)
                   }
-                  .padding(.vertical, 4)
+                  .padding(.vertical, 8)
+                  .frame(minHeight: 44)
+                  .background(alignment: .leading) {
+                    VStack(spacing: 0) {
+                      Rectangle()
+                        .fill(idx == 0 ? Color.clear : Ink.line)
+                        .frame(width: 1.5)
+                      Rectangle()
+                        .fill(idx == progressionChain.count - 1 ? Color.clear : Ink.line)
+                        .frame(width: 1.5)
+                    }
+                    .frame(width: 12)
+                  }
+                  .contentShape(Rectangle())
                 }.buttonStyle(.plain)
               }
             }
@@ -1120,18 +1170,24 @@ struct AchievementCategoriesSheet: View {
                   .foregroundStyle(Ink.text3)
                 }
               } else {
-                HStack {
+                HStack(spacing: 8) {
                   VStack(alignment: .leading, spacing: 2) {
                     Text(cat).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
-                    Text("\(count) 项成就").font(.system(size: 12)).foregroundStyle(Ink.text3)
+                      .lineLimit(2)
+                    Text("\(count) 项成就").font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
                   }
-                  Spacer()
+                  Spacer(minLength: 4)
                   Button("重命名") {
                     renamingTarget = cat
                     renameText = cat
                   }
                   .font(Ink.meta)
                   .foregroundStyle(Ink.text2)
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+                  .padding(.horizontal, 6)
+                  .frame(minHeight: 36)
+                  .contentShape(Rectangle())
                   .buttonStyle(.plain)
 
                   Button("删除", role: .destructive) {
@@ -1139,8 +1195,12 @@ struct AchievementCategoriesSheet: View {
                   }
                   .font(Ink.meta)
                   .foregroundStyle(Ink.danger)
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+                  .padding(.horizontal, 6)
+                  .frame(minHeight: 36)
+                  .contentShape(Rectangle())
                   .buttonStyle(.plain)
-                  .padding(.leading, 10)
                 }
               }
             }
@@ -1149,6 +1209,7 @@ struct AchievementCategoriesSheet: View {
       }
       .scrollContentBackground(.hidden)
       .background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle("分类管理")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

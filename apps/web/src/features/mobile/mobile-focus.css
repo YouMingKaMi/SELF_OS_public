@@ -259,6 +259,8 @@
   line-height: 1.42;
   text-align: left;
   height: auto;
+  white-space: normal;
+  overflow: hidden;
   word-break: break-word;
   cursor: pointer;
 }
@@ -631,7 +633,13 @@
 }
 .mf-ach-claim-btn:hover:not(:disabled) {
   opacity: 0.92;
+  background: linear-gradient(90deg, var(--warn) 0%, var(--live) 100%);
+  color: #000000;
   border-color: transparent;
+}
+:root[data-theme="light"] .mf-ach-claim-btn,
+:root[data-theme="light"] .mf-ach-claim-btn:hover:not(:disabled) {
+  color: #ffffff;
 }
 
 /* ───────────── Progress Log Composer & Timeline ───────────── */

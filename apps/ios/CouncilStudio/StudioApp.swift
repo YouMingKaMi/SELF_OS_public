@@ -48,11 +48,15 @@ extension EnvironmentValues {
                 Text(notice == .completed ? "已记录 25 分钟" : "本次已作废，专注时间已保留")
                   .font(.caption).foregroundStyle(.secondary)
               }
+              .multilineTextAlignment(.center)
               .padding(.horizontal, 22)
               .padding(.vertical, 8)
               .background(.regularMaterial, in: Capsule())
+              .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
             .accessibilityHint("轻点关闭")
             .task(id: notice) {
               do {
@@ -106,7 +110,7 @@ extension EnvironmentValues {
 
 /// Every feature, where it lives and how it looks in lists.
 enum Feature: String, CaseIterable, Identifiable, Hashable {
-  case focus, schedule, practice, tasks, achievements, habits, ideas, reading, checklists, thoughts
+  case focus, sprint, schedule, practice, tasks, achievements, habits, ideas, reading, checklists, thoughts
   case expenses, treasury, freedom
   case chronicle, memoir, excerpts, storage, raw, monthly, metrics, days
   case notes
@@ -114,6 +118,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   var name: String {
     switch self {
     case .focus: "当下焦点"
+    case .sprint: "Sprint 阶段目标"
     case .schedule: "日程"
     case .practice: "个人推进台"
     case .tasks: "任务"
@@ -140,6 +145,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   var symbol: String {
     switch self {
     case .focus: "target"
+    case .sprint: "point.3.connected.trianglepath.dotted"
     case .schedule: "calendar.day.timeline.left"
     case .practice: "scope"
     case .tasks: "checklist"
@@ -165,7 +171,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   }
   var department: String {
     switch self {
-    case .focus, .schedule, .practice, .tasks, .achievements, .ideas, .reading, .checklists: "执行部"
+    case .focus, .sprint, .schedule, .practice, .tasks, .achievements, .ideas, .reading, .checklists: "执行部"
     case .expenses, .treasury, .freedom: "财政部"
     case .chronicle, .memoir, .excerpts, .storage, .raw, .monthly, .metrics, .days, .thoughts, .habits: "档案库"
     case .notes: "中科院"
@@ -174,6 +180,7 @@ enum Feature: String, CaseIterable, Identifiable, Hashable {
   @MainActor @ViewBuilder var screen: some View {
     switch self {
     case .focus: FocusScreen()
+    case .sprint: SprintScreen()
     case .schedule: ScheduleScreen()
     case .practice: PracticeScreen()
     case .tasks: TasksScreen()
@@ -349,8 +356,10 @@ private struct ShortcutTaskDetail: View {
             ContentUnavailableView("找不到这项任务", systemImage: "checklist")
           }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Ink.card)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-      }
+      }.studioSheet()
     }
   }
 }

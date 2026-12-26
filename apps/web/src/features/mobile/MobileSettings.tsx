@@ -276,6 +276,7 @@ export function MobileSettings({
             </div>
           </div>
           <InkSegmented
+            onCard
             options={[
               { value: "stable", label: "正式版" },
               { value: "beta", label: "测试版" },
@@ -667,13 +668,13 @@ function ConflictsSubPage({
                     <div className="mk-row-sub warn">{reason}</div>
                   </div>
 
-                  <blockquote className="mfx-quote">
+                  <blockquote className="mfx-quote selectable-text">
                     <span className="mfx-quote-label">本机改动</span>
                     {summary.local.map((line, index) => <div key={index}>{line}</div>)}
                   </blockquote>
 
                   {summary.server && (
-                    <blockquote className="mfx-quote">
+                    <blockquote className="mfx-quote selectable-text">
                       <span className="mfx-quote-label">服务器当前 · {summary.server.metadata}</span>
                       {summary.server.lines.map((line, index) => <div key={index}>{line}</div>)}
                     </blockquote>

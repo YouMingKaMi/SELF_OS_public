@@ -1134,6 +1134,7 @@ button.row-main:hover strong {
   width: 100%;
   height: auto;
   overflow: visible;
+  touch-action: pan-y;
 }
 .chart svg text {
   font-family: var(--mono);
@@ -1717,6 +1718,8 @@ button.row-main:hover strong {
   display: grid;
   place-items: center;
   padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--scrim);
   backdrop-filter: blur(10px);
 }

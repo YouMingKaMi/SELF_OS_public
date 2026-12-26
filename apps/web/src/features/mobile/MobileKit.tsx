@@ -611,8 +611,13 @@ export function InkDayStrip({
   }, [day, nowDay]);
 
   useEffect(() => {
-    const activeEl = stripRef.current?.querySelector<HTMLElement>(".mk-day-pill.active");
-    activeEl?.scrollIntoView({ behavior: "instant", inline: "center", block: "nearest" });
+    const strip = stripRef.current;
+    const activeEl = strip?.querySelector<HTMLElement>(".mk-day-pill.active");
+    if (!strip || !activeEl) return;
+    const sRect = strip.getBoundingClientRect();
+    const aRect = activeEl.getBoundingClientRect();
+    const delta = aRect.left + aRect.width / 2 - (sRect.left + sRect.width / 2);
+    strip.scrollLeft = Math.max(0, strip.scrollLeft + delta);
   }, [day]);
 
   return (
@@ -785,10 +790,12 @@ export function InkSwitch({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -796,8 +803,11 @@ export function InkSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       className={"mk-switch" + (checked ? " on" : "")}
-      onClick={() => onChange(!checked)}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
     >
       <span className="mk-switch-thumb" />
     </button>
@@ -828,7 +838,15 @@ export function InkSheet({
   useBackDismiss(open, onClose);
   if (!open) return null;
   return createPortal(
-    <div className="mk-sheet-backdrop" onClick={onClose}>
+    <div
+      className="mk-sheet-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      onTouchStart={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+    >
       <div className="mk-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="mk-sheet-handle" />
         <div className="mk-sheet-header">
@@ -882,7 +900,15 @@ export function InkActionSheet({
   useBackDismiss(open, onClose);
   if (!open) return null;
   return createPortal(
-    <div className="mk-action-backdrop" onClick={onClose}>
+    <div
+      className="mk-action-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      onTouchStart={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+    >
       <div className="mk-action-stack" onClick={(e) => e.stopPropagation()}>
         <div className="mk-action-group">
           {title && <div className="mk-action-title">{title}</div>}
@@ -950,6 +976,84 @@ export function InkSpark({
   );
 }
 
+function useChartScrub(
+  count: number,
+  selected: number | null,
+  setSelected: React.Dispatch<React.SetStateAction<number | null>>,
+  mode: "bucket" | "vertex",
+) {
+  const dragRef = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    scrubbing: boolean;
+    moved: boolean;
+  } | null>(null);
+
+  const pickIndex = (el: SVGSVGElement, clientX: number) => {
+    const rect = el.getBoundingClientRect();
+    const ratio = (clientX - rect.left) / Math.max(1, rect.width);
+    const raw =
+      mode === "bucket"
+        ? Math.floor(ratio * count)
+        : Math.round(ratio * Math.max(0, count - 1));
+    return Math.max(0, Math.min(count - 1, raw));
+  };
+
+  return {
+    onPointerDown: (e: React.PointerEvent<SVGSVGElement>) => {
+      if (count <= 0) return;
+      if (e.pointerType !== "touch") {
+        setSelected(pickIndex(e.currentTarget, e.clientX));
+        return;
+      }
+      dragRef.current = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        scrubbing: false,
+        moved: false,
+      };
+    },
+    onPointerMove: (e: React.PointerEvent<SVGSVGElement>) => {
+      if (count <= 0) return;
+      if (e.pointerType !== "touch") {
+        if (e.buttons === 0 && e.pointerType === "mouse") return;
+        setSelected(pickIndex(e.currentTarget, e.clientX));
+        return;
+      }
+      const drag = dragRef.current;
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = Math.abs(e.clientX - drag.x);
+      const dy = Math.abs(e.clientY - drag.y);
+      if (dx > 8 || dy > 8) drag.moved = true;
+      if (!drag.scrubbing && dx > 8 && dx > dy) {
+        drag.scrubbing = true;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic events.
+        }
+      }
+      if (drag.scrubbing) {
+        setSelected(pickIndex(e.currentTarget, e.clientX));
+      }
+    },
+    onPointerUp: (e: React.PointerEvent<SVGSVGElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.id !== e.pointerId) return;
+      dragRef.current = null;
+      if (!drag.moved && count > 0) {
+        const idx = pickIndex(e.currentTarget, e.clientX);
+        setSelected(selected === idx ? null : idx);
+      }
+    },
+    onPointerCancel: () => {
+      dragRef.current = null;
+    },
+  };
+}
+
 export function InkBarChart({
   points,
   label,
@@ -964,7 +1068,15 @@ export function InkBarChart({
   height?: number;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
+  const firstX = points[0]?.x;
+  const lastX = points.at(-1)?.x;
+  useEffect(() => {
+    setSelected(null);
+  }, [points.length, firstX, lastX]);
+  const scrub = useChartScrub(points.length, selected, setSelected, "bucket");
   if (points.length === 0) return <InkEmpty text="暂无数据" />;
+  const safeSelected =
+    selected !== null && selected >= 0 && selected < points.length ? selected : null;
   const max = Math.max(1, ...points.map((p) => p.y));
   const vbW = 300;
   const padL = 4;
@@ -976,9 +1088,9 @@ export function InkBarChart({
   const step = plotW / points.length;
   const barW = Math.max(3, Math.min(12, step * 0.56));
   const active =
-    selected !== null
-      ? points[selected]
-      : points.findLast((p) => p.y > 0) ?? points.at(-1);
+    (safeSelected !== null ? points[safeSelected] : undefined) ??
+    points.findLast((p) => p.y > 0) ??
+    points.at(-1);
   const fmt = (v: number) =>
     formatValue
       ? formatValue(v)
@@ -999,24 +1111,7 @@ export function InkBarChart({
       <svg
         className="mk-chart-svg"
         viewBox={`0 0 ${vbW} ${height}`}
-        onPointerMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-          const idx = Math.max(
-            0,
-            Math.min(points.length - 1, Math.floor(ratio * points.length)),
-          );
-          setSelected(idx);
-        }}
-        onPointerDown={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-          const idx = Math.max(
-            0,
-            Math.min(points.length - 1, Math.floor(ratio * points.length)),
-          );
-          setSelected(idx);
-        }}
+        {...scrub}
       >
         <line
           x1={padL}
@@ -1044,11 +1139,11 @@ export function InkBarChart({
                 fill={
                   p.y <= 0
                     ? "var(--surface-3)"
-                    : selected === i || p.highlight
+                    : safeSelected === i || p.highlight
                       ? "var(--text)"
                       : "var(--text-2)"
                 }
-                opacity={selected !== null && selected !== i ? 0.55 : 1}
+                opacity={safeSelected !== null && safeSelected !== i ? 0.55 : 1}
               />
               {showLabel && (
                 <text
@@ -1083,8 +1178,16 @@ export function InkLineChart({
   height?: number;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
+  const firstX = points[0]?.x;
+  const lastX = points.at(-1)?.x;
+  useEffect(() => {
+    setSelected(null);
+  }, [points.length, firstX, lastX]);
+  const scrub = useChartScrub(points.length, selected, setSelected, "vertex");
   const valid = points.filter((p): p is { x: string; y: number; label?: string } => p.y !== null && Number.isFinite(p.y));
   if (valid.length === 0) return <InkEmpty text="有记录后，这里会显示趋势" />;
+  const safeSelected =
+    selected !== null && selected >= 0 && selected < points.length ? selected : null;
 
   const min = Math.min(...valid.map((p) => p.y));
   const max = Math.max(...valid.map((p) => p.y));
@@ -1115,7 +1218,7 @@ export function InkLineChart({
   });
 
   const active =
-    (selected !== null ? points[selected] : undefined) ??
+    (safeSelected !== null ? points[safeSelected] : undefined) ??
     points.findLast((p) => p.y !== null);
   const fmt = (v: number) =>
     formatValue
@@ -1138,21 +1241,7 @@ export function InkLineChart({
       <svg
         className="mk-chart-svg"
         viewBox={`0 0 ${vbW} ${height}`}
-        onPointerDown={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-          setSelected(
-            Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1)))),
-          );
-        }}
-        onPointerMove={(e) => {
-          if (e.buttons === 0 && e.pointerType === "mouse") return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-          setSelected(
-            Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1)))),
-          );
-        }}
+        {...scrub}
       >
         {[0, 0.5, 1].map((t) => {
           const y = padT + plotH * t;
@@ -1184,15 +1273,15 @@ export function InkLineChart({
                 key={i}
                 cx={xAt(i)}
                 cy={yAt(p.y)}
-                r={selected === i ? 4 : 2.3}
+                r={safeSelected === i ? 4 : 2.3}
                 fill="var(--text)"
               />
             ),
           )}
-        {selected !== null && points[selected]?.y !== null && (
+        {safeSelected !== null && points[safeSelected]?.y != null && (
           <line
-            x1={xAt(selected)}
-            x2={xAt(selected)}
+            x1={xAt(safeSelected)}
+            x2={xAt(safeSelected)}
             y1={padT}
             y2={padT + plotH}
             stroke="var(--line-3)"

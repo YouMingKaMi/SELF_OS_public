@@ -1,6 +1,6 @@
 import { discardUnusedHabit, unusedHabitRows } from "../habit-cleanup.ts";
 import { useReleaseChannel } from "../workspace-config.ts";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   enqueueTogether,
   put,
@@ -128,41 +128,66 @@ export function MobileHabitLine({
           ? "已完成"
           : "待记录";
 
+  const resetTimer = useRef<number | null>(null);
   function clearPress() {
     if (pressTimer.current !== null) {
       window.clearTimeout(pressTimer.current);
       pressTimer.current = null;
     }
   }
+  function scheduleLongPressReset() {
+    clearPress();
+    if (!longPressed.current) return;
+    if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
+    resetTimer.current = window.setTimeout(() => {
+      longPressed.current = false;
+      resetTimer.current = null;
+    }, 350);
+  }
+  useEffect(
+    () => () => {
+      clearPress();
+      if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
+    },
+    [],
+  );
 
   return (
-    <div
-      className="mh-line"
-      onClick={() => {
-        if (longPressed.current) {
+    <>
+      <div
+        className="mh-line"
+        onClick={() => {
+          if (longPressed.current) {
+            longPressed.current = false;
+            return;
+          }
+          onSelect?.();
+        }}
+        onContextMenu={(e) => {
+          if (!onContext) return;
+          if ((e.target as HTMLElement | null)?.closest("button, input, .mh-stepper, .mh-check-strip")) return;
+          e.preventDefault();
+          clearPress();
+          if (!longPressed.current) onContext();
+        }}
+        onTouchStart={(e) => {
+          if (!onContext) return;
+          if ((e.target as HTMLElement | null)?.closest("button, input, .mh-stepper, .mh-check-strip")) return;
           longPressed.current = false;
-          return;
-        }
-        onSelect?.();
-      }}
-      onContextMenu={(e) => {
-        if (!onContext) return;
-        e.preventDefault();
-        onContext();
-      }}
-      onTouchStart={() => {
-        if (!onContext) return;
-        longPressed.current = false;
-        clearPress();
-        pressTimer.current = window.setTimeout(() => {
-          longPressed.current = true;
-          onContext();
-        }, 480);
-      }}
-      onTouchEnd={clearPress}
-      onTouchMove={clearPress}
-      onTouchCancel={clearPress}
-    >
+          if (resetTimer.current !== null) {
+            window.clearTimeout(resetTimer.current);
+            resetTimer.current = null;
+          }
+          clearPress();
+          pressTimer.current = window.setTimeout(() => {
+            longPressed.current = true;
+            onContext();
+          }, 480);
+        }}
+        onTouchEnd={scheduleLongPressReset}
+        onTouchMove={clearPress}
+        onTouchCancel={scheduleLongPressReset}
+      >
       <div className="mh-line-top">
         <InkRing
           progress={progress}
@@ -242,6 +267,7 @@ export function MobileHabitLine({
           })}
         </div>
       )}
+      </div>
 
       {(() => {
         const trimmed = typed.replace(/[，,]/g, ".").trim();
@@ -287,7 +313,7 @@ export function MobileHabitLine({
           </InkSheet>
         );
       })()}
-    </div>
+    </>
   );
 }
 
@@ -909,7 +935,6 @@ function HabitPlanSheet({
         </div>
         <div className="mk-form-row">
           <InkSegmented
-            onCard
             options={[
               { value: "binary", label: "打卡" },
               { value: "quantity", label: "数量" },

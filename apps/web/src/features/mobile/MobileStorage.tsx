@@ -1725,7 +1725,9 @@ function ItemEditorSheet({
     setQuantity(Math.max(1, num(item, "quantity", 1)));
     setAliases(str(item, "aliases"));
     setNote(str(item, "note"));
-  }, [open, item?.id, item?.version, defaultBoxId]);
+    // Re-initialize only when opening or switching target item, not on background/verify version bumps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, item?.id, defaultBoxId]);
 
   const cleanName = name.trim();
   const canSave =

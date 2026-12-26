@@ -23,8 +23,8 @@
     --line-3: rgba(255, 255, 255, 0.19);
     --text: rgba(255, 255, 255, 0.94);
     --text-2: rgba(255, 255, 255, 0.58);
-    --text-3: rgba(255, 255, 255, 0.4);
-    --text-4: rgba(255, 255, 255, 0.26);
+    --text-3: rgba(255, 255, 255, 0.44);
+    --text-4: rgba(255, 255, 255, 0.36);
     --solid: rgba(255, 255, 255, 0.94);
     --solid-text: #000000;
     --live: #4ddb87;
@@ -48,9 +48,9 @@
     --line-2: rgba(0, 0, 0, 0.1);
     --line-3: rgba(0, 0, 0, 0.18);
     --text: rgba(24, 24, 24, 0.94);
-    --text-2: rgba(24, 24, 24, 0.58);
-    --text-3: rgba(24, 24, 24, 0.42);
-    --text-4: rgba(24, 24, 24, 0.28);
+    --text-2: rgba(24, 24, 24, 0.72);
+    --text-3: rgba(24, 24, 24, 0.56);
+    --text-4: rgba(24, 24, 24, 0.4);
     --solid: #181818;
     --solid-text: #ffffff;
     --scrim: rgba(0, 0, 0, 0.35);
@@ -93,6 +93,9 @@
     border-radius: 16px;
     background: var(--surface-2);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  }
+  :root[data-theme="light"] .toast {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   }
   .pairing-card {
     border: 0;

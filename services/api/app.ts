@@ -22,6 +22,7 @@ import {
   syncScopeSchema,
   type SyncScope,
 } from "../../packages/contracts/snapshot.ts";
+import { projectSprint, projectSprints, validSprintDay } from "../../modules/sprint/index.ts";
 
 /** What a request presents. Exactly one of bearer / cookie is used. */
 export type Presented = {
@@ -207,6 +208,44 @@ export function buildApp(
     return reply.code(500).send({ error: "INTERNAL" });
   });
   const caller = (req: FastifyRequest) => callers.get(req)!;
+
+  const sprintTypes = ["sprint", "sprintLine", "sprintStage", "sprintNode", "sprintEntry", "domain"] as const;
+  const shanghaiDay = () => new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  const sprintDay = (value: string | undefined) => {
+    const day = value ?? shanghaiDay();
+    if (!validSprintDay(day)) throw new Error("INVALID_DAY");
+    return day;
+  };
+  app.get<{ Querystring: { day?: string } }>("/v1/sprints", {
+    schema: {
+      querystring: {
+        type: "object", additionalProperties: false,
+        properties: { day: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" } },
+      },
+    },
+  }, async (req) => projectSprints(
+    (await sync.readLive(caller(req).owner, sprintTypes)).rows,
+    sprintDay(req.query.day),
+  ));
+  app.get<{ Params: { id: string }; Querystring: { day?: string } }>("/v1/sprints/:id", {
+    schema: {
+      params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
+      querystring: {
+        type: "object", additionalProperties: false,
+        properties: { day: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" } },
+      },
+    },
+  }, async (req, reply) => {
+    const projection = projectSprint(
+      (await sync.readLive(caller(req).owner, sprintTypes)).rows,
+      req.params.id,
+      sprintDay(req.query.day),
+    );
+    if (!projection) return reply.code(404).send({ error: "NOT_FOUND" });
+    return projection;
+  });
 
   app.post<{ Body: Command }>(
     "/v1/commands",

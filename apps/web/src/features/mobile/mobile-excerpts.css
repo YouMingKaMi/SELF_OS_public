@@ -22,15 +22,34 @@
   font-size: 12px;
   height: auto;
 }
+.m-excerpts-pill:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--line-3);
+}
 
-.m-excerpts-pill.active {
-  background: var(--ink-fg, var(--text));
-  color: var(--ink-bg, var(--bg));
-  border-color: var(--ink-fg, var(--text));
+.m-excerpts-pill.active,
+.m-excerpts-pill.active:hover:not(:disabled) {
+  background: var(--solid);
+  color: var(--solid-text);
+  border-color: var(--solid);
+  font-weight: 600;
 }
 
 .m-excerpts-stroll {
-  border-left: 3px solid var(--ink-fg, var(--text));
+  position: relative;
+  overflow: hidden;
+  padding-left: 22px;
+}
+.m-excerpts-stroll::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--text);
 }
 
 .m-excerpts-stroll-head {
@@ -43,13 +62,16 @@
   margin-bottom: 8px;
 }
 
-.m-excerpts-stroll-head button {
+.m-excerpts-stroll-head button,
+.m-excerpts-stroll-head button:hover:not(:disabled) {
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  min-height: 32px;
   height: auto;
   font-size: 12px;
-  color: var(--ink-muted, var(--text-3));
+  color: var(--text-3);
 }
 
 .m-excerpts-list {
@@ -65,7 +87,19 @@
 }
 
 .m-excerpts-card.starred {
-  border-left: 3px solid var(--ink-fg, var(--text));
+  position: relative;
+  overflow: hidden;
+  padding-left: 22px;
+}
+.m-excerpts-card.starred::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--text);
 }
 
 .m-excerpts-quote {
@@ -95,13 +129,16 @@
   color: var(--ink-muted, var(--text-3));
 }
 
-.m-excerpts-meta button {
+.m-excerpts-meta button,
+.m-excerpts-meta button:hover:not(:disabled) {
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  min-height: 32px;
   height: auto;
   font-size: 12px;
-  color: var(--ink-fg, var(--text));
+  color: var(--text);
 }
 
 .m-excerpts-tags {
@@ -114,18 +151,24 @@
 
 .m-excerpts-actions {
   display: flex;
-  gap: 12px;
-  padding-top: 8px;
+  gap: 8px;
+  padding-top: 4px;
   border-top: 1px solid var(--ink-line, var(--line));
 }
 
-.m-excerpts-actions button {
+.m-excerpts-actions button,
+.m-excerpts-actions button:hover:not(:disabled) {
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 6px 8px;
+  margin-left: -4px;
+  min-height: 32px;
   height: auto;
   font-size: 12px;
-  color: var(--ink-muted, var(--text-3));
+  color: var(--text-3);
+}
+.m-excerpts-sheet-foot button.danger:hover:not(:disabled) {
+  color: var(--danger);
 }
 
 .m-excerpts-form {

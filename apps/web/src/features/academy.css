@@ -774,6 +774,14 @@
 .ms-shell .ac-tools button {
   min-height: 44px;
 }
+.ms-shell .ac-tools .stepper {
+  height: 40px;
+}
+.ms-shell .ac-tools .stepper > button {
+  width: 36px;
+  min-height: 0;
+  height: 100%;
+}
 .ms-shell .academy-today {
   display: block;
   padding-bottom: 6px;
@@ -781,6 +789,11 @@
 .ms-shell .ac-mobile-goal {
   display: block;
   margin-bottom: 6px;
+}
+:root[data-theme="light"] .ms-shell .segmented button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 /* ───────────── Responsive Container Queries ───────────── */
@@ -793,7 +806,8 @@
   .academy-directory > .stats-strip,
   .ac-overview > .stats-strip,
   .ac-layout .stats-strip,
-  .academy-time .rhythm .stats-strip {
+  .academy-time .rhythm .stats-strip,
+  .academy-time .pomo-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ac-layout .stats-strip strong {

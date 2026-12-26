@@ -18,7 +18,7 @@ import {
   type AnyEntity as Entity,
 } from "../../data/entities.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { useCurrentPeriod, arr, num, perform, str, today } from "../../ui/shared.tsx";
+import { useCurrentPeriod, useSelectableRow, arr, num, perform, str, today } from "../../ui/shared.tsx";
 import { nextOccurrence } from "../calendar-model.ts";
 import {
   InkActionSheet,
@@ -198,7 +198,7 @@ export function MobileImportantDays() {
       </MobileToolbar>
 
       {hero && hero.days !== null && (
-        <InkCard className="mfx-hero-card" onClick={() => openEdit(hero.e)}>
+        <HeroDayCard onOpen={() => openEdit(hero.e)}>
           <div className="mfx-hero-eyebrow">下一个</div>
           <div className="mfx-hero-title">{str(hero.e, "name")}</div>
           <div className="mfx-hero-count">
@@ -222,7 +222,7 @@ export function MobileImportantDays() {
           {str(hero.e, "note") && (
             <div className="mfx-hero-note selectable-text">{str(hero.e, "note")}</div>
           )}
-        </InkCard>
+        </HeroDayCard>
       )}
 
       {restUpcoming.length > 0 && (
@@ -532,7 +532,6 @@ function ImportantDaySheet({
             <span className="mk-form-label">历法</span>
             <div style={{ width: 156 }}>
               <InkSegmented
-                onCard
                 value={calendar}
                 onChange={handleCalendarChange}
                 options={[
@@ -672,7 +671,6 @@ function ImportantDaySheet({
               <div className="mk-form-row col">
                 <span className="mk-form-label">单位</span>
                 <InkSegmented
-                  onCard
                   value={unit}
                   onChange={setUnit}
                   options={[
@@ -946,6 +944,21 @@ export function MobileMetrics() {
   );
 }
 
+function HeroDayCard({
+  onOpen,
+  children,
+}: {
+  onOpen: () => void;
+  children: React.ReactNode;
+}) {
+  const selectableRow = useSelectableRow();
+  return (
+    <section className="mk-card mfx-hero-card" {...selectableRow(onOpen)}>
+      {children}
+    </section>
+  );
+}
+
 function MetricQuickInput({
   onEditing,
   label,
@@ -962,22 +975,31 @@ function MetricQuickInput({
   onCommit: (next: number) => void;
 }) {
   const [draft, setDraft] = useState(value === null ? "" : formatNumber(value));
+  const dirtyRef = useRef(false);
+  const latestRef = useRef({ draft, value, onCommit });
+  latestRef.current = { draft, value, onCommit };
 
-  function commit() {
-    const trimmed = draft.trim();
+  function flush(restoreOnInvalid: boolean) {
+    const { draft: cur, value: base, onCommit: save } = latestRef.current;
+    dirtyRef.current = false;
+    const trimmed = cur.trim();
     if (!trimmed) {
-      setDraft(value === null ? "" : formatNumber(value));
+      if (restoreOnInvalid) setDraft(base === null ? "" : formatNumber(base));
       return;
     }
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || parsed < -100000) {
-      setDraft(value === null ? "" : formatNumber(value));
+      if (restoreOnInvalid) setDraft(base === null ? "" : formatNumber(base));
       return;
     }
-    if (value === null || Math.abs(parsed - value) > 1e-9) {
-      onCommit(parsed);
+    if (base === null || Math.abs(parsed - base) > 1e-9) {
+      save(parsed);
     }
   }
+
+  useEffect(() => () => {
+    if (dirtyRef.current) flush(false);
+  }, []);
 
   return (
     <input
@@ -991,9 +1013,15 @@ function MetricQuickInput({
       placeholder="—"
       value={draft}
       onClick={(e) => e.stopPropagation()}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        dirtyRef.current = true;
+        setDraft(e.target.value);
+      }}
       onFocus={() => onEditing(true)}
-      onBlur={() => { onEditing(false); commit(); }}
+      onBlur={() => {
+        onEditing(false);
+        flush(true);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.currentTarget.blur();

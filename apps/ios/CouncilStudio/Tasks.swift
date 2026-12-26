@@ -115,7 +115,7 @@ struct TasksScreen: View {
         } else {
           VStack(alignment: .leading, spacing: 7) {
             if filter == "next" && query.isEmpty {
-              Text("\(subset.count) 项可做").font(Ink.meta).foregroundStyle(Ink.text3)
+              Text("\(subset.count) 项可做").font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text3)
             }
             ChipBar(options: views, selection: $filter)
           }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
@@ -156,8 +156,11 @@ struct TasksScreen: View {
               ForEach(visible) { task in
                 taskLine(task, blockers: openBlockers[task.id] ?? [], unlocks: unlocks[task.id] ?? 0,
                   listName: task.text("listId") == listID ? nil : folderPath(task.text("listId")),
-                  pending: pendingIDs.contains(task.id), now: countdownNow)
-                if task.id != visible.last?.id { Divider().padding(.leading, 44) }
+                  pending: pendingIDs.contains(task.id), now: countdownNow, fixedHeight: true)
+                .frame(height: 50)
+                .overlay(alignment: .bottom) {
+                  if task.id != visible.last?.id { Divider().padding(.leading, 44) }
+                }
               }
             }
             .background(alignment: .leading) { TaskListRail(tasks: visible, blockers: openBlockers) }
@@ -192,23 +195,26 @@ struct TasksScreen: View {
     .safeAreaInset(edge: .bottom) {
       VStack(spacing: 8) {
         if let notice {
-          HStack {
+          HStack(spacing: 8) {
             Text(notice.text).font(Ink.meta).lineLimit(2)
-            Spacer()
-            Button("撤销") {
+            Spacer(minLength: 8)
+            Button {
               guard let item = byID[notice.id], item.text("status") == "completed" else { self.notice = nil; return }
               Task { if await studio.task(item, "reopen") { self.notice = nil } }
-            }.font(.system(size: 13, weight: .semibold))
-          }.padding(12).background(Ink.raised, in: RoundedRectangle(cornerRadius: 12))
+            } label: {
+              Text("撤销").font(.system(size: 13, weight: .semibold))
+                .fixedSize().padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
+            }.buttonStyle(.plain).layoutPriority(1)
+          }.padding(.horizontal, 12).padding(.vertical, 8).background(Ink.raised, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.line))
             .padding(.horizontal, 16)
             .accessibilityElement(children: .contain)
         }
         if !imported.isEmpty && notice == nil {
-          HStack {
-            Text("已保存 \(imported.count) 项").font(Ink.meta)
-            Spacer()
-            Button("撤销") {
+          HStack(spacing: 8) {
+            Text("已保存 \(imported.count) 项").font(Ink.meta).monospacedDigit()
+            Spacer(minLength: 8)
+            Button {
               let ids = imported
               Task {
                 let byID = Dictionary(uniqueKeysWithValues: studio.all("task").map { ($0.id, $0) })
@@ -217,8 +223,11 @@ struct TasksScreen: View {
                   imported = []
                 }
               }
-            }.font(.system(size: 13, weight: .semibold))
-          }.padding(12).background(Ink.raised, in: RoundedRectangle(cornerRadius: 12))
+            } label: {
+              Text("撤销").font(.system(size: 13, weight: .semibold))
+                .fixedSize().padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
+            }.buttonStyle(.plain).layoutPriority(1)
+          }.padding(.horizontal, 12).padding(.vertical, 8).background(Ink.raised, in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal, 16)
         }
         Composer(text: $draft, placeholder: scoped ? "添加事项" : "记到收件箱") { quickAdd() }
@@ -313,15 +322,19 @@ struct TasksScreen: View {
     }
     .onChange(of: graph) { _, _ in linking = false; source = nil }
     .sheet(isPresented: $pickingDay) {
-      VStack {
-        DatePicker("日期", selection: $pickedDay, displayedComponents: .date)
-          .datePickerStyle(.graphical)
-        Button("查看这天") {
-          plannedDay = pickedDay
-          pickingDay = false
-        }.buttonStyle(.borderedProminent)
-      }.padding().presentationDetents([.medium]).presentationBackground(Ink.card)
-        .environment(\.calendar, CalendarDays.calendar)
+      ScrollView {
+        VStack(spacing: 12) {
+          DatePicker("日期", selection: $pickedDay, displayedComponents: .date)
+            .datePickerStyle(.graphical)
+          Button("查看这天") {
+            plannedDay = pickedDay
+            pickingDay = false
+          }.buttonStyle(.pillProminent)
+        }.padding()
+      }
+      .presentationDetents([.height(480), .large]).presentationBackground(Ink.card)
+      .environment(\.calendar, CalendarDays.calendar)
+      .environment(\.locale, Locale(identifier: "zh_CN"))
     }
     .sheet(isPresented: $organizing) { OrganizeTasksSheet(listID: listID) { imported = $0 } }
     .sheet(item: $editing) { TaskSheet(record: $0, onComplete: complete) }
@@ -553,12 +566,21 @@ struct TasksScreen: View {
       .map { ($0.key, $0.value) }
   }
 
-  private func taskLine(_ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool, now: Date)
-    -> some View
-  {
+  private func taskLine(
+    _ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool, now: Date,
+    fixedHeight: Bool = false
+  ) -> some View {
     let done = task.text("status") == "completed"
     let dropped = task.text("status") == "discarded"
     let canCheck = !dropped && (done || blockers.isEmpty)
+    let late = TaskRules.overdueDays(task, day: businessDay)
+    let schedule = TaskRules.schedule(task)
+    let dur = Int(task.number("scheduleDuration"))
+    let focusTitle = studio.record(task.text("focusId"), in: "focus")?.title
+    let secondaryParts: [String] = [
+      listName.flatMap { $0.isEmpty ? nil : $0 },
+      focusTitle.flatMap { $0.isEmpty ? nil : "◎ \($0)" },
+    ].compactMap { $0 }
     return HStack(spacing: 0) {
       Button {
         toggle(task)
@@ -580,32 +602,96 @@ struct TasksScreen: View {
       } label: {
         HStack {
           VStack(alignment: .leading, spacing: 3) {
-            Text(task.title).font(Ink.row).lineLimit(1).foregroundStyle(done || dropped ? Ink.text3 : Ink.text)
+            Text(task.title).font(Ink.row)
+              .lineLimit(fixedHeight ? 1 : 2)
+              .multilineTextAlignment(.leading)
+              .foregroundStyle(done || dropped ? Ink.text3 : Ink.text)
               .strikethrough(done, color: Ink.text3)
-            HStack(spacing: 6) {
-              let late = TaskRules.overdueDays(task, day: businessDay)
-              if late > 0 {
-                Text("晚了 \(late) 天").foregroundStyle(Ink.danger).fontWeight(.medium).fixedSize()
+            if fixedHeight {
+              if let meta = taskMetaText(
+                late: late,
+                scheduleText: schedule.kind != "unscheduled" ? taskScheduleText(task, now: now) : nil,
+                dur: dur,
+                listName: listName,
+                focusTitle: focusTitle,
+                blockersCount: blockers.count,
+                unlocks: (!done && !dropped && blockers.isEmpty) ? unlocks : 0
+              ) {
+                meta
+                  .font(Ink.meta)
+                  .monospacedDigit()
+                  .lineLimit(1)
+                  .truncationMode(.tail)
               }
-              if let listName, !listName.isEmpty { Text(listName).lineLimit(1) }
-              let schedule = TaskRules.schedule(task)
-              if schedule.kind != "unscheduled" { Text(taskScheduleText(task, now: now)).lineLimit(1) }
-              let dur = Int(task.number("scheduleDuration"))
-              if dur > 0 { Text("· \(ScheduleClock.durationLabel(dur))").monospacedDigit().fixedSize() }
-              if let focusTitle = studio.record(task.text("focusId"), in: "focus")?.title, !focusTitle.isEmpty {
-                Text("◎ \(focusTitle)").lineLimit(1)
+            } else {
+              if let primary = taskMetaText(
+                late: late,
+                scheduleText: schedule.kind != "unscheduled" ? taskScheduleText(task, now: now) : nil,
+                dur: dur,
+                listName: nil,
+                focusTitle: nil,
+                blockersCount: blockers.count,
+                unlocks: (!done && !dropped && blockers.isEmpty) ? unlocks : 0
+              ) {
+                primary
+                  .font(Ink.meta)
+                  .monospacedDigit()
+                  .lineLimit(2)
               }
-              if !blockers.isEmpty { Text("↳ 等 \(blockers.count) 项").fixedSize() }
-              if !done && !dropped && blockers.isEmpty && unlocks > 0 { Text("↪ 解锁 \(unlocks) 项").foregroundStyle(Ink.live).fixedSize() }
-            }.font(Ink.meta).foregroundStyle(Ink.text3)
+              if !secondaryParts.isEmpty {
+                Text(secondaryParts.joined(separator: " · "))
+                  .font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(1)
+              }
+            }
           }
           Spacer(minLength: 0)
           if pending {
             Image(systemName: "icloud.and.arrow.up").font(Ink.meta).foregroundStyle(Ink.text3)
           }
-        }.frame(height: 49).contentShape(Rectangle())
+        }
+        .padding(.vertical, fixedHeight ? 0 : 6)
+        .frame(minHeight: fixedHeight ? 50 : 49, maxHeight: fixedHeight ? 50 : nil)
+        .contentShape(Rectangle())
       }.buttonStyle(.plain)
     }.background(notice?.unlocked.contains(task.id) == true ? Ink.live.opacity(0.12) : Color.clear)
+  }
+
+  private func taskMetaText(
+    late: Int,
+    scheduleText: String?,
+    dur: Int,
+    listName: String?,
+    focusTitle: String?,
+    blockersCount: Int,
+    unlocks: Int
+  ) -> Text? {
+    var parts: [Text] = []
+    if late > 0 {
+      parts.append(Text("晚了 \(late) 天").foregroundStyle(Ink.danger).fontWeight(.medium))
+    }
+    if let scheduleText, !scheduleText.isEmpty {
+      parts.append(Text(scheduleText).foregroundStyle(Ink.text3))
+    }
+    if dur > 0 {
+      parts.append(Text(ScheduleClock.durationLabel(dur)).foregroundStyle(Ink.text3))
+    }
+    if let listName, !listName.isEmpty {
+      parts.append(Text(listName).foregroundStyle(Ink.text3))
+    }
+    if let focusTitle, !focusTitle.isEmpty {
+      parts.append(Text("◎ \(focusTitle)").foregroundStyle(Ink.text3))
+    }
+    if blockersCount > 0 {
+      parts.append(Text("↳ 等 \(blockersCount) 项").foregroundStyle(Ink.text3))
+    }
+    if unlocks > 0 {
+      parts.append(Text("↪ 解锁 \(unlocks) 项").foregroundStyle(Ink.live))
+    }
+    guard var result = parts.first else { return nil }
+    for part in parts.dropFirst() {
+      result = result + Text(" · ").foregroundStyle(Ink.text3) + part
+    }
+    return result
   }
 
   private func row(_ task: Record, blockers: [String], unlocks: Int, listName: String?, pending: Bool, now: Date)
@@ -900,8 +986,8 @@ private struct TaskListRail: View {
       for (row, item) in tasks.enumerated() {
         for (index, id) in TaskRules.prerequisites(item).enumerated() {
           guard let parent = rows[id] else { continue }
-          let start = CGFloat(parent) * 50 + 24.5
-          let end = CGFloat(row) * 50 + 24.5
+          let start = CGFloat(parent) * 50 + 25
+          let end = CGFloat(row) * 50 + 25
           let lane = CGFloat(4 + index % 3 * 3)
           let turn = CGFloat(end > start ? 6 : -6)
           let path = Path { line in
@@ -928,8 +1014,8 @@ private struct TaskMap: View {
   let canSelect: (Record) -> Bool
   let select: (Record) -> Void
   @State private var zoom: CGFloat = 1
-  private let nodeSize = CGSize(width: 140, height: 60)
-  private let step = CGSize(width: 158, height: 100)
+  private let nodeSize = CGSize(width: 164, height: 68)
+  private let step = CGSize(width: 182, height: 108)
 
   var body: some View {
     let levels = TaskDependencyLayout.layers(tasks)
@@ -992,10 +1078,17 @@ private struct TaskMap: View {
       .background(Ink.card, in: RoundedRectangle(cornerRadius: 12))
       .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.line).allowsHitTesting(false))
       .accessibilityLabel("任务关系图")
-      HStack(spacing: 8) {
-        Button { zoom = max(0.65, zoom - 0.15) } label: { Image(systemName: "minus") }.accessibilityLabel("缩小关系图")
-        Button("\(Int((zoom * 100).rounded()))%") { zoom = 1 }.accessibilityLabel("还原关系图大小")
-        Button { zoom = min(1.6, zoom + 0.15) } label: { Image(systemName: "plus") }.accessibilityLabel("放大关系图")
+      HStack(spacing: 4) {
+        Button { zoom = max(0.65, zoom - 0.15) } label: {
+          Image(systemName: "minus").frame(width: 36, height: 36).contentShape(Rectangle())
+        }.accessibilityLabel("缩小关系图")
+        Button { zoom = 1 } label: {
+          Text("\(Int((zoom * 100).rounded()))%").monospacedDigit()
+            .frame(minWidth: 44, minHeight: 36).contentShape(Rectangle())
+        }.accessibilityLabel("还原关系图大小")
+        Button { zoom = min(1.6, zoom + 0.15) } label: {
+          Image(systemName: "plus").frame(width: 36, height: 36).contentShape(Rectangle())
+        }.accessibilityLabel("放大关系图")
       }.font(Ink.meta).buttonStyle(.borderless).foregroundStyle(Ink.text2)
     }
   }
@@ -1024,12 +1117,12 @@ private struct TaskMap: View {
         Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
           .strikethrough(done).foregroundStyle(done ? Ink.text3 : Ink.text)
         HStack(spacing: 5) {
-          if waiting > 0 { Text("↳ 等 \(waiting) 项") }
-          else if let count = unlocks[item.id], count > 0 { Text("↪ 解锁 \(count) 项").foregroundStyle(Ink.live) }
+          if waiting > 0 { Text("↳ 等 \(waiting) 项").fixedSize() }
+          else if let count = unlocks[item.id], count > 0 { Text("↪ 解锁 \(count) 项").foregroundStyle(Ink.live).fixedSize() }
           if TaskRules.schedule(item).kind != "unscheduled" {
             Text(taskScheduleText(item, now: now)).lineLimit(1)
           }
-        }.font(Ink.meta).foregroundStyle(Ink.text3)
+        }.font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
       }.padding(.horizontal, 9)
         .frame(width: nodeSize.width, height: nodeSize.height, alignment: .leading)
         .background(ready ? Ink.live.opacity(0.13) : Ink.raised, in: RoundedRectangle(cornerRadius: 10))

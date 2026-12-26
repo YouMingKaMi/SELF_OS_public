@@ -12,7 +12,7 @@ import {
 import { useBusinessDayRefresh, usePreference } from "./ui/shared.tsx";
 import { pomodoroPauseExpiredEvent, watchPomodoroDeadline } from "./data/practice-sessions.ts";
 import { Pairing } from "./ui/Pairing.tsx";
-import { syncAndroidTheme } from "./ui/android-bridge.ts";
+import { isAndroidSystemDark, syncAndroidTheme } from "./ui/android-bridge.ts";
 import { useReleaseChannel } from "./features/workspace-config.ts";
 import { hasMacAppLock, installAppLockSync } from "./data/mac-app-lock.ts";
 // Local desktop routes never enter the shared feature or department catalogs.
@@ -35,6 +35,9 @@ const Home = React.lazy(() =>
 );
 const Focus = React.lazy(() =>
   import("./features/Focus.tsx").then((m) => ({ default: m.Focus })),
+);
+const Sprint = React.lazy(() =>
+  import("./features/Sprint.tsx").then((m) => ({ default: m.Sprint })),
 );
 const Schedule = React.lazy(() =>
   import("./features/Schedule.tsx").then((m) => ({ default: m.Schedule })),
@@ -145,7 +148,7 @@ function App() {
   const panes = useRef<HTMLDivElement>(null);
   // Sidebar favourites: the user's own list and order.
   const [favorites, setFavorites] = usePreference<FeatureKey[]>("sidebar-favorites", [
-    "focus", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "excerpts", "storage", "raw", "monthly",
+    "focus", "sprint", "schedule", "practice", "tasks", "achievements", "habits", "expenses", "treasury", "freedom", "chronicle", "memoir", "excerpts", "storage", "raw", "monthly",
   ]);
   const [editingNav, setEditingNav] = useState(false);
   const [dropBefore, setDropBefore] = useState<string | null>(null);
@@ -301,15 +304,28 @@ function App() {
   ), []);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
+    const apply = (overrideDark?: boolean) => {
+      const systemDark =
+        typeof overrideDark === "boolean"
+          ? overrideDark
+          : (isAndroidSystemDark() ?? media.matches);
       const resolved: "dark" | "light" =
-        theme === "system" ? (media.matches ? "dark" : "light") : theme === "light" ? "light" : "dark";
+        theme === "system" ? (systemDark ? "dark" : "light") : theme === "light" ? "light" : "dark";
       document.documentElement.dataset.theme = resolved;
       syncAndroidTheme(resolved);
     };
+    const onNativeSystem = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      apply(typeof detail === "boolean" ? detail : undefined);
+    };
+    const onMedia = () => apply();
     apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
+    media.addEventListener("change", onMedia);
+    window.addEventListener("selfos-system-theme", onNativeSystem);
+    return () => {
+      media.removeEventListener("change", onMedia);
+      window.removeEventListener("selfos-system-theme", onNativeSystem);
+    };
   }, [theme]);
   useEffect(() => {
     if (isMobile && !showLock) return;
@@ -356,6 +372,8 @@ function App() {
             onConsumeInitial={() => setFocusRequest(undefined)}
           />
         );
+      case "sprint":
+        return <Sprint />;
       case "schedule":
         return <Schedule navigate={nav} />;
       case "practice":

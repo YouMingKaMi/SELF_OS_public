@@ -1,6 +1,7 @@
 export const features = [
   { key: "home", name: "今日" },
   { key: "focus", name: "当下焦点" },
+  { key: "sprint", name: "Sprint 阶段目标" },
   { key: "schedule", name: "日程" },
   { key: "practice", name: "个人推进台" },
   { key: "tasks", name: "任务" },

@@ -282,10 +282,10 @@ export function MobileExcerpts() {
           </div>
           <blockquote className="m-excerpts-quote selectable-text">{strollItem.data.text}</blockquote>
           {strollItem.data.thought && (
-            <p className="m-excerpts-thought">{strollItem.data.thought}</p>
+            <p className="m-excerpts-thought selectable-text">{strollItem.data.thought}</p>
           )}
           <div className="m-excerpts-meta">
-            <span>
+            <span className="selectable-text">
               {[
                 strollItem.data.source ? `《${strollItem.data.source}》` : "",
                 strollItem.data.author ?? "",
@@ -325,10 +325,10 @@ export function MobileExcerpts() {
               >
                 <blockquote className="m-excerpts-quote selectable-text">{item.data.text}</blockquote>
                 {item.data.thought && (
-                  <p className="m-excerpts-thought">{item.data.thought}</p>
+                  <p className="m-excerpts-thought selectable-text">{item.data.thought}</p>
                 )}
                 <div className="m-excerpts-meta">
-                  <span className="m-excerpts-source">
+                  <span className="m-excerpts-source selectable-text">
                     {attribution ? `—— ${attribution}` : "—— 未署书名"}
                   </span>
                   <span className="m-excerpts-day">

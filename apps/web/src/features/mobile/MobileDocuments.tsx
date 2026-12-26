@@ -649,16 +649,37 @@ function MobileDocumentDetail({
     });
   }
 
-  // Auto-grow title & body textareas cleanly so .ms-scroll handles scrolling natively
+  // Auto-grow title & body textareas cleanly while preserving scroll without hiding bottom caret
   useEffect(() => {
     if (!editing) return;
+    const scroller = document.querySelector(".ms-scroll");
+    const savedTop = scroller?.scrollTop;
+    const bodyEl = bodyRef.current;
+    const prevBodyH = bodyEl?.offsetHeight ?? 0;
     const resize = (el: HTMLTextAreaElement | null) => {
       if (!el) return;
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
     };
     resize(titleRef.current);
-    resize(bodyRef.current);
+    resize(bodyEl);
+    if (scroller && savedTop !== undefined) {
+      if (scroller.scrollTop < savedTop) {
+        scroller.scrollTop = savedTop;
+      }
+      const delta = (bodyEl?.offsetHeight ?? 0) - prevBodyH;
+      const atEnd =
+        prevBodyH > 0 &&
+        bodyEl != null &&
+        document.activeElement === bodyEl &&
+        bodyEl.selectionStart === bodyEl.value.length &&
+        bodyEl.selectionEnd === bodyEl.value.length;
+      if (delta > 0 && atEnd) {
+        const safeBottom = scroller.getBoundingClientRect().bottom - 24;
+        const overflow = bodyEl.getBoundingClientRect().bottom - safeBottom;
+        if (overflow > 0) scroller.scrollTop += overflow;
+      }
+    }
   }, [editing, editTitle, editBody]);
 
   // Gentle auto-save for existing docs while editing
@@ -888,7 +909,7 @@ function MobileDocumentDetail({
                 </span>
                 <details>
                   <summary>查看当前同步版本</summary>
-                  <pre className="mw-conflict-pre">
+                  <pre className="mw-conflict-pre selectable-text">
                     {str(doc, "title") + "\n\n" + str(doc, "body")}
                   </pre>
                 </details>

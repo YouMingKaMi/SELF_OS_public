@@ -41,7 +41,7 @@ import WidgetKit
     }
   }
   var isBetaMode: Bool { releaseChannel == "beta" }
-  static let betaFeatures: Set<String> = ["focus", "excerpts"]
+  static let betaFeatures: Set<String> = ["focus", "excerpts", "sprint"]
 
   var homePracticeDomainId: String {
     didSet {
@@ -181,7 +181,7 @@ import WidgetKit
         try await store.metadata("demo-seeded", value: "true")
       }
     } catch { self.error = error.localizedDescription }
-    for type in ["workspaceConfig", "focus", "calendarEvent", "task", "achievement", "habit", "habitRule", "habitLog", "session", "domain", "journal", "expense"] {
+    for type in ["workspaceConfig", "focus", "sprint", "sprintLine", "sprintStage", "sprintNode", "sprintEntry", "calendarEvent", "task", "achievement", "habit", "habitRule", "habitLog", "session", "domain", "journal", "expense"] {
       let feed = feed(type)
       if feed.revision == 0, let rows = try? await store.records(type: type) { feed.records = rows }
     }

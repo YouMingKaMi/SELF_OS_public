@@ -110,6 +110,33 @@ test("one Pomodoro follows paired Web, Mac, iPhone and Android clients", async (
   }
 });
 
+test("a stale desktop pause cannot hide a Pomodoro completed on phone", async () => {
+  const account = owner("pomodoro-cross-device-complete");
+  const domain = await client(sync, account).create("domain", { name: "Cross-device fixture" });
+  const id = randomUUID();
+  const start = "2026-12-05T12:00:00.000Z";
+  const end = "2026-12-05T12:25:00.000Z";
+  const create: Command = {
+    operationId: randomUUID(), entityType: "session", entityId: id, action: "put", baseVersion: 0,
+    occurredAt: start, data: { title: "Cross-device", day: "2026-12-05", domainId: domain.id,
+      timerMode: "pomodoro", startedAt: start, runningSince: start, elapsedSeconds: 0,
+      segments: [], manual: false, status: "running", pomodoroPauseLimit: "enabled" },
+  };
+  const created = await sync.execute(account, "desktop", create);
+  assert.equal(created.outcome, "accepted");
+  const paused: Command = { ...create, operationId: randomUUID(), action: "patch", baseVersion: 1,
+    occurredAt: "2026-12-05T12:01:00.000Z", data: { ...create.data, status: "paused",
+      runningSince: null, elapsedSeconds: 60, segments: [start + "/2026-12-05T12:01:00.000Z"] } };
+  const finished: Command = { ...create, operationId: randomUUID(), action: "patch", baseVersion: 1,
+    occurredAt: end, data: { ...create.data, status: "finished", runningSince: null,
+      endedAt: end, elapsedSeconds: 1500, segments: [start + "/" + end] } };
+  assert.equal((await sync.execute(account, "phone", finished)).outcome, "accepted");
+  const stale = await sync.execute(account, "desktop", paused);
+  assert.equal(stale.outcome, "conflict");
+  assert.equal(stale.current?.data.status, "finished");
+  assert.equal(stale.current?.data.endedAt, end);
+});
+
 test("WeChat Pay health follows the reporting CLI through revocation and re-pairing", async (t) => {
   const account = owner("wechat-health");
   const app = buildApp(sync, deviceAuth(identity), { identity, weChatPayStatus });

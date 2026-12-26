@@ -501,15 +501,36 @@ function MobileMemoirDetail({
     }
   }, [entry?.id, entry?.version]);
 
-  // Auto-grow textareas
+  // Auto-grow textareas while preserving scroll without hiding bottom caret
   useEffect(() => {
+    const scroller = document.querySelector(".ms-scroll");
+    const savedTop = scroller?.scrollTop;
+    const detailEl = detailRef.current;
+    const prevDetailH = detailEl?.offsetHeight ?? 0;
     const resize = (el: HTMLTextAreaElement | null) => {
       if (!el) return;
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
     };
     resize(titleRef.current);
-    resize(detailRef.current);
+    resize(detailEl);
+    if (scroller && savedTop !== undefined) {
+      if (scroller.scrollTop < savedTop) {
+        scroller.scrollTop = savedTop;
+      }
+      const delta = (detailEl?.offsetHeight ?? 0) - prevDetailH;
+      const atEnd =
+        prevDetailH > 0 &&
+        detailEl != null &&
+        document.activeElement === detailEl &&
+        detailEl.selectionStart === detailEl.value.length &&
+        detailEl.selectionEnd === detailEl.value.length;
+      if (delta > 0 && atEnd) {
+        const safeBottom = scroller.getBoundingClientRect().bottom - 24;
+        const overflow = detailEl.getBoundingClientRect().bottom - safeBottom;
+        if (overflow > 0) scroller.scrollTop += overflow;
+      }
+    }
   }, [title, detail]);
 
   function flash(msg: string) {

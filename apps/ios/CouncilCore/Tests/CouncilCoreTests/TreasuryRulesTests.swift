@@ -84,6 +84,43 @@ final class TreasuryRulesTests: XCTestCase {
     XCTAssertEqual(detail.points.map(\.id), ["a1", "b1"])
     XCTAssertEqual(detail.points.map(\.amount), [100, 200])
   }
+
+  func testQuantityHistoryReplaysCrossWalletSetAndDeltaWithCurrentMarker() {
+    let asset = Record(id: "x", type: "asset", version: 1,
+                       data: ["symbol": .string("BTC")], deleted: false, updatedAt: "")
+    func holding(_ id: String, _ walletId: String, _ day: String, _ mode: String, _ quantity: String) -> Record {
+      var row = entry(id, day, mode, quantity)
+      row.data["walletId"] = .string(walletId)
+      row.data["assetId"] = .string(asset.id)
+      return row
+    }
+    let rows = [
+      holding("a1", "a", "2026-01-01", "set", "1.25"),
+      holding("b1", "b", "2026-01-02", "set", "2"),
+      holding("a2", "a", "2026-01-03", "delta", "-0.25"),
+    ]
+    let now = ISO8601DateFormatter().date(from: "2026-01-04T00:00:00Z")!
+    let report = TreasuryRules.report(wallets: [wallet("a"), wallet("b")], assets: [asset], entries: rows, now: now)
+    XCTAssertEqual(report.quantityHistory["x"]?.map(\.id), ["a1", "b1", "a2", "x:now"])
+    XCTAssertEqual(report.quantityHistory["x"]?.map(\.quantity), [1.25, 3.25, 3.0, 3.0])
+
+    let detail = TreasuryRules.report(wallets: [wallet("a"), wallet("b")], assets: [asset], entries: rows,
+                                      now: now, walletId: "a")
+    XCTAssertEqual(detail.quantityHistory["x"]?.map(\.quantity), [1.25, 1.0, 1.0])
+  }
+
+  func testQuantityHistoryIgnoresCostOnlyEntries() {
+    let asset = Record(id: "x", type: "asset", version: 1,
+                       data: ["symbol": .string("BTC")], deleted: false, updatedAt: "")
+    var row = entry("cost", "2026-01-01", "delta", "0")
+    row.data["walletId"] = .string("a")
+    row.data["assetId"] = .string(asset.id)
+    row.data["costKind"] = .string("buy")
+    row.data["costAmount"] = .string("10")
+    let report = TreasuryRules.report(wallets: [wallet("a")], assets: [asset], entries: [row])
+    XCTAssertTrue(report.quantityHistory.isEmpty)
+  }
+
   func testPartialStableValuationRetainsKnownSubtotalAndExplicitZero() {
     let setBalance = entry("opening", "2026-01-01", "set", "18")
     let asset = Record(id: "x", type: "asset", version: 1, data: [:], deleted: false, updatedAt: "")

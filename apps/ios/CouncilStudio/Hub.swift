@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 struct ShortcutsScreen: View {
   @Environment(Studio.self) private var studio
-  @AppStorage("studio-shortcuts") private var stored = "focus,schedule,practice,expenses,chronicle,habits,tasks,achievements,checklists"
+  @AppStorage("studio-shortcuts") private var stored = "focus,sprint,schedule,practice,expenses,chronicle,habits,tasks,achievements,checklists"
   @AppStorage("studio-shortcuts-focus-schedule-migrated") private var migrated = false
   @State private var editing = false
   var keys: [Feature] {
@@ -43,7 +43,7 @@ struct ShortcutsScreen: View {
       guard !migrated else { return }
       migrated = true
       var list = stored.split(separator: ",").map(String.init)
-      for key in ["schedule", "focus"] where !list.contains(key) {
+      for key in ["schedule", "focus", "sprint"] where !list.contains(key) {
         list.insert(key, at: 0)
       }
       stored = list.joined(separator: ",")
@@ -446,9 +446,10 @@ private struct AcademyDirectorySection: View {
           Label("全部笔记", systemImage: "doc.text")
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Ink.text)
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, 13).frame(minHeight: 36)
             .background(Ink.card, in: Capsule())
             .overlay(Capsule().stroke(Ink.line))
+            .contentShape(Capsule())
         }.buttonStyle(.plain)
         Spacer()
         Button {
@@ -497,19 +498,21 @@ private struct AcademyDirectorySection: View {
         ForEach(visibleCards) { card in
           NavigationLink(value: AcademyDomainRoute(id: card.domain.id)) {
             VStack(alignment: .leading, spacing: 10) {
-              HStack(spacing: 6) {
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(card.domain.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.text)
+                  .multilineTextAlignment(.leading).lineLimit(2)
                 if card.focused {
                   Circle().fill(Ink.amber).frame(width: 6, height: 6)
                 }
-                Spacer()
+                Spacer(minLength: 6)
                 Text(card.monthSeconds > 0 ? "本月 \(Clock.span(card.monthSeconds))" : "本月未推进")
                   .font(Ink.micro).monospacedDigit()
                   .foregroundStyle(card.monthSeconds > 0 ? Ink.text2 : Ink.text3)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
               }
               if !card.branches.isEmpty {
-                HStack(spacing: 6) {
+                FlowLayout(spacing: 6) {
                   ForEach(card.branches.prefix(3)) { branch in
                     Text(branch.title)
                       .font(.system(size: 11, weight: .medium))
@@ -522,20 +525,16 @@ private struct AcademyDirectorySection: View {
                     Text("+\(card.branches.count - 3)")
                       .font(.system(size: 11, weight: .medium)).monospacedDigit()
                       .foregroundStyle(Ink.text3)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                       .padding(.horizontal, 7).padding(.vertical, 3)
                       .background(Ink.raised, in: Capsule())
                   }
                 }
               }
-              HStack(spacing: 12) {
-                Text("累计 \(Clock.span(card.totalSeconds))")
-                Text("·")
-                Text("\(card.noteCount) 篇笔记")
-                if !card.branches.isEmpty {
-                  Text("·")
-                  Text("\(card.branches.count) 分支")
-                }
-              }.font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
+              Text(
+                (["累计 \(Clock.span(card.totalSeconds))", "\(card.noteCount) 篇笔记"]
+                  + (card.branches.isEmpty ? [] : ["\(card.branches.count) 分支"])).joined(separator: " · ")
+              ).font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
             }
             .padding(Ink.pad)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -552,13 +551,14 @@ private struct AcademyDirectorySection: View {
         Form {
           Section("研究中心名称") {
             TextField("例如：数学、计算机、英语…", text: $newCenterName)
-          }
+          }.listRowBackground(Ink.raised)
           Section {
             Text("创建后将自动进入该研究中心，并与个人推进台共用领域体系。")
               .font(Ink.meta).foregroundStyle(Ink.text3)
-          }
+          }.listRowBackground(Ink.raised)
         }
-        .scrollContentBackground(.hidden)
+        .scrollContentBackground(.hidden).background(Ink.card)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("新建研究中心").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { creatingCenter = false } }
@@ -573,7 +573,7 @@ private struct AcademyDirectorySection: View {
             }.fontWeight(.semibold).disabled(creating || newCenterName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
         }
-      }.studioSheet().presentationDetents([.medium])
+      }.studioSheet().presentationDetents([.medium, .large])
     }
   }
 
@@ -687,9 +687,10 @@ struct AcademyWorkspaceScreen: View {
             Form {
               Section("研究分支（子领域）") {
                 TextField("例如：自动控制原理、操作系统…", text: $newBranchName)
-              }
+              }.listRowBackground(Ink.raised)
             }
-            .scrollContentBackground(.hidden)
+            .scrollContentBackground(.hidden).background(Ink.card)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("新建分支").navigationBarTitleDisplayMode(.inline)
             .toolbar {
               ToolbarItem(placement: .cancellationAction) { Button("取消") { addingBranch = false } }
@@ -709,7 +710,7 @@ struct AcademyWorkspaceScreen: View {
                 }.fontWeight(.semibold).disabled(newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
               }
             }
-          }.studioSheet().presentationDetents([.medium])
+          }.studioSheet().presentationDetents([.medium, .large])
         }
         .fileImporter(
           isPresented: $pickingMarkdown,
@@ -769,10 +770,11 @@ struct AcademyWorkspaceScreen: View {
           Button("写今日复盘") { creatingReview = true }.buttonStyle(.pillProminent)
           NavigationLink(value: AcademyPracticeRoute(domainId: domain.id)) {
             Label("去推进台", systemImage: "scope")
-              .font(.system(size: 13, weight: .semibold))
+              .font(.system(size: 15, weight: .semibold))
               .foregroundStyle(Ink.text)
-              .padding(.horizontal, 12).padding(.vertical, 8)
+              .padding(.horizontal, 16).frame(minHeight: 44)
               .background(Ink.raised, in: Capsule())
+              .contentShape(Capsule())
           }.buttonStyle(.plain)
         }
       }
@@ -796,6 +798,7 @@ struct AcademyWorkspaceScreen: View {
           addingBranch = true
         } label: {
           Label("新建分支", systemImage: "plus").font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain)
       }
 
@@ -809,22 +812,23 @@ struct AcademyWorkspaceScreen: View {
               NavigationLink {
                 ReaderScreen(id: doc.id)
               } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                  Text(doc.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-                  HStack {
+                HStack(spacing: 8) {
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(doc.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
                     Text(doc.text("day")).font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
-                  }
-                }.padding(.vertical, 9)
+                  }.frame(maxWidth: .infinity, alignment: .leading)
+                  Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
+                }.padding(.vertical, 9).contentShape(Rectangle())
               }.buttonStyle(.plain)
             }
           }
         }
         if !notes.isEmpty {
-          Button("查看全部资料笔记") { tab = "notes" }
-            .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text2)
-            .buttonStyle(.plain)
+          Button { tab = "notes" } label: {
+            Text("查看全部资料笔记")
+              .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text2)
+              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+          }.buttonStyle(.plain)
         }
       }
 
@@ -908,11 +912,12 @@ struct AcademyWorkspaceScreen: View {
           Card(icon: "square.split.2x1", title: "分支分布") {
             ForEach(rows, id: \.0.id) { row in
               VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                  Text(row.0.title).font(Ink.row).foregroundStyle(Ink.text)
-                  Spacer()
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                  Text(row.0.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
+                  Spacer(minLength: 6)
                   Text(Clock.span(row.1)).font(.system(size: 14, weight: .semibold, design: .rounded))
                     .monospacedDigit().foregroundStyle(Ink.text)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
                 Meter(value: monthTotal > 0 ? row.1 / monthTotal : 0, height: 4)
               }
@@ -984,7 +989,8 @@ private struct AcademyDomainNotesList: View {
           if !query.isEmpty {
             Button { query = "" } label: {
               Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.text3)
-            }.buttonStyle(.plain)
+                .frame(width: 36, height: 36).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("清除搜索")
           }
         }
         .padding(.vertical, 2)
@@ -1103,9 +1109,10 @@ struct DepartmentIcon: View {
       }
       .frame(width: 64, height: 64)
       .shadow(color: .black.opacity(0.6), radius: 8, y: 4)
-      HStack(spacing: 3) {
+      HStack(alignment: .firstTextBaseline, spacing: 3) {
         if pinned { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(Ink.text3) }
-        Text(department.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2).lineLimit(1)
+        Text(department.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
+          .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
       }
     }
   }
@@ -1177,7 +1184,7 @@ struct ReviewScreen: View {
             if index > 0 { Hairline(inset: 44) }
             HStack(alignment: .top, spacing: 12) {
               Text(String(Int(day.suffix(2)) ?? 0)).font(.system(size: 18, weight: .semibold, design: .rounded))
-                .foregroundStyle(Ink.text).frame(width: 32, alignment: .leading)
+                .monospacedDigit().foregroundStyle(Ink.text).frame(width: 32, alignment: .leading)
               VStack(alignment: .leading, spacing: 4) {
                 ForEach(lines.filter { $0.text("day") == day }) { line in
                   Text(line.text("body")).font(Ink.row).foregroundStyle(Ink.text2)
@@ -1245,7 +1252,7 @@ struct SearchScreen: View {
             Text(item.record.title.isEmpty ? item.record.text("text") : item.record.title)
               .font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
             Text(kind(item.record) + " · " + item.record.text("day", String(item.record.updatedAt.prefix(10))))
-              .font(.system(size: 12))
+              .font(.system(size: 12)).monospacedDigit()
               .foregroundStyle(Ink.text3)
           }.padding(.vertical, 2)
         }.cardRow()
@@ -1375,7 +1382,7 @@ struct SettingsSheet: View {
             let needsReview = op.state == "conflict" || op.state == "error"
             VStack(alignment: .leading, spacing: 6) {
               Text(summary.title).lineLimit(2)
-              Text(summary.metadata).font(.caption).foregroundStyle(Ink.text3)
+              Text(summary.metadata).font(.caption).monospacedDigit().foregroundStyle(Ink.text3)
               Text(
                 isTransferBatch && needsReview
                   ? "另一端已修改原文，请采用服务器版本后再打开最新原文重新选段"
@@ -1404,7 +1411,7 @@ struct SettingsSheet: View {
           }
           if studio.pending.isEmpty { Text("全部已同步").foregroundStyle(Ink.text3).listRowBackground(Ink.raised) }
         }
-      }.scrollContentBackground(.hidden).background(Ink.card)
+      }.scrollContentBackground(.hidden).background(Ink.card).scrollDismissesKeyboard(.interactively)
         .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("完成") { dismiss() }.fontWeight(.semibold) }
     }.studioSheet()

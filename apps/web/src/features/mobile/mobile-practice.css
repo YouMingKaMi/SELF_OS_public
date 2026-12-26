@@ -425,9 +425,9 @@
   background: var(--line-2);
 }
 .mp-sol-dot-btn {
-  width: 24px;
-  height: 24px;
-  margin-left: -4px;
+  width: 32px;
+  height: 32px;
+  margin-left: -8px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -845,7 +845,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 9px 8px;
+  padding: 9px 6px;
   background: var(--surface);
   min-width: 0;
 }
@@ -857,7 +857,8 @@
 .mp-pomo-metric-val {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 3px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
@@ -905,7 +906,7 @@
 }
 .mp-pomo-metric-sub {
   font-size: 10.5px;
-  color: var(--text-4);
+  color: var(--text-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;

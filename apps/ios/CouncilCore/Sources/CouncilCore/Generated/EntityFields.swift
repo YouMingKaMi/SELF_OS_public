@@ -742,6 +742,230 @@ public struct FocusFields: EntityFields {
   }
 }
 
+public struct SprintFields: EntityFields {
+  public static let entityType = "sprint"
+  public var name: String
+  public var goal: String
+  public var why: String?
+  public var startDay: String
+  public var endDay: String
+  public var status: String
+  public var domains: [String]?
+  public var result: String?
+  public var order: Double?
+  public init(name: String, goal: String, why: String? = nil, startDay: String, endDay: String, status: String, domains: [String]? = nil, result: String? = nil, order: Double? = nil) {
+    self.name = name
+    self.goal = goal
+    self.why = why
+    self.startDay = startDay
+    self.endDay = endDay
+    self.status = status
+    self.domains = domains
+    self.result = result
+    self.order = order
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let name = record.data["name"]?.stringValue,
+      let goal = record.data["goal"]?.stringValue,
+      let startDay = record.data["startDay"]?.stringValue,
+      let endDay = record.data["endDay"]?.stringValue,
+      let status = record.data["status"]?.stringValue
+    else { return nil }
+    self.name = name
+    self.goal = goal
+    self.why = record.data["why"]?.stringValue
+    self.startDay = startDay
+    self.endDay = endDay
+    self.status = status
+    self.domains = record.data["domains"]?.stringsValue
+    self.result = record.data["result"]?.stringValue
+    self.order = record.data["order"]?.numberValue
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["name"] = .string(name)
+    data["goal"] = .string(goal)
+    if let why { data["why"] = .string(why) }
+    data["startDay"] = .string(startDay)
+    data["endDay"] = .string(endDay)
+    data["status"] = .string(status)
+    if let domains { data["domains"] = .array(domains.map(JSONValue.string)) }
+    if let result { data["result"] = .string(result) }
+    if let order { data["order"] = .number(order) }
+    return data
+  }
+}
+
+public struct SprintLineFields: EntityFields {
+  public static let entityType = "sprintLine"
+  public var sprintId: String
+  public var kind: String
+  public var title: String
+  public var short: String?
+  public var domainId: String?
+  public var unit: String?
+  public var total: Double?
+  public var daily: Double?
+  public var weight: Double?
+  public var order: Int?
+  public var milestoneValues: [String]?
+  public var milestoneLabels: [String]?
+  public init(sprintId: String, kind: String, title: String, short: String? = nil, domainId: String? = nil, unit: String? = nil, total: Double? = nil, daily: Double? = nil, weight: Double? = nil, order: Int? = nil, milestoneValues: [String]? = nil, milestoneLabels: [String]? = nil) {
+    self.sprintId = sprintId
+    self.kind = kind
+    self.title = title
+    self.short = short
+    self.domainId = domainId
+    self.unit = unit
+    self.total = total
+    self.daily = daily
+    self.weight = weight
+    self.order = order
+    self.milestoneValues = milestoneValues
+    self.milestoneLabels = milestoneLabels
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let sprintId = record.data["sprintId"]?.stringValue,
+      let kind = record.data["kind"]?.stringValue,
+      let title = record.data["title"]?.stringValue
+    else { return nil }
+    self.sprintId = sprintId
+    self.kind = kind
+    self.title = title
+    self.short = record.data["short"]?.stringValue
+    self.domainId = record.data["domainId"]?.stringValue
+    self.unit = record.data["unit"]?.stringValue
+    self.total = record.data["total"]?.numberValue
+    self.daily = record.data["daily"]?.numberValue
+    self.weight = record.data["weight"]?.numberValue
+    self.order = record.data["order"]?.numberValue.map { Int($0) }
+    self.milestoneValues = record.data["milestoneValues"]?.stringsValue
+    self.milestoneLabels = record.data["milestoneLabels"]?.stringsValue
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["sprintId"] = .string(sprintId)
+    data["kind"] = .string(kind)
+    data["title"] = .string(title)
+    if let short { data["short"] = .string(short) }
+    if let domainId { data["domainId"] = .string(domainId) }
+    if let unit { data["unit"] = .string(unit) }
+    if let total { data["total"] = .number(total) }
+    if let daily { data["daily"] = .number(daily) }
+    if let weight { data["weight"] = .number(weight) }
+    if let order { data["order"] = .number(Double(order)) }
+    if let milestoneValues { data["milestoneValues"] = .array(milestoneValues.map(JSONValue.string)) }
+    if let milestoneLabels { data["milestoneLabels"] = .array(milestoneLabels.map(JSONValue.string)) }
+    return data
+  }
+}
+
+public struct SprintStageFields: EntityFields {
+  public static let entityType = "sprintStage"
+  public var lineId: String
+  public var title: String
+  public var note: String?
+  public var order: Int?
+  public init(lineId: String, title: String, note: String? = nil, order: Int? = nil) {
+    self.lineId = lineId
+    self.title = title
+    self.note = note
+    self.order = order
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let lineId = record.data["lineId"]?.stringValue,
+      let title = record.data["title"]?.stringValue
+    else { return nil }
+    self.lineId = lineId
+    self.title = title
+    self.note = record.data["note"]?.stringValue
+    self.order = record.data["order"]?.numberValue.map { Int($0) }
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["lineId"] = .string(lineId)
+    data["title"] = .string(title)
+    if let note { data["note"] = .string(note) }
+    if let order { data["order"] = .number(Double(order)) }
+    return data
+  }
+}
+
+public struct SprintNodeFields: EntityFields {
+  public static let entityType = "sprintNode"
+  public var stageId: String
+  public var title: String
+  public var meta: String?
+  public var planDay: Int?
+  public var completedDay: Int?
+  public var order: Int?
+  public init(stageId: String, title: String, meta: String? = nil, planDay: Int? = nil, completedDay: Int? = nil, order: Int? = nil) {
+    self.stageId = stageId
+    self.title = title
+    self.meta = meta
+    self.planDay = planDay
+    self.completedDay = completedDay
+    self.order = order
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let stageId = record.data["stageId"]?.stringValue,
+      let title = record.data["title"]?.stringValue
+    else { return nil }
+    self.stageId = stageId
+    self.title = title
+    self.meta = record.data["meta"]?.stringValue
+    self.planDay = record.data["planDay"]?.numberValue.map { Int($0) }
+    self.completedDay = record.data["completedDay"]?.numberValue.map { Int($0) }
+    self.order = record.data["order"]?.numberValue.map { Int($0) }
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["stageId"] = .string(stageId)
+    data["title"] = .string(title)
+    if let meta { data["meta"] = .string(meta) }
+    if let planDay { data["planDay"] = .number(Double(planDay)) }
+    if let completedDay { data["completedDay"] = .number(Double(completedDay)) }
+    if let order { data["order"] = .number(Double(order)) }
+    return data
+  }
+}
+
+public struct SprintEntryFields: EntityFields {
+  public static let entityType = "sprintEntry"
+  public var lineId: String
+  public var day: String
+  public var amount: Double?
+  public var note: String?
+  public init(lineId: String, day: String, amount: Double? = nil, note: String? = nil) {
+    self.lineId = lineId
+    self.day = day
+    self.amount = amount
+    self.note = note
+  }
+  public init?(_ record: Record) {
+    guard record.type == Self.entityType,
+      let lineId = record.data["lineId"]?.stringValue,
+      let day = record.data["day"]?.stringValue
+    else { return nil }
+    self.lineId = lineId
+    self.day = day
+    self.amount = record.data["amount"]?.numberValue
+    self.note = record.data["note"]?.stringValue
+  }
+  public var data: [String: JSONValue] {
+    var data: [String: JSONValue] = [:]
+    data["lineId"] = .string(lineId)
+    data["day"] = .string(day)
+    if let amount { data["amount"] = .number(amount) }
+    if let note { data["note"] = .string(note) }
+    return data
+  }
+}
+
 public struct HabitFields: EntityFields {
   public static let entityType = "habit"
   public var name: String

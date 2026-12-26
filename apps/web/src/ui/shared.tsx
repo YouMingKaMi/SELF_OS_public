@@ -93,17 +93,22 @@ export function perform(promise: Promise<unknown>) {
   );
 }
 export function useSelectableRow() {
-  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const pointerStart = useRef<{ x: number; y: number; hadSelection: boolean } | null>(null);
   return (open: () => void) => ({
     onPointerDown(event: PointerEvent<HTMLElement>) {
-      pointerStart.current = { x: event.clientX, y: event.clientY };
+      const selection = window.getSelection();
+      const hadSelection = Boolean(
+        selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode),
+      );
+      pointerStart.current = { x: event.clientX, y: event.clientY, hadSelection };
     },
     onClick(event: MouseEvent<HTMLElement>) {
       const start = pointerStart.current;
       pointerStart.current = null;
-      if (event.detail > 0 && start && Math.hypot(start.x - event.clientX, start.y - event.clientY) >= 4) {
-        const selection = window.getSelection();
-        if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+      if (start?.hadSelection) return;
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
+        return;
       }
       open();
     },

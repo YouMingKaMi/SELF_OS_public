@@ -2008,19 +2008,29 @@ function AssetSearchSheet({
   }
 
   async function addMatch(match: QuoteMatch) {
-    const id = await put("asset", {
-      name: match.kind === "crypto" && match.symbol.trim() ? match.symbol.trim().toUpperCase() : match.name,
-      symbol: match.symbol,
-      kind: match.kind,
-      quoteId: match.quoteId,
-      currency: match.currency,
-      order: assetCount,
-    });
-    void fetchQuotes([match.quoteId]).catch(() => undefined);
-    onCreated(id);
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const id = await put("asset", {
+        name: match.kind === "crypto" && match.symbol.trim() ? match.symbol.trim().toUpperCase() : match.name,
+        symbol: match.symbol,
+        kind: match.kind,
+        quoteId: match.quoteId,
+        currency: match.currency,
+        order: assetCount,
+      });
+      void fetchQuotes([match.quoteId]).catch(() => undefined);
+      onCreated(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "添加失败，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addManual() {
+    if (busy) return;
     const name = query.trim();
     if (!name) return;
     if (assets.some(a=>matchesSymbol(a,kind,code.trim()||name))) return setError("已有相同代码，请在原标的中记录。");
@@ -2033,8 +2043,16 @@ function AssetSearchSheet({
       }
       data.manualPrice = price;
     }
-    const id = await put("asset", data);
-    onCreated(id);
+    setBusy(true);
+    setError("");
+    try {
+      const id = await put("asset", data);
+      onCreated(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "添加失败，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -2089,7 +2107,7 @@ function AssetSearchSheet({
                     key={match.quoteId}
                     type="button"
                     className="mt-search-result"
-                    disabled={added}
+                    disabled={added || busy}
                     onClick={() => void addMatch(match)}
                   >
                     <span className="mk-row-main">
@@ -2142,6 +2160,7 @@ function AssetSearchSheet({
           <button
             type="button"
             className="mk-pill full"
+            disabled={busy}
             onClick={() => void addManual()}
           >
             手动添加「{query.trim()}」
@@ -3417,6 +3436,7 @@ function CostBasisSheet({
       onRight={() => void draft.save().then((ok) => { if (ok) onClose(); })}
     >
       <InkSegmented
+        onCard
         value={draft.mode}
         onChange={draft.setMode}
         options={[

@@ -112,25 +112,26 @@ struct TodayFocusCard: View {
               Button {
                 selectedFocus = item
               } label: {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                   HStack(spacing: 6) {
                     Text(item.title)
                       .font(.system(size: 15, weight: .semibold))
                       .foregroundStyle(Ink.text)
-                      .lineLimit(1)
+                      .lineLimit(2).multilineTextAlignment(.leading)
                     if runningHere {
                       Circle().fill(Ink.amber).frame(width: 6, height: 6)
                     }
-                    Spacer(minLength: 4)
-                    Text(metricText)
-                      .font(.system(size: 11, weight: .medium, design: .monospaced))
-                      .foregroundStyle(Ink.text3)
+                    Spacer(minLength: 0)
                   }
+                  Text(metricText)
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Ink.text3)
+                    .lineLimit(1).minimumScaleFactor(0.85)
                   if !nextAction.isEmpty {
                     Text("下一步：\(nextAction)")
                       .font(.system(size: 12.5))
                       .foregroundStyle(Ink.text2)
-                      .lineLimit(1)
+                      .lineLimit(2)
                   }
                   if (isLong && longP.target > 0) || (!isLong && shortP.target > 0) {
                     Meter(value: ratio, tint: isLong ? Ink.text2 : Ink.text, height: 4)
@@ -147,10 +148,13 @@ struct TodayFocusCard: View {
                   Image(systemName: "play.fill")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.black)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(Ink.text, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .padding(.trailing, -5)
                 .accessibilityLabel("开始推进 \(item.title)")
               }
             }
@@ -394,17 +398,20 @@ private struct FocusRowCard: View {
               Image(systemName: "play.fill")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.black)
-                .frame(width: 36, height: 36)
+                .frame(width: 38, height: 38)
                 .background(Ink.text, in: Circle())
-            }.buttonStyle(.plain).accessibilityLabel("开始推进 \(focus.title)")
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+            }.buttonStyle(.plain).padding(-4).accessibilityLabel("开始推进 \(focus.title)")
           }
         }
 
         if !nextAction.isEmpty {
-          HStack(spacing: 6) {
+          HStack(alignment: .top, spacing: 6) {
             Image(systemName: "arrow.right.circle.fill")
               .font(.system(size: 12))
               .foregroundStyle(Ink.text2)
+              .padding(.top, 2)
             Text(nextAction)
               .font(.system(size: 13.5))
               .foregroundStyle(Ink.text2)
@@ -427,15 +434,15 @@ private struct FocusRowCard: View {
           }
         }
 
-        HStack(spacing: 10) {
+        FlowLayout(spacing: 10) {
           if let d = studio.record(focus.text("domainId"), in: "domain") {
-            Label(d.title, systemImage: "scope")
+            Label(d.title, systemImage: "scope").lineLimit(1)
           }
           if !targetDate.isEmpty {
-            Label("目标 \(Day.short(targetDate))", systemImage: "flag")
+            Label("目标 \(Day.short(targetDate))", systemImage: "flag").lineLimit(1)
           }
           if timeSummary.totalSeconds > 0 {
-            Label("本周 \(Clock.span(timeSummary.weekSeconds))", systemImage: "clock")
+            Label("本周 \(Clock.span(timeSummary.weekSeconds))", systemImage: "clock").lineLimit(1)
           }
         }.font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
       }
@@ -525,7 +532,7 @@ struct FocusDetailScreen: View {
               HStack {
                 Text("下一步行动").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Ink.text3)
                 Spacer()
-                Button(editingNext ? "完成" : "修改") {
+                Button {
                   if editingNext {
                     let trimmed = quickNextAction.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task { await studio.update(focus, ["nextAction": trimmed.isEmpty ? .null : .string(trimmed)]) }
@@ -534,12 +541,18 @@ struct FocusDetailScreen: View {
                     quickNextAction = focus.text("nextAction")
                     editingNext = true
                   }
-                }.font(.system(size: 12)).foregroundStyle(Ink.text2)
+                } label: {
+                  Text(editingNext ? "完成" : "修改")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
+                    .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
+                }.buttonStyle(.plain)
               }
               if editingNext {
-                TextField("现在就可以动手的最小一步…", text: $quickNextAction)
+                TextField("现在就可以动手的最小一步…", text: $quickNextAction, axis: .vertical).lineLimit(1...3)
                   .font(Ink.row).foregroundStyle(Ink.text)
-                  .padding(10).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10))
+                  .padding(10)
+                  .background(Ink.card, in: RoundedRectangle(cornerRadius: 10))
+                  .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line))
                   .onSubmit {
                     let trimmed = quickNextAction.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task { await studio.update(focus, ["nextAction": trimmed.isEmpty ? .null : .string(trimmed)]) }
@@ -565,9 +578,11 @@ struct FocusDetailScreen: View {
                   Image(systemName: "play.fill")
                   Text(studio.runningSession == nil ? "立刻开始推进计时（\(targetDomain.title)）" : "已有进行中的推进计时")
                     .font(.system(size: 14, weight: .semibold))
+                    .multilineTextAlignment(.center)
                 }
                 .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .background(Ink.text, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
               }
@@ -681,16 +696,17 @@ struct FocusDetailScreen: View {
                 if idx > 0 { Hairline() }
                 let stats = FocusRules.habitStats(habit: h, habitRules: habitRules, habitLogs: habitLogs, now: now)
                 let doneToday = HabitRules.isComplete(habit: h, day: Day.today, records: studio.habitRecords)
-                HStack {
+                HStack(spacing: 8) {
                   VStack(alignment: .leading, spacing: 3) {
-                    Text(h.title).font(Ink.row).foregroundStyle(Ink.text)
+                    Text(h.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
                     Text("连续 \(stats.currentStreak) 天 · 今年 \(stats.annualCompletedDays) 天")
                       .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
                   }
-                  Spacer()
+                  Spacer(minLength: 8)
                   Text(doneToday ? "今日已打卡" : "今日未完成")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(doneToday ? Ink.live : Ink.text3)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                 }.padding(.vertical, 9)
               }
             }
@@ -705,36 +721,43 @@ struct FocusDetailScreen: View {
                 let prog = studio.achievementProgress(ach, now: now)
                 let done = ach.flag("completed")
                 VStack(alignment: .leading, spacing: 8) {
-                  HStack(spacing: 8) {
+                  HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: AchievementIcons.symbol(ach.text("icon", "check")))
                       .foregroundStyle(done ? Ink.live : prog.readyToClaim ? Ink.amber : Ink.text2)
                     Text(ach.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.text)
-                    Spacer()
+                      .lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
                     if done {
                       Text("已达成").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.live)
-                    } else if prog.readyToClaim {
-                      Button("已达标 · 点击达成") {
-                        Task {
-                          await studio.update(ach, [
-                            "completed": .bool(true),
-                            "completedAt": .string(Day.today),
-                            "current": .number(max(prog.current, prog.target)),
-                          ])
-                        }
-                      }
-                      .font(.system(size: 12, weight: .semibold))
-                      .foregroundStyle(.black)
-                      .padding(.horizontal, 10).padding(.vertical, 5)
-                      .background(Ink.amber, in: Capsule())
-                      .buttonStyle(.plain)
-                      .sensoryFeedback(.success, trigger: done)
-                    } else {
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                    } else if !prog.readyToClaim {
                       Text("\(FocusFormat.number(prog.current))/\(FocusFormat.number(prog.target)) \(ach.text("unit", "次"))")
                         .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.text3)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                     }
                   }
                   if !done {
                     Meter(value: prog.ratio, tint: prog.readyToClaim ? Ink.amber : Ink.text2, height: 5)
+                  }
+                  if !done && prog.readyToClaim {
+                    Button {
+                      Task {
+                        await studio.update(ach, [
+                          "completed": .bool(true),
+                          "completedAt": .string(Day.today),
+                          "current": .number(max(prog.current, prog.target)),
+                        ])
+                      }
+                    } label: {
+                      Text("已达标 · 点击达成")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(Ink.amber, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .sensoryFeedback(.success, trigger: done)
                   }
                 }
                 .padding(12)
@@ -897,7 +920,8 @@ struct FocusEditorSheet: View {
                   acceptanceDrafts.remove(at: idx)
                 } label: {
                   Image(systemName: "minus.circle").foregroundStyle(Ink.text3)
-                }.buttonStyle(.plain)
+                    .frame(width: 36, height: 36).contentShape(Rectangle())
+                }.buttonStyle(.borderless).accessibilityLabel("删除验收项")
               }
             }
             HStack {
@@ -927,6 +951,7 @@ struct FocusEditorSheet: View {
               Spacer()
               TextField("例如 180", text: $cadenceTargetText)
                 .keyboardType(.decimalPad)
+                .monospacedDigit()
                 .multilineTextAlignment(.trailing)
               Text(cadenceUnit == "minutes" ? "分钟" : cadenceUnit == "times" ? "次" : "")
                 .foregroundStyle(Ink.text3)
@@ -953,6 +978,7 @@ struct FocusEditorSheet: View {
       }
       .scrollContentBackground(.hidden)
       .background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle(record == nil ? "新建焦点" : "编辑焦点")
       .navigationBarTitleDisplayMode(.inline)

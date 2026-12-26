@@ -51,9 +51,15 @@ struct Card<Content: View>: View {
             Image(systemName: icon).font(.system(size: 14, weight: .medium))
               .foregroundStyle(Ink.text2).frame(width: 18)
           }
-          if let title { Text(title).font(Ink.title).foregroundStyle(Ink.text) }
+          if let title {
+            Text(title).font(Ink.title).foregroundStyle(Ink.text)
+              .multilineTextAlignment(.leading).lineLimit(2)
+          }
           Spacer(minLength: 8)
-          if let meta { Text(meta).font(Ink.meta).foregroundStyle(Ink.text3).monospacedDigit() }
+          if let meta {
+            Text(meta).font(Ink.meta).foregroundStyle(Ink.text3).monospacedDigit()
+              .lineLimit(1).minimumScaleFactor(0.8).multilineTextAlignment(.trailing)
+          }
           if chevron {
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
               .foregroundStyle(Ink.text3)
@@ -80,6 +86,7 @@ struct SectionLabel: View {
       if let trailing {
         if let action {
           Button(trailing, action: action).font(Ink.meta).foregroundStyle(Ink.text2)
+            .padding(.vertical, 6).padding(.leading, 8).contentShape(Rectangle())
         } else {
           Text(trailing).font(Ink.meta).foregroundStyle(Ink.text3)
         }
@@ -97,6 +104,7 @@ struct Hairline: View {
 
 /// Black page with the standard scroll rhythm.
 struct Page<Content: View>: View {
+  var scrollTarget: Binding<String?>? = nil
   @ViewBuilder var content: Content
   var body: some View {
     ScrollViewReader { proxy in
@@ -106,6 +114,11 @@ struct Page<Content: View>: View {
       }
       .scrollDismissesKeyboard(.interactively)
       .background(Ink.bg)
+      .onChange(of: scrollTarget?.wrappedValue) { _, target in
+        guard let target else { return }
+        withAnimation(.snappy) { proxy.scrollTo(target, anchor: .top) }
+        scrollTarget?.wrappedValue = nil
+      }
       .task {
         // STUDIO_SCROLL=<id> jumps to a section; used for device screenshots.
         guard let anchor = ProcessInfo.processInfo.environment["STUDIO_SCROLL"] else { return }
@@ -128,7 +141,10 @@ struct Figure: View {
       HStack(alignment: .firstTextBaseline, spacing: 4) {
         Text(value).font(font).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
           .contentTransition(.numericText())
-        if let unit { Text(unit).font(Ink.meta).foregroundStyle(Ink.text2) }
+        if let unit {
+          Text(unit).font(Ink.meta).foregroundStyle(Ink.text2)
+            .lineLimit(1).minimumScaleFactor(0.75)
+        }
       }.foregroundStyle(Ink.text)
       if let caption { Text(caption).font(Ink.meta).foregroundStyle(Ink.text3) }
     }
@@ -139,10 +155,10 @@ struct Figure: View {
 struct StatRow: View {
   let items: [(String, String)]
   var body: some View {
-    HStack(alignment: .top, spacing: 0) {
+    HStack(alignment: .top, spacing: 10) {
       ForEach(Array(items.enumerated()), id: \.offset) { _, item in
         VStack(alignment: .leading, spacing: 3) {
-          Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3)
+          Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.8)
           Text(item.1).font(.system(size: 17, weight: .semibold, design: .rounded))
             .monospacedDigit().foregroundStyle(Ink.text).lineLimit(1).minimumScaleFactor(0.6)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -163,7 +179,7 @@ struct Meter: View {
         Capsule().fill(tint).frame(width: max(0, min(1, value)) * g.size.width)
         if let marker {
           Rectangle().fill(Ink.text2).frame(width: 1.5, height: height + 8)
-            .offset(x: max(0, min(1, marker)) * g.size.width)
+            .offset(x: max(0, min(1, marker)) * max(0, g.size.width - 1.5))
         }
       }
     }.frame(height: height)
@@ -228,6 +244,7 @@ struct Chip: View {
   var body: some View {
     Button(action: action) {
       Text(text).font(.system(size: 14, weight: selected ? .semibold : .regular))
+        .lineLimit(1)
         .foregroundStyle(selected ? Color.black : Ink.text2)
         .padding(.horizontal, 14).frame(minHeight: 36)
         .background(selected ? Ink.text : Ink.raised, in: Capsule())
@@ -263,7 +280,7 @@ struct DayStrip: View {
           picking = true
         } label: {
           HStack(spacing: 6) {
-            Text(Day.short(day) + " 周" + Day.weekday(day)).font(.system(size: 17, weight: .semibold))
+            Text(Day.short(day) + " 周" + Day.weekday(day)).font(.system(size: 17, weight: .semibold)).monospacedDigit()
             Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
               .foregroundStyle(Ink.text3)
           }.foregroundStyle(Ink.text)
@@ -274,6 +291,7 @@ struct DayStrip: View {
         if day != Day.today {
           Button("回到今天") { withAnimation(.snappy) { day = Day.today } }
             .font(Ink.meta).foregroundStyle(Ink.text2)
+            .padding(.horizontal, 8).frame(minHeight: 36).contentShape(Rectangle())
         }
       }
       ScrollViewReader { proxy in
@@ -289,7 +307,7 @@ struct DayStrip: View {
                   Text(Day.weekday(date)).font(Ink.micro)
                     .foregroundStyle(selected ? Color.black.opacity(0.6) : Ink.text3)
                   Text(String(Int(date.suffix(2)) ?? 0))
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(selected ? Color.black : date > Day.today ? Ink.text3 : Ink.text)
                   Circle().fill(date == Day.today ? (selected ? Color.black : Ink.text) : .clear)
                     .frame(width: 4, height: 4)
@@ -310,7 +328,7 @@ struct DayStrip: View {
           get: { CalendarDays.date(day) ?? Date() },
           set: { day = CalendarDays.string($0) }), displayedComponents: .date
       ).datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "zh_CN"))
-        .padding().presentationDetents([.medium]).presentationBackground(Ink.card)
+        .padding().presentationDetents([.height(420), .large]).presentationBackground(Ink.card)
     }
   }
 }
@@ -322,19 +340,19 @@ struct MonthBar: View {
       Button {
         withAnimation(.snappy) { month = Day.shiftMonth(month, -1) }
       } label: {
-        Image(systemName: "chevron.left").frame(width: 40, height: 40).contentShape(Rectangle())
-      }
+        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel("上一个月")
       Text(Day.monthTitle(month)).font(.system(size: 15, weight: .semibold)).monospacedDigit()
         .contentTransition(.numericText())
       Button {
         withAnimation(.snappy) { month = Day.shiftMonth(month, 1) }
       } label: {
-        Image(systemName: "chevron.right").frame(width: 40, height: 40).contentShape(Rectangle())
-      }
+        Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel("下一个月")
       Spacer()
       if month != String(Day.today.prefix(7)) {
         Button("本月") { withAnimation(.snappy) { month = String(Day.today.prefix(7)) } }
-          .font(Ink.meta).padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
+          .font(Ink.meta).padding(.horizontal, 10).frame(minHeight: 36).contentShape(Rectangle())
       }
     }.buttonStyle(.plain).foregroundStyle(Ink.text).sensoryFeedback(.selection, trigger: month)
   }

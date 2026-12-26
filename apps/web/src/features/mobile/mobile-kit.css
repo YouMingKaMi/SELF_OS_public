@@ -251,6 +251,7 @@
   scrollbar-width: none;
   padding: 2px 0;
   width: 100%;
+  flex: none;
 }
 .mk-chip-bar::-webkit-scrollbar {
   display: none;
@@ -267,6 +268,7 @@
   justify-content: center;
   gap: 5px;
   height: 34px;
+  max-width: 100%;
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
@@ -275,7 +277,13 @@
   font-size: 13.5px;
   font-weight: 400;
   white-space: nowrap;
+  overflow: hidden;
   flex: none;
+}
+.mk-chip > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .mk-chip.sm {
   height: 30px;
@@ -346,6 +354,15 @@
   background: rgba(255, 110, 110, 0.14);
   color: var(--danger);
   border-color: transparent;
+}
+/* Ensure pills/chips sitting inside --surface-2 grouped containers stay visibly framed */
+.mk-form-group .mk-pill:not(.solid):not(.danger),
+.mk-form-group .mk-chip:not(.active),
+.ma-detail-card .mk-pill:not(.solid):not(.danger),
+.ma-detail-card .mk-chip:not(.active),
+.mf-timer-box .mk-pill:not(.solid):not(.danger),
+.msch-custom-block .mk-pill:not(.solid):not(.danger) {
+  background: var(--surface);
 }
 .mk-text-btn {
   display: inline-flex;
@@ -469,6 +486,7 @@
   overflow-x: auto;
   scrollbar-width: none;
   padding: 2px 0;
+  flex: none;
 }
 .mk-day-pills::-webkit-scrollbar {
   display: none;
@@ -628,8 +646,8 @@
   box-shadow: none;
 }
 .mk-search-clear {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 50%;
   background: var(--surface-3);
@@ -725,9 +743,10 @@
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -742,6 +761,9 @@
   overflow: hidden;
   box-shadow: 0 -10px 42px rgba(0, 0, 0, 0.72);
 }
+:root[data-theme="light"] .mk-sheet {
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.14);
+}
 .mk-sheet-handle {
   width: 36px;
   height: 4px;
@@ -755,8 +777,9 @@
 }
 .mk-sheet-header {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr) minmax(64px, auto);
   align-items: center;
+  gap: 8px;
   padding: 10px 16px 12px;
   border-bottom: 0.5px solid var(--line);
   flex: none;
@@ -786,11 +809,13 @@
   font-size: 15px;
   font-weight: 400;
 }
-.mk-sheet-nav-btn.primary {
+button.mk-sheet-nav-btn.primary,
+button.mk-sheet-nav-btn.primary:hover:not(:disabled) {
   color: var(--text);
   font-weight: 600;
   background: transparent;
   border: 0;
+  opacity: 1;
 }
 .mk-sheet-nav-btn:hover:not(:disabled) {
   background: transparent;
@@ -804,10 +829,18 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 16px 16px calc(24px + var(--inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.mk-sheet-body > * {
+  flex-shrink: 0;
+}
+.mk-sheet-body .backup-diff-list {
+  max-height: none !important;
+  overflow: visible !important;
 }
 
 /* iOS Grouped Form Rows inside Sheet */
@@ -817,6 +850,7 @@
   border-radius: 18px;
   background: var(--surface-2);
   overflow: hidden;
+  flex: none;
 }
 .mk-form-row {
   display: flex;
@@ -847,7 +881,7 @@
   min-width: 0;
   border: 0;
   border-radius: 0;
-  background: transparent;
+  background-color: transparent;
   color: var(--text);
   font-size: 15px;
   padding: 2px 0;
@@ -860,7 +894,7 @@
   text-align: right;
   text-align-last: right;
   padding-right: 18px;
-  background-position: right 2px center, right 6px center;
+  background-position: right 6px center, right 2px center;
 }
 .mk-form-textarea {
   width: 100%;
@@ -922,6 +956,9 @@
 .mk-switch.on:hover:not(:disabled) {
   background: var(--live);
 }
+.mk-switch:disabled {
+  opacity: 0.4;
+}
 .mk-switch-thumb {
   display: block;
   width: 24px;
@@ -941,9 +978,10 @@
   position: fixed;
   inset: 0;
   z-index: 110;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -952,6 +990,7 @@
 .mk-action-stack {
   width: 100%;
   max-width: 440px;
+  max-height: 85dvh;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -961,7 +1000,10 @@
   flex-direction: column;
   border-radius: 20px;
   background: var(--surface);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  min-height: 0;
 }
 .mk-action-title {
   padding: 12px 16px;
@@ -969,6 +1011,7 @@
   font-size: 12.5px;
   color: var(--text-3);
   border-bottom: 0.5px solid var(--line);
+  flex: none;
 }
 .mk-action-item {
   display: flex;
@@ -985,6 +1028,7 @@
   color: var(--text);
   font-size: 16px;
   font-weight: 400;
+  flex: none;
 }
 .mk-action-item:last-child {
   border-bottom: 0;
@@ -1008,6 +1052,7 @@
   color: var(--text);
   font-size: 16px;
   font-weight: 600;
+  flex: none;
 }
 .mk-action-cancel:hover:not(:disabled) {
   background: var(--surface-2);
@@ -1020,7 +1065,7 @@
   left: 16px;
   right: 16px;
   bottom: calc(82px + var(--inset-bottom));
-  z-index: 60;
+  z-index: 120;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1032,7 +1077,11 @@
   font-size: 13.5px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
 }
-.mk-undo-toast button {
+:root[data-theme="light"] .mk-undo-toast {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+.mk-undo-toast button,
+.mk-undo-toast button:hover:not(:disabled) {
   height: 28px;
   padding: 0 12px;
   border: 0;

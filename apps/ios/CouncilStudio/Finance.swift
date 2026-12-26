@@ -105,6 +105,8 @@ struct FinanceScreen: View {
             .padding(.top, 4)
         }
         .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
     }
@@ -183,7 +185,7 @@ struct FinanceScreen: View {
           Button("新固定支出", systemImage: "repeat") { form = EntityForm(type: "recurringExpense", defaults: ["active": .bool(true)]) }
         } label: {
           Image(systemName: "ellipsis")
-        }
+        }.accessibilityLabel("更多")
       }
       ToolbarItem(placement: .topBarTrailing) {
         Button {
@@ -272,8 +274,10 @@ struct FinanceScreen: View {
             Text(basis == .actual ? "实付" : basis == .term ? "期限" : "当下")
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
           }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text2)
-            .padding(.horizontal, 10).frame(height: 28).background(Ink.raised, in: Capsule())
-        }
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 10).frame(height: 32).background(Ink.raised, in: Capsule())
+            .padding(.vertical, 4).contentShape(Rectangle())
+        }.layoutPriority(1)
       }
       if let budget, budget > 0 {
         VStack(alignment: .leading, spacing: 8) {
@@ -316,6 +320,7 @@ struct FinanceScreen: View {
               Image(systemName: "chevron.right").font(Ink.micro).foregroundStyle(Ink.text3)
             }
           }.font(Ink.meta).foregroundStyle(Ink.text2)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).cardRow()
       }
     }
@@ -326,7 +331,8 @@ struct FinanceScreen: View {
         } label: {
           Label("只看 " + name(category) + " · 点此取消", systemImage: "line.3.horizontal.decrease.circle")
             .font(Ink.meta).foregroundStyle(Ink.text2)
-        }.cardRow()
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).cardRow()
       }
     }
     ForEach(days, id: \.self) { day in
@@ -336,7 +342,7 @@ struct FinanceScreen: View {
           Button {
             editing = row
           } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
                 Text(
@@ -344,17 +350,14 @@ struct FinanceScreen: View {
                     row.text("categoryId").isEmpty ? "待分类" : name(row.text("categoryId")),
                     row.text("subcategoryId").isEmpty ? nil : name(row.text("subcategoryId")),
                     row.text("mode") == "immediate" ? nil : Words.of(row.text("mode")),
+                    row.data["necessary"]?.boolValue == false ? "非必要" : nil,
                   ].compactMap { $0 }.joined(separator: " · ")
-                ).font(.system(size: 12)).foregroundStyle(Ink.text3)
-              }
-              Spacer()
-              if row.data["necessary"]?.boolValue == false {
-                Text("非必要").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.text3)
-                  .padding(.horizontal, 6).padding(.vertical, 2).overlay(Capsule().stroke(Ink.line))
-              }
+                ).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(2)
+              }.frame(maxWidth: .infinity, alignment: .leading)
               Text(Money.format(FinanceRules.net(row))).font(.system(size: 16, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(FinanceRules.net(row) < 0 ? Ink.live : Ink.text)
-            }
+                .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+            }.contentShape(Rectangle())
           }.buttonStyle(.plain).cardRow()
             .swipeActions {
               Button("删除", systemImage: "trash", role: .destructive) { Task { await studio.remove(row) } }
@@ -363,7 +366,7 @@ struct FinanceScreen: View {
       } header: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Text(String(Int(day.suffix(2)) ?? 0)).font(.system(size: 22, weight: .semibold, design: .rounded))
-            .foregroundStyle(Ink.text)
+            .monospacedDigit().foregroundStyle(Ink.text)
           Text("周" + Day.weekday(day)).font(Ink.meta).foregroundStyle(Ink.text3)
           Spacer()
           Text(Money.format(list.reduce(Decimal()) { $0 + FinanceRules.net($1) })).font(Ink.meta)
@@ -391,14 +394,15 @@ struct FinanceScreen: View {
           view = "ledger"
         } label: {
           VStack(alignment: .leading, spacing: 7) {
-            HStack {
-              Text(group.id.isEmpty ? "待分类" : name(group.id)).font(Ink.row).foregroundStyle(Ink.text)
-              Spacer()
+            HStack(spacing: 8) {
+              Text(group.id.isEmpty ? "待分类" : name(group.id)).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+              Spacer(minLength: 8)
               Text(Money.format(group.minor)).font(.system(size: 15, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(Ink.text)
+                .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
             }
             Meter(value: top > 0 ? NSDecimalNumber(decimal: group.minor / top).doubleValue : 0, height: 4)
-          }
+          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).cardRow()
       }
       if report.categories.isEmpty { Text("记账后显示用途分布").font(Ink.meta).foregroundStyle(Ink.text3).cardRow() }
@@ -406,6 +410,8 @@ struct FinanceScreen: View {
       Text("用途 · 点一项看明细").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2).textCase(nil)
     }
     Section {
+      let monthDayCount = max(1, HabitRules.days(in: month).count)
+      let xTicks = [1, 8, 15, 22, 29].filter { $0 <= monthDayCount }
       Chart {
         ForEach(report.summary.days) { day in
           BarMark(
@@ -413,8 +419,10 @@ struct FinanceScreen: View {
             y: .value("元", NSDecimalNumber(decimal: day.minor / 100).doubleValue), width: 6
           ).foregroundStyle(day.day == businessDay ? Ink.amber : Ink.text).clipShape(Capsule())
         }
-      }.chartXAxis {
-        AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) }
+      }
+      .chartXScale(domain: 1...monthDayCount)
+      .chartXAxis {
+        AxisMarks(values: xTicks) { AxisValueLabel().foregroundStyle(Ink.text3) }
       }.chartYAxis {
         AxisMarks(position: .trailing) {
           AxisGridLine().foregroundStyle(Ink.line)
@@ -464,11 +472,11 @@ struct FinanceScreen: View {
           withAnimation(.snappy) { showEnded.toggle() }
         } label: {
           HStack {
-            Text("已结束 · \(view.hidden.count)").font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text2)
+            Text("已结束 · \(view.hidden.count)").font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text2)
             Spacer()
             Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text3)
               .rotationEffect(.degrees(showEnded ? 180 : 0))
-          }
+          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).cardRow()
         if showEnded { ForEach(view.hidden) { longRow($0) } }
       }
@@ -488,15 +496,17 @@ struct FinanceScreen: View {
       editing = row
     } label: {
       VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .firstTextBaseline) {
-          Text(row.title).font(Ink.row).foregroundStyle(ended ? Ink.text2 : Ink.text)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text(row.title).font(Ink.row).foregroundStyle(ended ? Ink.text2 : Ink.text).lineLimit(1)
           if ended {
             Text("已结束").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.text3)
+              .lineLimit(1).fixedSize(horizontal: true, vertical: false)
               .padding(.horizontal, 6).padding(.vertical, 2).background(Ink.raised, in: Capsule())
           }
-          Spacer()
+          Spacer(minLength: 8)
           Text(Money.format(FinanceRules.net(row))).font(.system(size: 15, weight: .semibold, design: .rounded))
             .monospacedDigit().foregroundStyle(ended ? Ink.text2 : Ink.text)
+            .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
         }
         Meter(value: planned > 0 ? min(1, Double(used) / Double(planned)) : 0, height: 3)
         HStack {
@@ -509,7 +519,7 @@ struct FinanceScreen: View {
           Spacer()
           Text("日均").foregroundStyle(Ink.text3)
         }.font(.system(size: 12, weight: .medium)).monospacedDigit()
-      }
+      }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }.buttonStyle(.plain).cardRow()
   }
 
@@ -522,16 +532,16 @@ struct FinanceScreen: View {
         Button {
           form = EntityForm(type: "recurringExpense", record: row)
         } label: {
-          HStack {
+          HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-              Text(row.title).font(Ink.row).foregroundStyle(row.flag("active") ? Ink.text : Ink.text3)
+              Text(row.title).font(Ink.row).foregroundStyle(row.flag("active") ? Ink.text : Ink.text3).lineLimit(1)
               Text(row.flag("active") ? name(row.text("categoryId")) : "已停用").font(.system(size: 12))
                 .foregroundStyle(Ink.text3)
-            }
-            Spacer()
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Text(Money.format(row.text("amountMinor")) + " / 月").font(.system(size: 15, weight: .semibold, design: .rounded))
-              .monospacedDigit().foregroundStyle(Ink.text)
-          }
+              .monospacedDigit().foregroundStyle(row.flag("active") ? Ink.text : Ink.text3)
+              .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+          }.contentShape(Rectangle())
         }.buttonStyle(.plain).cardRow()
       }
       if rows.isEmpty { Text("订阅、房租这类每月固定的支出").font(Ink.meta).foregroundStyle(Ink.text3).cardRow() }
@@ -608,13 +618,13 @@ struct ExpenseSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           if purposeOnly, let record {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
               VStack(alignment: .leading, spacing: 4) {
-                Text(savedMerchant.isEmpty ? record.title : savedMerchant).font(Ink.row)
-                Text(record.text("day")).font(Ink.meta).foregroundStyle(Ink.text3)
-              }
-              Spacer()
+                Text(savedMerchant.isEmpty ? record.title : savedMerchant).font(Ink.row).lineLimit(2)
+                Text(record.text("day")).font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text3)
+              }.frame(maxWidth: .infinity, alignment: .leading)
               Text(Money.format(record.text("amountMinor"))).font(Ink.title).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
             }
           } else {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -683,9 +693,10 @@ struct ExpenseSheet: View {
                     .padding(.vertical, 10)
                   if ended != nil {
                     DatePicker("实际结束", selection: Binding(get: { ended ?? Date() }, set: { ended = $0 }), displayedComponents: .date)
+                      .padding(.vertical, 6)
                     HStack {
                       Text("回收金额")
-                      TextField("0", text: $recovery).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                      TextField("0", text: $recovery).keyboardType(.decimalPad).monospacedDigit().multilineTextAlignment(.trailing)
                     }.padding(.vertical, 8)
                   }
                 }
@@ -698,7 +709,7 @@ struct ExpenseSheet: View {
               .studioInputBox(cornerRadius: 14, fill: Ink.raised) { focusedField = .note }
             if let record {
               Button("移入回收站", role: .destructive) { confirmDelete = true }.font(Ink.meta)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 .confirmationDialog("移入回收站？", isPresented: $confirmDelete) {
                   Button("移入回收站", role: .destructive) {
                     Task {
@@ -720,6 +731,7 @@ struct ExpenseSheet: View {
           }
         }.padding(20)
       }
+      .scrollDismissesKeyboard(.interactively)
       .background(Ink.card)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle(record.map { $0.text("categoryId").isEmpty ? "补分类" : "编辑" } ?? "记一笔")
@@ -814,6 +826,7 @@ struct FlowChips: View {
           pick(item.0)
         } label: {
           Text(item.1).font(.system(size: small ? 13 : 15, weight: on ? .semibold : .regular))
+            .lineLimit(1)
             .foregroundStyle(on ? Color.black : Ink.text2).padding(.horizontal, small ? 12 : 15)
             .frame(height: small ? 30 : 38).background(on ? Ink.text : Ink.raised, in: Capsule())
         }.buttonStyle(.plain).sensoryFeedback(.selection, trigger: on)
@@ -830,7 +843,8 @@ struct FlowLayout: Layout {
     var y: CGFloat = 0
     var line: CGFloat = 0
     for view in subviews {
-      let size = view.sizeThatFits(.unspecified)
+      let raw = view.sizeThatFits(.unspecified)
+      let size = CGSize(width: min(raw.width, width), height: raw.height)
       if x + size.width > width, x > 0 {
         x = 0
         y += line + spacing
@@ -846,7 +860,8 @@ struct FlowLayout: Layout {
     var y = bounds.minY
     var line: CGFloat = 0
     for view in subviews {
-      let size = view.sizeThatFits(.unspecified)
+      let raw = view.sizeThatFits(.unspecified)
+      let size = CGSize(width: min(raw.width, bounds.width), height: raw.height)
       if x + size.width > bounds.maxX, x > bounds.minX {
         x = bounds.minX
         y += line + spacing

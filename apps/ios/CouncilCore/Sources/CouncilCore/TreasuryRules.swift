@@ -41,6 +41,8 @@ public struct TreasuryReport: Sendable {
   public let total: Decimal?
   public let unknownWallets: Int
   public let history: [TreasuryHistoryPoint]
+  /// Asset id to its quantity replay, ordered by the entry timestamp.
+  public let quantityHistory: [String: [TreasuryQuantityPoint]]
   public let selected: TreasuryValuation?
 }
 
@@ -55,6 +57,20 @@ public struct TreasuryHistoryPoint: Sendable {
   public let at: Date
   /// Value in yuan when at least one selected item is active and all active selected items can be valued.
   public let value: Decimal?
+}
+
+/// Quantity after each valid wallet entry for an asset. This is deliberately
+/// separate from valuation history because quantity is independent of market
+/// prices and remains usable when quotes are missing.
+public struct TreasuryQuantityPoint: Identifiable, Sendable, Equatable {
+  public let id: String
+  public let at: Date
+  public let quantity: Decimal
+  public init(id: String, at: Date, quantity: Decimal) {
+    self.id = id
+    self.at = at
+    self.quantity = quantity
+  }
 }
 
 public struct TreasurySelection: Sendable {
@@ -146,6 +162,7 @@ public enum TreasuryRules {
 
     var points: [TreasuryPoint] = []
     var history: [TreasuryHistoryPoint] = []
+    var quantityHistory: [String: [TreasuryQuantityPoint]] = [:]
     var entryChanges: [String: TreasuryEntryChange] = [:]
     let decimalLocale = Locale(identifier: "en_US_POSIX")
     let quantityPattern = #/-?[0-9]{1,18}(?:\.[0-9]{1,12})?/#
@@ -186,6 +203,8 @@ public enum TreasuryRules {
             entryChanges[row.id] = result
             held[assetId]![wallet] = result.after
             quantities[assetId, default: 0] += result.delta ?? result.after
+            quantityHistory[assetId, default: []].append(
+              TreasuryQuantityPoint(id: row.id, at: at, quantity: quantities[assetId] ?? 0))
           }
           if let price {
             let rate = Decimal(string: row.text("exchangeRate")) ?? 1
@@ -273,9 +292,16 @@ public enum TreasuryRules {
       points.append(TreasuryPoint(id: "now", at: now, amount: current,
                                   unknownWallets: max(activeUnknown, known == 0 ? 1 : 0)))
     }
+    if let now, before == nil, until == nil {
+      for assetId in Array(quantityHistory.keys) {
+        guard let last = quantityHistory[assetId]?.last, now >= last.at else { continue }
+        quantityHistory[assetId, default: []].append(
+          TreasuryQuantityPoint(id: "\(assetId):now", at: now, quantity: last.quantity))
+      }
+    }
     return TreasuryReport(
       balances: balances, assets: totals, entryChanges: entryChanges, points: points, total: known > 0 ? total : nil,
-      unknownWallets: unknown, history: history, selected: selected)
+      unknownWallets: unknown, history: history, quantityHistory: quantityHistory, selected: selected)
   }
 
   /// Coalesce short bursts, then keep extrema and a marker for every skipped gap.

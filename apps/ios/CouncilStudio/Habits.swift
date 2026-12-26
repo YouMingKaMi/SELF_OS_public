@@ -39,16 +39,16 @@ struct HabitLine: View {
           .accessibilityLabel(habit.title)
         VStack(alignment: .leading, spacing: 2) {
           Text(habit.title).font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.text)
+            .lineLimit(2)
           Text(caption(kind: kind, value: value, target: target, rule: rule, done: done))
             .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-        }
-        Spacer(minLength: 4)
+        }.frame(maxWidth: .infinity, alignment: .leading)
         if kind == "quantity" {
           HStack(spacing: 0) {
             Button {
               save(max(0, (value ?? 0) - 1), log: log, rule: rule)
             } label: {
-              Image(systemName: "minus").frame(width: 38, height: 38).contentShape(Rectangle())
+              Image(systemName: "minus").frame(width: 36, height: 40).contentShape(Rectangle())
             }.accessibilityLabel("减少 " + habit.title)
             // Tap the number to type an exact value, decimals included (3.6 km).
             Button {
@@ -57,16 +57,19 @@ struct HabitLine: View {
               typing = true
             } label: {
               Text(number(value ?? 0)).font(.system(size: 16, weight: .semibold, design: .rounded))
-                .monospacedDigit().frame(minWidth: 38, minHeight: 38).contentTransition(.numericText())
+                .monospacedDigit().lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 36, minHeight: 40).contentTransition(.numericText())
                 .contentShape(Rectangle())
             }.accessibilityLabel("输入 " + habit.title + " 的数值")
             Button {
               save((value ?? 0) + 1, log: log, rule: rule)
             } label: {
-              Image(systemName: "plus").frame(width: 38, height: 38).contentShape(Rectangle())
+              Image(systemName: "plus").frame(width: 36, height: 40).contentShape(Rectangle())
             }.accessibilityLabel("增加 " + habit.title)
           }.buttonStyle(.plain).font(.system(size: 13, weight: .bold)).foregroundStyle(Ink.text)
             .background(Ink.raised, in: Capsule())
+            .layoutPriority(1)
             .sensoryFeedback(.increase, trigger: value)
             .alert(habit.title, isPresented: $typing) {
               TextField("数值", text: $typed).keyboardType(.decimalPad)
@@ -109,7 +112,8 @@ struct HabitLine: View {
   func caption(kind: String, value: Double?, target: Double, rule: Record?, done: Bool) -> String {
     let unit = HabitRules.unit(habit: habit, rule: rule)
     if kind == "quantity" {
-      return "\(number(value ?? 0)) / \(number(target)) \(unit)" + (done ? " · 已达成" : "")
+      let unitSuffix = unit.isEmpty ? "" : " \(unit)"
+      return "\(number(value ?? 0)) / \(number(target))\(unitSuffix)" + (done ? " · 已达成" : "")
     }
     if habit.text("status") == "paused" { return "计划暂停 · 可随手记录" }
     return done ? "已完成" : "待记录"
@@ -183,8 +187,11 @@ struct HabitsScreen: View {
         }
       }
       if let focus { MonthCard(habit: focus, month: $month, day: $day) }
-      Button(showArchived ? "隐藏已停用" : "查看已停用") { showArchived.toggle() }
-        .font(Ink.meta).foregroundStyle(Ink.text3).frame(maxWidth: .infinity)
+      Button { showArchived.toggle() } label: {
+        Text(showArchived ? "隐藏已停用" : "查看已停用")
+          .font(Ink.meta).foregroundStyle(Ink.text3)
+          .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain)
     }
     .studioScreen("习惯")
     .onChange(of: businessDay) { previous, current in
@@ -233,13 +240,13 @@ struct MonthCard: View {
         ? [
           ("记录", "\(summary.recordedDays)/\(days.count)"),
           ("完成", "\(summary.completedDays)"),
-          ("合计", mixedUnits ? "单位有变更" : number(quantity?.value ?? 0) + " " + (quantity?.key ?? "")),
-          ("有记录日均", mixedUnits || summary.quantityDays == 0 ? "—" : number((quantity?.value ?? 0) / Double(summary.quantityDays))),
+          ("合计", mixedUnits ? "单位有变更" : number(quantity?.value ?? 0) + (quantity?.key.isEmpty == false ? " " + (quantity?.key ?? "") : "")),
+          ("日均", mixedUnits || summary.quantityDays == 0 ? "—" : number((quantity?.value ?? 0) / Double(summary.quantityDays))),
         ]
         : [
           (kind == "checklist" ? "全部完成" : "打卡", "\(summary.completedDays)/\(days.count)"),
-          ("日历日完成率", rate(elapsed)),
-          ("计划日完成率", rate(planned)),
+          ("自然日率", rate(elapsed)),
+          ("计划日率", rate(planned)),
           ("连续", "\(streak(records: records)) 天"),
         ])
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
@@ -253,7 +260,7 @@ struct MonthCard: View {
           Button {
             day = date
           } label: {
-            Text(String(Int(date.suffix(2)) ?? 0)).font(.system(size: 13, weight: .medium, design: .rounded))
+            Text(String(Int(date.suffix(2)) ?? 0)).font(.system(size: 13, weight: .medium, design: .rounded)).monospacedDigit()
               .foregroundStyle(done ? Color.black : recorded ? Ink.text : Ink.text3)
               .frame(maxWidth: .infinity).frame(height: 38)
               .background(
@@ -273,6 +280,7 @@ struct MonthCard: View {
         ItemMatrix(habit: habit, days: days, records: records)
       }
       if values.contains(where: { $0 != nil }) && kind == "quantity" && !mixedUnits {
+        let xTicks = [1, 8, 15, 22, 29].filter { $0 <= days.count }
         Chart {
           ForEach(Array(days.enumerated()), id: \.element) { index, date in
             if let v = values[index],
@@ -281,8 +289,10 @@ struct MonthCard: View {
                 .foregroundStyle(Ink.text).clipShape(Capsule())
             }
           }
-        }.chartXAxis {
-          AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) }
+        }
+        .chartXScale(domain: 1...max(1, days.count))
+        .chartXAxis {
+          AxisMarks(values: xTicks) { AxisValueLabel().foregroundStyle(Ink.text3) }
         }.chartYAxis {
           AxisMarks(position: .trailing) {
             AxisGridLine().foregroundStyle(Ink.line)
@@ -325,11 +335,13 @@ struct ItemMatrix: View {
       ForEach(items, id: \.self) { item in
         let count = days.filter { logs[$0]?.contains(item) == true }.count
         VStack(alignment: .leading, spacing: 5) {
-          HStack {
-            Text(item).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text)
-            Spacer()
-            Text("\(count)").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(Ink.text)
+          HStack(spacing: 8) {
+            Text(item).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(2)
+            Spacer(minLength: 6)
+            (
+              Text("\(count)").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(Ink.text)
               + Text(" / \(elapsed) 天").font(.system(size: 11)).foregroundStyle(Ink.text3)
+            ).monospacedDigit().lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
           }
           HStack(spacing: 2.5) {
             ForEach(days, id: \.self) { d in
@@ -373,9 +385,13 @@ struct HabitPlanSheet: View {
             HStack {
               Text("最低目标")
               Spacer()
-              TextField("1", value: $target, format: .number).keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing).frame(width: 80)
-              TextField("单位", text: $unit).frame(width: 60)
+              TextField("1", value: $target, format: .number).keyboardType(.decimalPad).monospacedDigit()
+                .multilineTextAlignment(.trailing).frame(minWidth: 96)
+            }
+            HStack {
+              Text("单位")
+              Spacer()
+              TextField("如 公里、毫升、页", text: $unit).multilineTextAlignment(.trailing)
             }
           }
           if kind == "checklist" {
@@ -407,6 +423,7 @@ struct HabitPlanSheet: View {
         }.listRowBackground(Ink.raised)
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle(habit == nil ? "添加习惯" : "编辑计划").navigationBarTitleDisplayMode(.inline)
       .toolbar {

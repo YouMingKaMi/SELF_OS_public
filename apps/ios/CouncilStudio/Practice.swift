@@ -28,12 +28,25 @@ struct PracticeScreen: View {
   }
   @State private var form: EntityForm?
   @State private var manual = false
+  @State private var scrollTarget: String?
   var domains: [Record] { studio.all("domain").sorted { $0.number("order") < $1.number("order") } }
   var domain: Record? { domains.first { $0.id == domainId } ?? domains.first }
-  var activities: [Record] {
-    studio.all("activity").filter { $0.text("domainId") == domain?.id && !$0.flag("archived") }
+  var allSessions: [Record] { studio.all("session") }
+  var domainSessions: [Record] { allSessions.filter { $0.text("domainId") == domain?.id } }
+  var allDomainActivities: [Record] {
+    let sessionActivityIds = Set(domainSessions.map { $0.text("activityId") }.filter { !$0.isEmpty })
+    return studio.all("activity").filter {
+      $0.text("domainId") == domain?.id && (!$0.flag("archived") || sessionActivityIds.contains($0.id))
+    }
   }
-  var activity: Record? { activities.first { $0.id == activityId } }
+  var activities: [Record] {
+    allDomainActivities.filter { !$0.flag("archived") }
+  }
+  var activity: Record? { allDomainActivities.first { $0.id == activityId } }
+  var sessions: [Record] {
+    guard let activity else { return domainSessions }
+    return domainSessions.filter { $0.text("activityId") == activity.id }
+  }
   var events: [Record] {
     studio.all("practiceEvent").filter {
       $0.text("domainId") == domain?.id && (activity == nil || $0.text("activityId") == activity?.id)
@@ -57,8 +70,6 @@ struct PracticeScreen: View {
   var solution: Record? { solutions.first { $0.id == solutionId && $0.text("problemId") == problemId } }
   var activeFocuses: [Record] { studio.all("focus").filter { $0.text("status", "active") == "active" } }
   var selectedFocus: Record? { activeFocuses.first { $0.id == focusId } }
-  var allSessions: [Record] { studio.all("session") }
-  var sessions: [Record] { allSessions.filter { $0.text("domainId") == domain?.id } }
   var isOverview: Bool { overview && !domains.isEmpty }
 
   func selectDomain(_ id: String) {
@@ -70,8 +81,18 @@ struct PracticeScreen: View {
     eventId = ""
   }
 
+  func selectActivityScope(_ id: String, scrollToTime: Bool = false) {
+    activityId = id
+    problemId = ""
+    solutionId = ""
+    eventId = ""
+    if scrollToTime {
+      scrollTarget = "practice-time-top"
+    }
+  }
+
   var body: some View {
-    Page {
+    Page(scrollTarget: $scrollTarget) {
       ChipBar(
         options: (!domains.isEmpty ? [("__overview__", "总览")] : []) + domains.map { ($0.id, $0.title) },
         selection: Binding(
@@ -90,7 +111,7 @@ struct PracticeScreen: View {
         Picker("视图", selection: $tab) {
           Text("进展").tag("progress")
           Text("事件").tag("events")
-          Text("问题与方案").tag("problems")
+          Text("问题").tag("problems")
           Text("时间").tag("time")
         }.pickerStyle(.segmented).padding(.vertical, 2)
         switch tab {
@@ -219,10 +240,11 @@ struct PracticeScreen: View {
           HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 6) {
               Text(scopeTitle).font(.system(size: 22, weight: .bold)).foregroundStyle(Ink.text)
-                .lineLimit(2)
-              Text(scopePath).font(Ink.meta).foregroundStyle(Ink.text3).lineLimit(1)
+                .lineLimit(3)
+              Text(scopePath).font(Ink.meta).foregroundStyle(Ink.text3).lineLimit(2)
             }
             Spacer()
+            let playDisabled = event.map { ["resolved", "discarded"].contains($0.text("status")) } ?? false
             Button {
               Task {
                 await studio.start(domain: domain, activity: eventActivity, problem: problem,
@@ -230,66 +252,66 @@ struct PracticeScreen: View {
               }
             } label: {
               Image(systemName: "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
-                .frame(width: 60, height: 60).background(Ink.text, in: Circle())
+                .frame(width: 60, height: 60).background(Ink.text, in: Circle()).contentShape(Circle())
             }.buttonStyle(.plain).accessibilityLabel("开始推进")
-              .disabled(event.map { ["resolved", "discarded"].contains($0.text("status")) } ?? false)
+              .disabled(playDisabled)
+              .opacity(playDisabled ? 0.35 : 1)
           }
-          HStack(spacing: 8) {
-            Menu {
-              Button("整个领域") {
-                activityId = ""
-                problemId = ""
-                solutionId = ""
-                eventId = ""
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+              Menu {
+                Button("整个领域") {
+                  selectActivityScope("")
+                }
+                ForEach(activities) { a in
+                  Button(a.title) {
+                    selectActivityScope(a.id)
+                  }
+                }
+              } label: {
+                scopeChip(
+                  activity.map { $0.flag("archived") ? "\($0.title)（已归档）" : $0.title } ?? "子领域",
+                  on: activity != nil
+                )
               }
-              ForEach(activities) { a in
-                Button(a.title) {
-                  activityId = a.id
+              Menu {
+                Button("直接推进") {
                   problemId = ""
                   solutionId = ""
                   eventId = ""
                 }
-              }
-            } label: {
-              scopeChip(activity?.title ?? "子领域", on: activity != nil)
-            }
-            Menu {
-              Button("直接推进") {
-                problemId = ""
-                solutionId = ""
-                eventId = ""
-              }
-              ForEach(events.filter { !["resolved", "discarded"].contains($0.text("status")) }) { entry in
-                Button(entry.title) { selectEvent(entry) }
-              }
-              ForEach(problems.filter { !["resolved", "discarded"].contains($0.text("status")) }) { p in
-                Button(p.title) {
-                  problemId = p.id
-                  solutionId = ""
-                  eventId = ""
+                ForEach(events.filter { !["resolved", "discarded"].contains($0.text("status")) }) { entry in
+                  Button(entry.title) { selectEvent(entry) }
                 }
-              }
-            } label: {
-              scopeChip(event?.title ?? problem?.title ?? "事件或问题", on: event != nil || problem != nil)
-            }
-            if problem != nil {
-              Menu {
-                Button("不关联方案") { solutionId = "" }
-                ForEach(tree.filter { $0.0.text("status") != "discarded" }, id: \.0.id) { item in
-                  Button(String(repeating: "  ", count: item.1) + item.0.title) { solutionId = item.0.id }
+                ForEach(problems.filter { !["resolved", "discarded"].contains($0.text("status")) }) { p in
+                  Button(p.title) {
+                    problemId = p.id
+                    solutionId = ""
+                    eventId = ""
+                  }
                 }
               } label: {
-                scopeChip(solution?.title ?? "方案", on: solution != nil)
+                scopeChip(event?.title ?? problem?.title ?? "事件或问题", on: event != nil || problem != nil)
               }
-            }
-            if !activeFocuses.isEmpty {
-              Menu {
-                Button("不关联焦点") { focusId = "" }
-                ForEach(activeFocuses) { f in
-                  Button(f.title) { focusId = f.id }
+              if problem != nil {
+                Menu {
+                  Button("不关联方案") { solutionId = "" }
+                  ForEach(tree.filter { $0.0.text("status") != "discarded" }, id: \.0.id) { item in
+                    Button(String(repeating: "  ", count: item.1) + item.0.title) { solutionId = item.0.id }
+                  }
+                } label: {
+                  scopeChip(solution?.title ?? "方案", on: solution != nil)
                 }
-              } label: {
-                scopeChip(selectedFocus?.title ?? "焦点", on: selectedFocus != nil)
+              }
+              if !activeFocuses.isEmpty {
+                Menu {
+                  Button("不关联焦点") { focusId = "" }
+                  ForEach(activeFocuses) { f in
+                    Button(f.title) { focusId = f.id }
+                  }
+                } label: {
+                  scopeChip(selectedFocus?.title ?? "焦点", on: selectedFocus != nil)
+                }
               }
             }
           }
@@ -324,8 +346,10 @@ struct PracticeScreen: View {
       Text(text).lineLimit(1)
       Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
     }.font(.system(size: 13, weight: on ? .semibold : .regular))
-      .foregroundStyle(on ? Ink.text : Ink.text3).padding(.horizontal, 11).frame(height: 30)
+      .foregroundStyle(on ? Ink.text : Ink.text3).padding(.horizontal, 11).frame(minHeight: 34)
+      .frame(maxWidth: 180)
       .background(Ink.raised, in: Capsule())
+      .contentShape(Capsule())
   }
   var scopeTitle: String { event?.title ?? solution?.title ?? problem?.title ?? activity?.title ?? domain?.title ?? "" }
   var scopePath: String {
@@ -367,8 +391,8 @@ struct PracticeScreen: View {
           HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 0) {
               Text(String(Int(log.text("day").suffix(2)) ?? 0))
-                .font(.system(size: 17, weight: .semibold, design: .rounded)).foregroundStyle(Ink.text)
-              Text(String(Int(log.text("day").dropFirst(5).prefix(2)) ?? 0) + "月").font(Ink.micro)
+                .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Ink.text)
+              Text(String(Int(log.text("day").dropFirst(5).prefix(2)) ?? 0) + "月").font(Ink.micro).monospacedDigit()
                 .foregroundStyle(Ink.text3)
             }.frame(width: 34)
             VStack(alignment: .leading, spacing: 4) {
@@ -444,13 +468,15 @@ struct PracticeScreen: View {
                   Text(entry.title).font(Ink.body.weight(.semibold)).foregroundStyle(Ink.text)
                   HStack {
                     Text(entry.text("status") == "resolved" ? "已完成" : Words.of(entry.text("status")))
-                    EventTimeLabel(sessions: sessions.filter { $0.text("eventId") == entry.id })
+                    EventTimeLabel(sessions: domainSessions.filter { $0.text("eventId") == entry.id })
                   }.font(Ink.meta).foregroundStyle(Ink.text3)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
               }.buttonStyle(.plain)
-              Button("编辑事件", systemImage: "pencil") {
+              Button {
                 form = EntityForm(type: "practiceEvent", record: entry, fields: ["title", "note", "status"])
-              }.labelStyle(.iconOnly).buttonStyle(.plain).padding(8)
+              } label: {
+                Image(systemName: "pencil").frame(width: 44, height: 44).contentShape(Rectangle())
+              }.buttonStyle(.plain).foregroundStyle(Ink.text2).accessibilityLabel("编辑事件")
             }
             if entry.id == eventId {
               if !entry.text("note").isEmpty {
@@ -496,7 +522,7 @@ struct PracticeScreen: View {
                 Spacer()
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .bold))
                   .foregroundStyle(Ink.text3)
-              }
+              }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
             .contextMenu {
               Button("编辑问题", systemImage: "pencil") { form = EntityForm(type: "problem", record: p) }
@@ -515,7 +541,8 @@ struct PracticeScreen: View {
                           .foregroundStyle(s.text("status") == "discarded" ? Ink.text3 : Ink.text)
                           .strikethrough(s.text("status") == "discarded", color: Ink.text3)
                         if !s.text("reason").isEmpty {
-                          Text(s.text("reason")).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(2)
+                          Text(s.text("reason")).font(.system(size: 12)).foregroundStyle(Ink.text3)
+                            .lineLimit(solutionId == s.id ? nil : 2)
                         }
                       }
                       Spacer()
@@ -546,7 +573,8 @@ struct PracticeScreen: View {
                 } label: {
                   Label("添加方案", systemImage: "plus").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Ink.text2)
-                }.buttonStyle(.plain).padding(.top, 8)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.top, 4)
               }.padding(.leading, 18)
             }
           }
@@ -561,16 +589,61 @@ struct PracticeScreen: View {
   // MARK: Time
 
   var timeView: some View {
-    let summary = TimeMath.summarize(sessions, now: Date())
+    let now = Date()
+    let summary = TimeMath.summarize(sessions, now: now)
+    let domainSummary = TimeMath.summarize(domainSessions, now: now)
     let days = HabitRules.days(in: month)
     let total = days.compactMap { summary.daily[$0] }.reduce(0, +)
-    let monthSessions = sessions.filter { $0.text("day").hasPrefix(month) && $0.text("status") != "cancelled" }
+    let domainMonthTotal = days.compactMap { domainSummary.daily[$0] }.reduce(0, +)
+    let monthSessions = sessions
+      .filter { $0.text("day").hasPrefix(month) && $0.text("status") != "cancelled" }
+      .sorted {
+        if $0.text("day") != $1.text("day") { return $0.text("day") > $1.text("day") }
+        if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+        return $0.id > $1.id
+      }
+    let scopeName = activity.map { $0.flag("archived") ? "\($0.title)（已归档）" : $0.title } ?? (domain?.title ?? "整个领域")
+    let activityMap = Dictionary(uniqueKeysWithValues: studio.all("activity").map { ($0.id, $0) })
+
+    let subRows: [(id: String, title: String, archived: Bool, monthSec: Double, totalSec: Double)] = allDomainActivities.compactMap { a in
+      let s = TimeMath.summarize(domainSessions.filter { $0.text("activityId") == a.id }, now: now)
+      let mSec = days.compactMap { s.daily[$0] }.reduce(0, +)
+      if a.flag("archived") && mSec == 0 && s.totalSeconds == 0 { return nil }
+      return (a.id, a.title, a.flag("archived"), mSec, s.totalSeconds)
+    }.sorted { $0.monthSec == $1.monthSec ? $0.totalSec > $1.totalSec : $0.monthSec > $1.monthSec }
+
+    let directSessions = domainSessions.filter { $0.text("activityId").isEmpty }
+    let directSummary = directSessions.isEmpty ? nil : TimeMath.summarize(directSessions, now: now)
+    let directMonthSec = directSummary.map { s in days.compactMap { s.daily[$0] }.reduce(0, +) } ?? 0
+    let directTotalSec = directSummary?.totalSeconds ?? 0
+
     return VStack(spacing: Ink.gap) {
+      if !allDomainActivities.isEmpty {
+        ChipBar(
+          options: [("", "整个领域")] + allDomainActivities.map {
+            ($0.id, $0.flag("archived") ? "\($0.title)（已归档）" : $0.title)
+          },
+          selection: Binding(
+            get: { activity?.id ?? "" },
+            set: { selectActivityScope($0) }
+          )
+        )
+        .id("practice-time-top")
+      }
       Card {
         MonthBar(month: $month)
-        Figure(value: Clock.span(total), caption: "\(monthSessions.count) 次记录 · 重叠时间已去重", font: Ink.figure)
+        Figure(
+          value: Clock.span(total),
+          caption: "\(scopeName) · 累计 \(Clock.span(summary.totalSeconds)) · \(monthSessions.count) 次记录（已去重）",
+          font: Ink.figure
+        )
         if summary.unlocatedSeconds > 0 {
           Text("旧计时缺少具体时段，按记录日期计入。").font(Ink.meta).foregroundStyle(Ink.text3)
+        }
+        HStack {
+          Text("每日投入").font(Ink.micro).foregroundStyle(Ink.text3)
+          Spacer()
+          Text("单位：分钟").font(Ink.micro).foregroundStyle(Ink.text3)
         }
         Chart {
           ForEach(days, id: \.self) { day in
@@ -580,57 +653,136 @@ struct PracticeScreen: View {
         }.chartXAxis {
           AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) }
         }.chartYAxis {
-          AxisMarks(position: .trailing) {
+          AxisMarks(position: .trailing) { value in
             AxisGridLine().foregroundStyle(Ink.line)
-            AxisValueLabel().foregroundStyle(Ink.text3)
+            AxisValueLabel {
+              if let mins = value.as(Double.self) {
+                Text("\(Int(mins.rounded()))m").foregroundStyle(Ink.text3)
+              }
+            }
           }
         }.frame(height: 140)
+        Hairline()
+        DurationHeatmapSection(daily: summary.daily)
+          .id("practice-heatmap-\(domain?.id ?? "")-\(activity?.id ?? "")")
       }
+      .id(allDomainActivities.isEmpty ? "practice-time-top" : "practice-time-card")
       if let domain {
         PomodoroRhythmCard(
-          summary: PomodoroStats.summarize(allSessions, now: Date()),
+          summary: PomodoroStats.summarize(allSessions, now: now),
           domains: domains,
           domainFilter: domain,
           activityFilter: activity,
-          month: String(Day.today.prefix(7)),
+          month: month,
           showStreaks: false
-        ).id("\(domain.id):\(activity?.id ?? "")")
+        ).id("\(domain.id):\(activity?.id ?? ""):\(month)")
       }
-      Card(icon: "square.split.2x1", title: "子领域") {
-        let rows = activities.map { a -> (Record, Double) in
-          let s = TimeMath.summarize(sessions.filter { $0.text("activityId") == a.id }, now: Date())
-          return (a, days.compactMap { s.daily[$0] }.reduce(0, +))
-        }.sorted { $0.1 > $1.1 }
-        ForEach(rows, id: \.0.id) { row in
-          VStack(alignment: .leading, spacing: 6) {
-            HStack {
-              Text(row.0.title).font(Ink.row)
-              Spacer()
-              Text(Clock.span(row.1)).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
-            }.foregroundStyle(Ink.text)
-            Meter(value: total > 0 ? row.1 / total : 0, height: 4)
+      Card(
+        icon: "square.split.2x1",
+        title: "子领域分布",
+        meta: domainMonthTotal > 0
+          ? (month == String(Day.today.prefix(7)) ? "本月共 \(Clock.span(domainMonthTotal))" : "\(month) 共 \(Clock.span(domainMonthTotal))")
+          : nil
+      ) {
+        if subRows.isEmpty && directTotalSec == 0 {
+          EmptyNote(text: "还没有子领域")
+        } else {
+          VStack(spacing: 12) {
+            ForEach(subRows, id: \.id) { row in
+              let selected = activity?.id == row.id
+              let share = domainMonthTotal > 0 ? row.monthSec / domainMonthTotal : 0
+              Button {
+                selectActivityScope(selected ? "" : row.id, scrollToTime: true)
+              } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                  HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(row.archived ? "\(row.title)（已归档）" : row.title)
+                      .font(Ink.row.weight(selected ? .semibold : .regular))
+                      .foregroundStyle(selected ? Ink.amber : Ink.text)
+                      .lineLimit(2).multilineTextAlignment(.leading)
+                    if selected {
+                      Text("当前")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Ink.amber)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Ink.amber.opacity(0.14), in: Capsule())
+                    }
+                    Spacer(minLength: 6)
+                    Text(Clock.span(row.monthSec) + (domainMonthTotal > 0 ? " · \(Int((share * 100).rounded()))%" : ""))
+                      .font(.system(size: 14, weight: .semibold, design: .rounded))
+                      .monospacedDigit().foregroundStyle(Ink.text)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                    Image(systemName: "chevron.right")
+                      .font(.system(size: 10, weight: .semibold))
+                      .foregroundStyle(Ink.text3)
+                  }
+                  if row.totalSec > 0 {
+                    Text("累计 \(Clock.span(row.totalSec))")
+                      .font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
+                  }
+                  Meter(value: share, tint: selected ? Ink.amber : Ink.text, height: 4)
+                }
+                .contentShape(Rectangle())
+              }.buttonStyle(.plain)
+            }
+            if directMonthSec > 0 || directTotalSec > 0 {
+              let share = domainMonthTotal > 0 ? directMonthSec / domainMonthTotal : 0
+              Button {
+                selectActivityScope("", scrollToTime: true)
+              } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                  HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("直接推进领域")
+                      .font(Ink.row).foregroundStyle(Ink.text2).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(Clock.span(directMonthSec) + (domainMonthTotal > 0 ? " · \(Int((share * 100).rounded()))%" : ""))
+                      .font(.system(size: 14, weight: .semibold, design: .rounded))
+                      .monospacedDigit().foregroundStyle(Ink.text2)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                  }
+                  if directTotalSec > 0 {
+                    Text("累计 \(Clock.span(directTotalSec)) · 未归属子领域")
+                      .font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
+                  }
+                  Meter(value: share, tint: Ink.text2, height: 4)
+                }
+                .contentShape(Rectangle())
+              }.buttonStyle(.plain)
+            }
           }
         }
-        if rows.isEmpty { EmptyNote(text: "还没有子领域") }
       }
-      Card(icon: "clock", title: "记录", meta: "\(monthSessions.count)") {
+      Card(icon: "clock", title: activity == nil ? "记录" : "\(activity!.title) · 记录", meta: "\(monthSessions.count)") {
         VStack(spacing: 0) {
-          ForEach(Array(monthSessions.sorted { $0.text("day") > $1.text("day") }.enumerated()), id: \.element.id) {
-            index, s in
+          ForEach(Array(monthSessions.enumerated()), id: \.element.id) { index, s in
             if index > 0 { Hairline() }
-            HStack {
-              Text(Day.short(s.text("day"))).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-                .frame(width: 52, alignment: .leading)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(s.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-                if s.flag("manual") { Text("补记").font(.system(size: 11)).foregroundStyle(Ink.text3) }
-                else if s.text("pomodoroPauseLimit") == "expired" {
-                  Text("番茄钟暂停超时").font(Ink.meta).foregroundStyle(Ink.text2)
-                }
+            let actId = s.text("activityId")
+            let scopeTag: String = {
+              if actId.isEmpty { return "直接推进" }
+              if let act = activityMap[actId] {
+                return act.flag("archived") ? "\(act.title)（已归档）" : act.title
               }
-              Spacer()
+              return "已删除子领域"
+            }()
+            let metaParts: [String] = [
+              scopeTag,
+              s.flag("manual") ? "补记" : nil,
+              s.text("pomodoroPauseLimit") == "expired" ? "番茄钟暂停超时" : nil,
+            ].compactMap { $0 }
+            HStack(alignment: .top, spacing: 8) {
+              Text(Day.short(s.text("day"))).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+                .lineLimit(1)
+                .frame(width: 60, alignment: .leading)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(s.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
+                Text(metaParts.joined(separator: " · "))
+                  .font(.system(size: 11.5)).foregroundStyle(Ink.text3).lineLimit(2)
+              }
+              Spacer(minLength: 8)
               Text(Clock.span(Clock.elapsed(s))).font(.system(size: 14, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(Ink.text)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
             }.padding(.vertical, 10)
               .contextMenu {
                 Button("取消这条记录", systemImage: "xmark", role: .destructive) {
@@ -723,6 +875,11 @@ struct PracticeScreen: View {
           (overviewMonth == currentMonth ? "本月" : overviewMonth, Clock.span(monthSeconds)),
           ("累计", Clock.span(allTime.totalSeconds)),
         ])
+        HStack {
+          Text("每日投入").font(Ink.micro).foregroundStyle(Ink.text3)
+          Spacer()
+          Text("单位：分钟").font(Ink.micro).foregroundStyle(Ink.text3)
+        }
         Chart {
           ForEach(days, id: \.self) { day in
             BarMark(x: .value("日", Int(day.suffix(2)) ?? 0), y: .value("分钟", (allTime.daily[day] ?? 0) / 60), width: 6)
@@ -731,9 +888,13 @@ struct PracticeScreen: View {
         }.chartXAxis {
           AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().foregroundStyle(Ink.text3) }
         }.chartYAxis {
-          AxisMarks(position: .trailing) {
+          AxisMarks(position: .trailing) { value in
             AxisGridLine().foregroundStyle(Ink.line)
-            AxisValueLabel().foregroundStyle(Ink.text3)
+            AxisValueLabel {
+              if let mins = value.as(Double.self) {
+                Text("\(Int(mins.rounded()))m").foregroundStyle(Ink.text3)
+              }
+            }
           }
         }.frame(height: 140)
         Hairline()
@@ -753,17 +914,18 @@ struct PracticeScreen: View {
             } label: {
               HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(row.0.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+                  Text(row.0.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
                   if row.2 > 0 {
-                    Text("\(row.2) 个番茄钟").font(Ink.micro).foregroundStyle(Ink.text3)
+                    Text("\(row.2) 个番茄钟").font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
                   }
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Text(Clock.span(row.1))
                   .font(.system(size: 14, weight: .semibold, design: .rounded))
                   .monospacedDigit().foregroundStyle(Ink.text)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text3)
-              }.padding(.vertical, 10)
+              }.padding(.vertical, 10).contentShape(Rectangle())
             }.buttonStyle(.plain)
           }
           if orphanSeconds > 0 || orphanPomos > 0 {
@@ -772,13 +934,14 @@ struct PracticeScreen: View {
               VStack(alignment: .leading, spacing: 2) {
                 Text("已删除领域").font(Ink.row).foregroundStyle(Ink.text2).lineLimit(1)
                 if orphanPomos > 0 {
-                  Text("\(orphanPomos) 个番茄钟").font(Ink.micro).foregroundStyle(Ink.text3)
+                  Text("\(orphanPomos) 个番茄钟").font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
                 }
               }
-              Spacer()
+              Spacer(minLength: 8)
               Text(Clock.span(orphanSeconds))
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(Ink.text2)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
             }.padding(.vertical, 10)
           }
             if crossOverlap >= 60 {
@@ -835,10 +998,12 @@ struct ManualSessionSheet: View {
           VStack(spacing: 10) {
             Text(Clock.span(minutes * 60)).font(Ink.figure).monospacedDigit().contentTransition(.numericText())
             Slider(value: $minutes, in: 5...480, step: 5)
-            HStack {
-              ForEach([15.0, 30, 45, 60, 90, 120], id: \.self) { m in
-                Button(m < 60 ? "\(Int(m))m" : "\(Int(m) / 60)h\(Int(m) % 60 == 0 ? "" : "半")") { minutes = m }
-                  .buttonStyle(.chip)
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 6) {
+                ForEach([15.0, 30, 45, 60, 90, 120], id: \.self) { m in
+                  Button(m < 60 ? "\(Int(m))m" : "\(Int(m) / 60)h\(Int(m) % 60 == 0 ? "" : "半")") { minutes = m }
+                    .buttonStyle(.chip)
+                }
               }
             }
           }.frame(maxWidth: .infinity).animation(.snappy, value: minutes)
@@ -847,6 +1012,7 @@ struct ManualSessionSheet: View {
         }.listRowBackground(Ink.raised)
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle("补记时间").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -1157,30 +1323,30 @@ private struct PomodoroRhythmCard: View {
           if idx > 0 {
             Rectangle().fill(Ink.line).frame(width: 1)
           }
-          VStack(alignment: .leading, spacing: 3) {
-            Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1)
-            HStack(alignment: .center, spacing: 5) {
-              Text(padCount(item.1))
-                .font(.system(size: 16, weight: .medium, design: .rounded))
-                .monospacedDigit().foregroundStyle(Ink.text)
-              HStack(spacing: item.4 ? 1.5 : 2) {
-                ForEach(0..<5, id: \.self) { dotIdx in
-                  if item.4 {
-                    Capsule()
-                      .fill(dotColor(level: item.3[dotIdx]))
-                      .frame(width: 5, height: 3.5)
-                  } else {
-                    Circle()
-                      .fill(dotColor(level: item.3[dotIdx]))
-                      .frame(width: 4, height: 4)
-                  }
+          VStack(alignment: .leading, spacing: 4) {
+            Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.8)
+            Text(padCount(item.1))
+              .font(.system(size: 16, weight: .semibold, design: .rounded))
+              .monospacedDigit().foregroundStyle(Ink.text)
+              .lineLimit(1).minimumScaleFactor(0.75)
+            HStack(spacing: item.4 ? 1.5 : 2) {
+              ForEach(0..<5, id: \.self) { dotIdx in
+                if item.4 {
+                  Capsule()
+                    .fill(dotColor(level: item.3[dotIdx]))
+                    .frame(width: 5, height: 3.5)
+                } else {
+                  Circle()
+                    .fill(dotColor(level: item.3[dotIdx]))
+                    .frame(width: 4, height: 4)
                 }
               }
             }
-            Text(item.2).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.text3.opacity(0.75)).lineLimit(1)
+            Text(item.2).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.text3.opacity(0.75))
+              .lineLimit(1).minimumScaleFactor(0.75)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 9).padding(.vertical, 9)
+          .padding(.horizontal, 8).padding(.vertical, 9)
         }
       }
       .background(Ink.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1262,12 +1428,13 @@ private struct PomodoroRhythmCard: View {
             if idx > 0 { Hairline() }
             let domainName = rec.domainId.flatMap { domainNames[$0] }
             let clock = shanghaiClock(rec.endedAt)
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
               Text(String(rec.day.dropFirst(5)) + (clock.isEmpty ? "" : " \(clock)"))
                 .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
               VStack(alignment: .leading, spacing: 2) {
                 Text(rec.title.isEmpty ? (domainName ?? "番茄钟") : rec.title)
-                  .font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+                  .font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
                 if showStreaks, let domainName, !rec.title.isEmpty, rec.title != domainName {
                   Text(domainName).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1)
                 }
@@ -1277,6 +1444,7 @@ private struct PomodoroRhythmCard: View {
                 Text("连击 \(rec.chainIndex)/\(rec.chainLength)")
                   .font(.system(size: 11, weight: .medium)).monospacedDigit()
                   .foregroundStyle(Ink.text2)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                   .padding(.horizontal, 6).padding(.vertical, 2)
                   .background(Ink.raised, in: Capsule())
               }
@@ -1287,8 +1455,8 @@ private struct PomodoroRhythmCard: View {
               limit += 20
             } label: {
               Text("加载更多（剩余 \(remaining) 条）")
-                .font(Ink.meta).foregroundStyle(Ink.text2)
-                .frame(maxWidth: .infinity).padding(.top, 8)
+                .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+                .frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle())
             }.buttonStyle(.plain)
           } else if limit > 6 {
             Button {
@@ -1296,7 +1464,7 @@ private struct PomodoroRhythmCard: View {
             } label: {
               Text("收起记录")
                 .font(Ink.meta).foregroundStyle(Ink.text2)
-                .frame(maxWidth: .infinity).padding(.top, 8)
+                .frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle())
             }.buttonStyle(.plain)
           }
         }

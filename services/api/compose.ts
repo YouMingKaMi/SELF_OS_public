@@ -19,6 +19,7 @@ import { rules as habits } from "../../modules/habits/index.ts";
 import { rules as metrics } from "../../modules/metrics/index.ts";
 import { rules as practice } from "../../modules/practice/index.ts";
 import { rules as storage } from "../../modules/storage/index.ts";
+import { rules as sprint } from "../../modules/sprint/index.ts";
 import { rules as tasks } from "../../modules/tasks/index.ts";
 import { treasuryRules } from "../../modules/treasury/index.ts";
 import { rules as workspace } from "../../modules/workspace/index.ts";
@@ -41,6 +42,7 @@ const modules: Record<string, Rules> = {
   metrics,
   practice,
   storage,
+  sprint,
   tasks,
   treasury: treasuryRules,
   workspace,

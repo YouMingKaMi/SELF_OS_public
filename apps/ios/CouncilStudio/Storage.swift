@@ -437,23 +437,25 @@ struct StorageScreen: View {
           Text(box.text("name"))
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(Ink.text)
-            .lineLimit(1)
+            .lineLimit(2)
           Spacer(minLength: 4)
           Text(outCount > 0 ? "\(storedCount) 件 (+\(outCount)外)" : "\(storedCount) 件")
             .font(.system(size: 12))
             .monospacedDigit()
             .foregroundStyle(Ink.text3)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
         }
         if !box.text("location").isEmpty {
           Text(box.text("location"))
             .font(.system(size: 12))
             .foregroundStyle(Ink.text3)
-            .lineLimit(1)
+            .lineLimit(2)
         }
         Text(subs.isEmpty ? preview : "分区：\(preview)")
           .font(.system(size: 12))
           .foregroundStyle(inside.isEmpty && subs.isEmpty ? Ink.text3 : Ink.text2)
-          .lineLimit(1)
+          .lineLimit(2)
       }
     }
     .padding(.vertical, 3)
@@ -464,34 +466,40 @@ struct StorageScreen: View {
     let bid = item.text("boxId")
     let qty = StorageHelpers.quantity(of: item)
     return HStack(spacing: 10) {
-      StorageItemGlyph(
-        icon: item.text("icon"),
-        name: item.text("name"),
-        aliases: item.text("aliases"),
-        boxPath: bid.isEmpty ? "" : StorageHelpers.boxPath(bid, map: map),
-        size: 16,
-        color: Ink.amber
-      )
-      .frame(width: 24)
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 6) {
-          Text(item.text("name")).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-          if qty > 1 {
-            Text("×\(qty)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-              .foregroundStyle(Ink.text3)
+      HStack(spacing: 10) {
+        StorageItemGlyph(
+          icon: item.text("icon"),
+          name: item.text("name"),
+          aliases: item.text("aliases"),
+          boxPath: bid.isEmpty ? "" : StorageHelpers.boxPath(bid, map: map),
+          size: 16,
+          color: Ink.amber
+        )
+        .frame(width: 24)
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(item.text("name")).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
+            if qty > 1 {
+              Text("×\(qty)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(Ink.text3)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
           }
+          Text(elapsed.text + (bid.isEmpty ? "" : " · 来自 \(StorageHelpers.boxPath(bid, map: map))"))
+            .font(.system(size: 12))
+            .monospacedDigit()
+            .foregroundStyle(elapsed.stale ? Ink.amber : Ink.text3)
+            .lineLimit(2)
         }
-        Text(elapsed.text + (bid.isEmpty ? "" : " · 来自 \(StorageHelpers.boxPath(bid, map: map))"))
-          .font(.system(size: 12))
-          .foregroundStyle(elapsed.stale ? Ink.amber : Ink.text3)
-          .lineLimit(1)
+        Spacer(minLength: 4)
       }
-      Spacer(minLength: 4)
+      .contentShape(Rectangle())
+      .onTapGesture { editingItem = item }
       Button("归位") { returnHome(item, map: map) }
         .buttonStyle(.chip)
+        .fixedSize(horizontal: true, vertical: false)
     }
-    .contentShape(Rectangle())
-    .onTapGesture { editingItem = item }
     .cardRow()
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       Button("移箱", systemImage: "arrow.left.arrow.right") { movingItem = item }
@@ -508,52 +516,58 @@ struct StorageScreen: View {
     let qty = StorageHelpers.quantity(of: item)
 
     return HStack(spacing: 10) {
-      StorageItemGlyph(
-        icon: item.text("icon"),
-        name: item.text("name"),
-        aliases: item.text("aliases"),
-        boxPath: bid.isEmpty ? "" : StorageHelpers.boxPath(bid, map: map),
-        size: 17,
-        color: isOut ? Ink.amber : Ink.text2
-      )
-      .frame(width: 26)
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(spacing: 6) {
-          Text(item.text("name"))
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(Ink.text)
-            .lineLimit(1)
-          if qty > 1 {
-            Text("×\(qty)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-              .foregroundStyle(Ink.text3)
+      HStack(spacing: 10) {
+        StorageItemGlyph(
+          icon: item.text("icon"),
+          name: item.text("name"),
+          aliases: item.text("aliases"),
+          boxPath: bid.isEmpty ? "" : StorageHelpers.boxPath(bid, map: map),
+          size: 17,
+          color: isOut ? Ink.amber : Ink.text2
+        )
+        .frame(width: 26)
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(item.text("name"))
+              .font(.system(size: 16, weight: .semibold))
+              .foregroundStyle(Ink.text)
+              .lineLimit(2)
+            if qty > 1 {
+              Text("×\(qty)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(Ink.text3)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+          }
+          if isOut {
+            Text(elapsed.text + (bid.isEmpty ? "" : " · 原在 \(StorageHelpers.fullLabel(bid, map: map))"))
+              .font(.system(size: 12))
+              .monospacedDigit()
+              .foregroundStyle(elapsed.stale ? Ink.amber : Ink.text2)
+              .lineLimit(3)
+          } else if !bid.isEmpty {
+            Text(
+              StorageHelpers.fullLabel(bid, map: map)
+                + (away ? "（常驻：\(StorageHelpers.boxPath(homeId, map: map))）" : "")
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(Ink.text2)
+            .lineLimit(3)
+          }
+          if !item.text("note").isEmpty {
+            Text(item.text("note")).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(2)
           }
         }
-        if isOut {
-          Text(elapsed.text + (bid.isEmpty ? "" : " · 原在 \(StorageHelpers.fullLabel(bid, map: map))"))
-            .font(.system(size: 12))
-            .foregroundStyle(elapsed.stale ? Ink.amber : Ink.text2)
-            .lineLimit(1)
-        } else if !bid.isEmpty {
-          Text(
-            StorageHelpers.fullLabel(bid, map: map)
-              + (away ? "（常驻：\(StorageHelpers.boxPath(homeId, map: map))）" : "")
-          )
-          .font(.system(size: 12))
-          .foregroundStyle(Ink.text2)
-          .lineLimit(1)
-        }
-        if !item.text("note").isEmpty {
-          Text(item.text("note")).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(1)
-        }
+        Spacer(minLength: 4)
       }
-      Spacer(minLength: 4)
+      .contentShape(Rectangle())
+      .onTapGesture { editingItem = item }
       Button(isOut ? "归位" : "取出") {
         if isOut { returnHome(item, map: map) } else { takeOut(item) }
       }
       .buttonStyle(.chip)
+      .fixedSize(horizontal: true, vertical: false)
     }
-    .contentShape(Rectangle())
-    .onTapGesture { editingItem = item }
     .cardRow()
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       Button("移箱", systemImage: "arrow.left.arrow.right") { movingItem = item }
@@ -716,10 +730,13 @@ struct StorageBoxDetailScreen: View {
                       Text(sec.title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(isDropTarget ? Ink.text : Ink.text2)
+                        .lineLimit(2)
                       Text("\(sec.items.count) 件")
                         .font(Ink.meta)
                         .monospacedDigit()
                         .foregroundStyle(Ink.text3)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                       if isDropTarget {
                         Text("松手移入")
                           .font(.system(size: 11, weight: .semibold))
@@ -727,8 +744,10 @@ struct StorageBoxDetailScreen: View {
                           .padding(.horizontal, 7)
                           .padding(.vertical, 2)
                           .background(Ink.text, in: Capsule())
+                          .lineLimit(1)
+                          .fixedSize(horizontal: true, vertical: false)
                       }
-                      Spacer()
+                      Spacer(minLength: 4)
                       if selecting && !sec.items.isEmpty {
                         Button(secAllChecked ? "取消本区" : "全选本区") {
                           if secAllChecked {
@@ -739,16 +758,20 @@ struct StorageBoxDetailScreen: View {
                         }
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Ink.text2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 32)
                         .contentShape(Rectangle())
                         .buttonStyle(.plain)
                       } else if !sec.isLooseRoot {
                         Button("编辑") { editingBox = sec.box }
                           .font(.system(size: 12))
                           .foregroundStyle(Ink.text3)
-                          .padding(.horizontal, 6)
-                          .padding(.vertical, 4)
+                          .lineLimit(1)
+                          .fixedSize(horizontal: true, vertical: false)
+                          .padding(.horizontal, 8)
+                          .frame(minHeight: 32)
                           .contentShape(Rectangle())
                           .buttonStyle(.plain)
                       }
@@ -1415,7 +1438,7 @@ struct StorageBoxDetailScreen: View {
             size: 18,
             color: isOut ? Ink.amber : Ink.text
           )
-          .frame(width: 36, height: 36)
+          .frame(width: 40, height: 40)
           .background(Ink.raised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
           .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Ink.line))
           .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -1427,12 +1450,13 @@ struct StorageBoxDetailScreen: View {
           Text(item.text("name"))
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(Ink.text)
-            .lineLimit(1)
+            .lineLimit(2)
           if !sub.isEmpty {
             Text(sub)
               .font(.system(size: 11))
+              .monospacedDigit()
               .foregroundStyle(isOut ? Ink.amber : Ink.text3)
-              .lineLimit(1)
+              .lineLimit(2)
           }
         }
         Spacer(minLength: 4)
@@ -1442,10 +1466,11 @@ struct StorageBoxDetailScreen: View {
           Image(systemName: "xmark")
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(Ink.text3)
-            .frame(width: 36, height: 36)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("关闭")
       }
       HStack(spacing: 8) {
         Button(isOut ? "归位" : away ? "归家" : "取出") {
@@ -1477,66 +1502,74 @@ struct StorageBoxDetailScreen: View {
     let checked = selectedItemIDs.contains(item.id)
 
     return HStack(spacing: 10) {
-      if selecting {
-        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-          .font(.system(size: 19))
-          .foregroundStyle(checked ? Ink.text : Ink.text3)
-      }
       Button {
         if selecting {
-          if checked { selectedItemIDs.remove(item.id) } else { selectedItemIDs.insert(item.id) }
+          withAnimation(.snappy(duration: 0.14)) {
+            if checked { selectedItemIDs.remove(item.id) } else { selectedItemIDs.insert(item.id) }
+          }
         } else {
           iconPickerItem = item
         }
       } label: {
-        StorageItemGlyph(
-          icon: item.text("icon"),
-          name: item.text("name"),
-          aliases: item.text("aliases"),
-          boxPath: path,
-          size: 16,
-          color: isOut ? Ink.amber : Ink.text3
-        )
-        .frame(width: 32, height: 32)
+        HStack(spacing: 8) {
+          if selecting {
+            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+              .font(.system(size: 19))
+              .foregroundStyle(checked ? Ink.text : Ink.text3)
+          }
+          StorageItemGlyph(
+            icon: item.text("icon"),
+            name: item.text("name"),
+            aliases: item.text("aliases"),
+            boxPath: path,
+            size: 16,
+            color: isOut ? Ink.amber : Ink.text3
+          )
+          .frame(width: 32, height: 32)
+        }
+        .frame(minHeight: 36)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel(selecting ? "勾选物品" : "更换图标")
       VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
           Text(item.text("name"))
             .font(Ink.row)
             .foregroundStyle(isOut ? Ink.text3 : Ink.text)
             .strikethrough(isOut, color: Ink.text3)
-            .lineLimit(1)
+            .lineLimit(2)
           if qty > 1 {
             Text("×\(qty)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
               .foregroundStyle(Ink.text3)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
           }
         }
         if isOut {
-          Text(elapsed.text).font(.system(size: 12)).foregroundStyle(Ink.amber)
+          Text(elapsed.text).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.amber)
         } else if away {
           Text("常驻：\(StorageHelpers.fullLabel(homeId, map: map))")
-            .font(.system(size: 12)).foregroundStyle(Ink.text3)
+            .font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(2)
         } else if !item.text("note").isEmpty {
-          Text(item.text("note")).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(1)
+          Text(item.text("note")).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(2)
         }
       }
-      Spacer(minLength: 4)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .onTapGesture {
+        if selecting {
+          withAnimation(.snappy(duration: 0.14)) {
+            if checked { selectedItemIDs.remove(item.id) } else { selectedItemIDs.insert(item.id) }
+          }
+        } else {
+          editingItem = item
+        }
+      }
       if !selecting && isOut {
         Button("归位") { returnHome(item, map: map) }
           .buttonStyle(.chip)
-      }
-    }
-    .contentShape(Rectangle())
-    .onTapGesture {
-      if selecting {
-        withAnimation(.snappy(duration: 0.14)) {
-          if checked { selectedItemIDs.remove(item.id) } else { selectedItemIDs.insert(item.id) }
-        }
-      } else {
-        editingItem = item
+          .fixedSize(horizontal: true, vertical: false)
       }
     }
     .cardRow()
@@ -1565,8 +1598,9 @@ struct StorageBoxDetailScreen: View {
   }
 
   private func quickAddBar(subs: [Record], targetId: String, targetLabel: String) -> some View {
-    HStack(spacing: 8) {
-      if !subs.isEmpty && subFilterId == "all" {
+    let showTargetMenu = !subs.isEmpty && subFilterId == "all"
+    return HStack(spacing: 8) {
+      if showTargetMenu {
         Menu {
           Button("未分区（主箱）") { quickTargetId = boxId }
           ForEach(subs) { sub in
@@ -1582,16 +1616,17 @@ struct StorageBoxDetailScreen: View {
           }
           .foregroundStyle(Ink.text2)
           .padding(.horizontal, 10)
-          .frame(minHeight: 32)
+          .frame(minHeight: 36)
+          .frame(maxWidth: 96)
           .background(Ink.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
       }
-      TextField("往「\(targetLabel)」放入物品…", text: $quickName)
+      TextField(showTargetMenu ? "放入物品名称…" : "往「\(targetLabel)」放入物品…", text: $quickName)
         .font(Ink.body)
         .foregroundStyle(Ink.text)
         .focused($quickFocused)
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         .submitLabel(.done)
         .onSubmit { quickAdd(into: targetId) }
       Button {
@@ -1603,7 +1638,7 @@ struct StorageBoxDetailScreen: View {
             quickName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               ? Ink.text3 : Ink.text
           )
-          .frame(width: 38, height: 38)
+          .frame(width: 44, height: 44)
           .contentShape(Circle())
       }
       .buttonStyle(.plain)
@@ -1765,6 +1800,7 @@ struct StorageBoxEditorSheet: View {
                   .padding(.vertical, 8)
                   .background(icon == opt ? Ink.raised : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                   .overlay(RoundedRectangle(cornerRadius: 8).stroke(icon == opt ? Ink.text : Ink.line))
+                  .contentShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
               }
@@ -1791,6 +1827,7 @@ struct StorageBoxEditorSheet: View {
           }
         }
       }
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle(
         box == nil ? (isSub ? "新建分区" : "新建储物箱") : (isSub ? "编辑分区" : "编辑储物箱")
       )
@@ -1944,8 +1981,10 @@ struct StorageMoveSheet: View {
               Spacer()
               if isCurrent {
                 Text("当前位置").font(.system(size: 11)).foregroundStyle(Ink.text3)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
               } else if single != nil && b.id == homeId {
                 Text("常驻老家").font(.system(size: 11)).foregroundStyle(Ink.text2)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
               }
             }
             .contentShape(Rectangle())
@@ -2019,19 +2058,22 @@ struct StorageItemEditorSheet: View {
                   )
                   .font(.system(size: 12))
                   .foregroundStyle(Ink.text3)
-                  .lineLimit(1)
+                  .lineLimit(2)
                 }
               }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Spacer(minLength: 4)
             if StorageIconCatalog.isBuiltin(icon) {
               Button("自动") { icon = "" }
                 .buttonStyle(.chip)
+                .fixedSize(horizontal: true, vertical: false)
             }
           }
           TextField("物品名称", text: $name)
           Stepper("数量：\(quantity)", value: $quantity, in: 1...9999)
+            .monospacedDigit()
         }
         Section("位置与防丢") {
           Picker("当前状态", selection: $status) {
@@ -2040,13 +2082,13 @@ struct StorageItemEditorSheet: View {
           }
           .pickerStyle(.segmented)
 
-          Picker(status == "in_box" ? "当前所在箱子/分区" : "从哪个位置取出", selection: $boxId) {
+          Picker(status == "in_box" ? "当前位置" : "取出位置", selection: $boxId) {
             if status == "out" { Text("未指定").tag("") }
             ForEach(options) { opt in
               Text(opt.fullLabel).tag(opt.box.id)
             }
           }
-          Picker("常驻老家（一键归位）", selection: $homeBoxId) {
+          Picker("常驻老家", selection: $homeBoxId) {
             Text("不设固定老家").tag("")
             ForEach(options) { opt in
               Text(opt.fullLabel).tag(opt.box.id)
@@ -2066,6 +2108,7 @@ struct StorageItemEditorSheet: View {
           }
         }
       }
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle("物品详情")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

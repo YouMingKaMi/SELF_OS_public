@@ -792,6 +792,8 @@
   opacity: 0.56;
 }
 .msch-grid-ev-title {
+  max-width: 100%;
+  width: 100%;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
@@ -801,6 +803,8 @@
   white-space: nowrap;
 }
 .msch-grid-ev-sub {
+  max-width: 100%;
+  width: 100%;
   font-size: 10.5px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
@@ -825,8 +829,9 @@
   opacity: 0.56;
 }
 .msch-grid-tk-check {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
+  margin: -3px 0 -3px -3px;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -861,6 +866,8 @@
   border-color: transparent;
 }
 .msch-grid-tk-title {
+  max-width: 100%;
+  width: 100%;
   font-size: 11.5px;
   font-weight: 500;
   line-height: 1.25;
@@ -892,9 +899,12 @@
   color: var(--text-2);
   font-size: 10px;
   line-height: 1.2;
+  text-align: left;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
   gap: 1px;
 }
 .msch-grid-trace-block.live {
@@ -903,6 +913,8 @@
   color: var(--live);
 }
 .msch-grid-trace-title {
+  max-width: 100%;
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -945,6 +957,7 @@
   background: var(--surface-2);
   position: relative;
   overflow: hidden;
+  flex: none;
 }
 .msch-detail-title {
   font-size: 17px;
@@ -1000,13 +1013,18 @@
   padding: 0 11px;
   border: 0;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text-2);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
 }
-.msch-tone-chip.active {
+.msch-tone-chip:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.msch-tone-chip.active,
+.msch-tone-chip.active:hover:not(:disabled) {
   background: var(--solid);
   color: var(--solid-text);
   font-weight: 600;
@@ -1128,8 +1146,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 50%;

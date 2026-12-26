@@ -71,9 +71,10 @@ test("Android toolchain, empty endpoint default, bridge and icons match the shel
     "if (window !== window.top) return;", "if (capability != token) return fallback",
     "if (!closed && trustedPage(view))", "handler.cancel()",
     "--android-inset-top", "--android-inset-bottom", "window.__selfOSHandleBack",
+    "WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, false)",
   ]) assert.ok(activity.includes(setting), setting);
   assert.doesNotMatch(activity, /handler\.proceed\(|allowFileAccess\s*=\s*true|allowContentAccess\s*=\s*true/);
-  assert.equal([...activity.matchAll(/@JavascriptInterface/g)].length, 7);
+  assert.equal([...activity.matchAll(/@JavascriptInterface/g)].length, 8);
 
   const core = read(path.join(main, javaSource, "SelfOSAndroidCore.kt"));
   const bridge = read(path.join(repo, "apps/web/src/ui/android-bridge.ts"));

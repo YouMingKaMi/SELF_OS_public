@@ -267,12 +267,14 @@
   justify-content: space-between;
   gap: 10px;
   width: 100%;
+  height: auto;
   padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
   border-radius: 16px;
   background: color-mix(in srgb, var(--danger) 7%, var(--surface));
   color: var(--text);
   text-align: left;
+  white-space: normal;
 }
 .mf-wechat-banner-main {
   display: flex;
@@ -303,13 +305,14 @@
 .mf-alert-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: 120;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(0, 0, 0, 0.56);
+  background: var(--scrim);
   backdrop-filter: blur(4px);
+  overscroll-behavior: contain;
 }
 .mf-alert-dialog {
   width: 100%;

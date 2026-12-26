@@ -58,6 +58,9 @@
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.72);
   pointer-events: none;
 }
+:root[data-theme="light"] .mw-toast {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
 
 /* ───────────── MobileJournal ───────────── */
 .mw-journal-row {
@@ -630,10 +633,10 @@
 .mw-meta-select {
   height: 32px;
   max-width: 100%;
-  padding: 0 12px;
+  padding: 0 24px 0 12px;
   border: 0;
   border-radius: 999px;
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--text-2);
   font-size: 12.5px;
 }

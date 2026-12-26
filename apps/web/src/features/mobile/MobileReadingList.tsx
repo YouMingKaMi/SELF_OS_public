@@ -483,7 +483,6 @@ function ReadingDetailEditSheet({
             <span className="mk-form-label">状态</span>
             <div style={{ width: 164 }}>
               <InkSegmented
-                onCard
                 value={status}
                 onChange={setStatus}
                 options={[

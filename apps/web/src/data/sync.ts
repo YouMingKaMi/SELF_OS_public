@@ -49,6 +49,13 @@ function setStatus(state: SyncState) {
 
 const stuck = (op: Pending) => op.state === "conflict" || op.state === "error";
 const inOrder = (a: Pending, b: Pending) => a.sequence - b.sequence;
+/** A completed Pomodoro is authoritative. A stale timer operation from another
+ * device must not turn it into a visible conflict or keep it out of the local
+ * confirmed feed. */
+function completedSession(row: AnyEntity | null | undefined, type: EntityType) {
+  return type === "session" && row?.type === "session" && !row.deleted &&
+    row.data.timerMode === "pomodoro" && row.data.status === "finished";
+}
 class Unauthorized extends Error {}
 class Unreachable extends Error {}
 
@@ -346,9 +353,22 @@ async function push(device: string, scope?: SyncScope) {
         await outbox.delete(next.operationId);
         change.pendingDelta = { removed: [next.operationId] };
       } else {
-        const conflicted: Pending = { ...next, state: "conflict", server: receipt.current };
-        await outbox.put(conflicted);
-        change.pendingDelta = { entries: [conflicted] };
+        const completed = receipt.current;
+        if (completedSession(completed, next.entityType)) {
+          // The local operation is obsolete. Adopt the finished remote record
+          // and clear the stale outbox entry so every device converges.
+          const current = await save.objectStore("confirmed").get(next.entityId);
+          if (!current || current.version <= completed!.version) {
+            await save.objectStore("confirmed").put(completed!);
+            change.confirmed = [completed!];
+          }
+          await outbox.delete(next.operationId);
+          change.pendingDelta = { removed: [next.operationId] };
+        } else {
+          const conflicted: Pending = { ...next, state: "conflict", server: receipt.current };
+          await outbox.put(conflicted);
+          change.pendingDelta = { entries: [conflicted] };
+        }
       }
     }
     await save.done;

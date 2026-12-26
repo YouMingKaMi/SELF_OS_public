@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./mobile-studio.css";
 import { AcademyDirectory, AcademyWorkspace } from "./Academy.tsx";
+import { Sprint } from "./Sprint.tsx";
 import { isPomodoro, timeSummary } from "../../../../modules/practice/index.ts";
 import {
   longFocusProgress,
@@ -333,6 +334,34 @@ function parsePositiveMinor(input: string): string | null {
   }
 }
 
+function useKeyboardOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const heightNow = () => Math.round(window.visualViewport?.height ?? window.innerHeight);
+    let lastWidth = window.innerWidth;
+    let baseHeight = heightNow();
+    const check = () => {
+      const w = window.innerWidth;
+      const h = heightNow();
+      if (Math.abs(w - lastWidth) > 40) {
+        lastWidth = w;
+        baseHeight = h;
+      } else if (h > baseHeight) {
+        baseHeight = h;
+      }
+      setOpen(baseHeight - h > 120);
+    };
+    window.addEventListener("resize", check);
+    window.visualViewport?.addEventListener("resize", check);
+    return () => {
+      window.removeEventListener("resize", check);
+      window.visualViewport?.removeEventListener("resize", check);
+    };
+  }, []);
+  return open;
+}
+
 export function MobileStudio({
   initialFeature,
   theme,
@@ -403,6 +432,13 @@ function MobileStudioInner({
   const [arranging, setArranging] = useState(false);
   const [editingShortcuts, setEditingShortcuts] = useState(false);
   const [creatingDept, setCreatingDept] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const keyboardOpen = useKeyboardOpen();
+
+  const scrollRef = useRef<HTMLElement>(null);
+  const scrollPosRef = useRef(new Map<string, number>());
+  const prevRouteRef = useRef<{ key: string; depth: number } | null>(null);
+  const restoringScrollRef = useRef(false);
 
   // Drop any Beta-only routes if the user switches back to Stable mode.
   useEffect(() => {
@@ -414,6 +450,63 @@ function MobileStudioInner({
 
   const top = stack.at(-1);
   const activeSub = navCtx?.subPages.at(-1) ?? null;
+
+  const routeKey = top
+    ? `s:${stack.length}:${top.kind === "feature" ? `${top.key}:${top.target?.nonce ?? 0}` : top.kind === "settings" ? "settings" : `${top.kind}:${top.id}`}`
+    : `t:${tab}`;
+
+  useEffect(() => {
+    if (tab !== "search" || top) setSearchFocused(false);
+  }, [tab, top]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = { key: routeKey, depth: stack.length };
+    if (!el || !prev || prev.key === routeKey) return;
+    const isPushOrReplace =
+      stack.length > prev.depth || (Boolean(top) && stack.length === prev.depth);
+    if (isPushOrReplace) {
+      scrollPosRef.current.delete(routeKey);
+      el.scrollTop = 0;
+      return;
+    }
+    const targetTop = scrollPosRef.current.get(routeKey) ?? 0;
+    el.scrollTop = targetTop;
+    if (targetTop <= 0 || el.scrollTop + 2 >= targetTop) return;
+
+    // If a lazy route is still settling its height, retry once content grows.
+    let active = true;
+    restoringScrollRef.current = true;
+    const stop = () => {
+      active = false;
+      restoringScrollRef.current = false;
+      observer?.disconnect();
+      el.removeEventListener("touchstart", stop);
+      el.removeEventListener("wheel", stop);
+      el.removeEventListener("pointerdown", stop);
+      window.clearTimeout(timer);
+    };
+    const restore = () => {
+      if (!active) return;
+      el.scrollTop = targetTop;
+      if (el.scrollTop + 2 >= targetTop) stop();
+    };
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(restore) : null;
+    if (observer) {
+      for (const child of Array.from(el.children)) observer.observe(child);
+    }
+    el.addEventListener("touchstart", stop, { passive: true });
+    el.addEventListener("wheel", stop, { passive: true });
+    el.addEventListener("pointerdown", stop, { passive: true });
+    const raf = requestAnimationFrame(restore);
+    const timer = window.setTimeout(stop, 600);
+    return () => {
+      cancelAnimationFrame(raf);
+      stop();
+    };
+  }, [routeKey, stack.length, top]);
 
   const openFeature = (key: FeatureKey, replace = false, target?: Omit<RouteTarget, "nonce">) => {
     if (!isEnabled(key)) {
@@ -533,6 +626,8 @@ function MobileStudioInner({
   function renderMobileFeature(key: FeatureKey, target?: RouteTarget) {
     if (!isEnabled(key)) return null;
     switch (key) {
+      case "sprint":
+        return <Sprint />;
       case "focus":
         return (
           <MobileFocus
@@ -725,7 +820,14 @@ function MobileStudioInner({
         </div>
       </header>
 
-      <main className={"ms-scroll" + (top ? " pushed" : "")}>
+      <main
+        ref={scrollRef}
+        className={"ms-scroll" + (top ? " pushed" : "")}
+        onScroll={(e) => {
+          if (restoringScrollRef.current) return;
+          scrollPosRef.current.set(routeKey, e.currentTarget.scrollTop);
+        }}
+      >
         {top ? (
           top.kind === "dept" ? (
             <MobileDepartmentDetail
@@ -805,11 +907,12 @@ function MobileStudioInner({
             onOpenResult={({ target, entityType, recordId, day }) =>
               openFeature(target, true, { entityType, recordId, day })
             }
+            onInputFocusChange={setSearchFocused}
           />
         )}
       </main>
 
-      {!top && (
+      {!top && !(tab === "search" && searchFocused && keyboardOpen) && (
         <div className="ms-tabbar-wrap">
           <nav className="ms-tab-pill" aria-label="主导航">
             {(
@@ -1586,7 +1689,7 @@ function MobileTodayScreen({
                             type="button"
                             className="ms-ring-btn"
                             disabled={blocked}
-                            style={{ width: 22, height: 22, opacity: blocked ? 0.35 : 1 }}
+                            style={{ marginLeft: 0, opacity: blocked ? 0.35 : 1 }}
                             aria-label={(done ? "恢复 " : "完成 ") + t.title}
                             onClick={() =>
                               perform(enqueue(done ? "reopen" : "complete", t.id))
@@ -2147,58 +2250,72 @@ function MobileTodayScreen({
               </button>
             </div>
             <div className="ms-sheet-list">
-              {ALL_TODAY_CARDS.filter(
-                (card) => card.key !== "focus" || isEnabled("focus"),
-              ).map((card) => {
-                const enabled = cardOrder.includes(card.key);
-                const idx = cardOrder.indexOf(card.key);
-                return (
-                  <div className="ms-sheet-row" key={card.key}>
-                    <span>{card.name}</span>
-                    <span className="ms-order-btns">
-                      {enabled && idx > 0 && (
-                        <button
-                          type="button"
-                          className="ms-mini-pill"
-                          onClick={() => {
-                            const next = [...cardOrder];
-                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                            setCardOrder(next);
-                          }}
-                        >
-                          ↑
-                        </button>
-                      )}
-                      {enabled && idx < cardOrder.length - 1 && (
-                        <button
-                          type="button"
-                          className="ms-mini-pill"
-                          onClick={() => {
-                            const next = [...cardOrder];
-                            [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-                            setCardOrder(next);
-                          }}
-                        >
-                          ↓
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className={"ms-mini-pill" + (enabled ? " on" : "")}
-                        onClick={() => {
-                          setCardOrder(
-                            enabled
-                              ? cardOrder.filter((k) => k !== card.key)
-                              : [...cardOrder, card.key],
-                          );
-                        }}
-                      >
-                        {enabled ? "显示" : "隐藏"}
-                      </button>
-                    </span>
-                  </div>
+              {(() => {
+                const allowed = ALL_TODAY_CARDS.filter(
+                  (card) => card.key !== "focus" || isEnabled("focus"),
                 );
-              })}
+                const allowedKeys = new Set(allowed.map((c) => c.key));
+                const byKey = new Map(allowed.map((c) => [c.key, c]));
+                const visibleEnabled = cardOrder.filter((k) => allowedKeys.has(k));
+                const orderedCards = [
+                  ...visibleEnabled.map((k) => byKey.get(k)!),
+                  ...allowed.filter((c) => !visibleEnabled.includes(c.key)),
+                ];
+                return orderedCards.map((card) => {
+                  const enabled = visibleEnabled.includes(card.key);
+                  const visIdx = visibleEnabled.indexOf(card.key);
+                  const swapVisible = (delta: -1 | 1) => {
+                    const targetKey = visibleEnabled[visIdx + delta];
+                    if (!targetKey) return;
+                    const a = cardOrder.indexOf(card.key);
+                    const b = cardOrder.indexOf(targetKey);
+                    if (a < 0 || b < 0) return;
+                    const next = [...cardOrder];
+                    [next[a], next[b]] = [next[b], next[a]];
+                    setCardOrder(next);
+                  };
+                  return (
+                    <div className="ms-sheet-row" key={card.key}>
+                      <span>{card.name}</span>
+                      <span className="ms-order-btns">
+                        {enabled && visIdx > 0 && (
+                          <button
+                            type="button"
+                            className="ms-mini-pill"
+                            aria-label={`上移 ${card.name}`}
+                            onClick={() => swapVisible(-1)}
+                          >
+                            ↑
+                          </button>
+                        )}
+                        {enabled && visIdx < visibleEnabled.length - 1 && (
+                          <button
+                            type="button"
+                            className="ms-mini-pill"
+                            aria-label={`下移 ${card.name}`}
+                            onClick={() => swapVisible(1)}
+                          >
+                            ↓
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={"ms-mini-pill" + (enabled ? " on" : "")}
+                          onClick={() => {
+                            setCardOrder(
+                              enabled
+                                ? cardOrder.filter((k) => k !== card.key)
+                                : [...cardOrder, card.key],
+                            );
+                          }}
+                        >
+                          {enabled ? "显示" : "隐藏"}
+                        </button>
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>
@@ -2493,7 +2610,7 @@ function MobileFolderEditorSheet({
           <div style={{ fontSize: 12, opacity: 0.65 }}>
             选择要放进来的功能（已选 {selected.length} 项）
           </div>
-          <div className="ms-chip-bar" style={{ flexWrap: "wrap", maxHeight: 190, overflowY: "auto" }}>
+          <div className="ms-chip-bar" style={{ flexWrap: "wrap", overflowX: "visible" }}>
             {available.map((key) => {
               const active = selected.includes(key);
               return (
@@ -2561,6 +2678,19 @@ function MobileDepartmentsScreen({
   } = useDepartmentFolders();
   const [scope, setScope] = useState<"all" | "common">("all");
   const { isPinned, togglePin } = usePinnedDepartmentFolders();
+  const [pinNotice, setPinNotice] = useState("");
+  const pinTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (pinTimerRef.current !== null) window.clearTimeout(pinTimerRef.current);
+  }, []);
+
+  function handleTogglePin(dept: (typeof folders)[number]) {
+    const wasPinned = isPinned(dept);
+    togglePin(dept);
+    setPinNotice(wasPinned ? `已移出「常用」：${dept.name}` : `已加入「常用」：${dept.name}`);
+    if (pinTimerRef.current !== null) window.clearTimeout(pinTimerRef.current);
+    pinTimerRef.current = window.setTimeout(() => setPinNotice(""), 2000);
+  }
 
   const commonCount = folders.filter(isPinned).length;
   const shown = scope === "common" ? folders.filter(isPinned) : folders;
@@ -2599,6 +2729,7 @@ function MobileDepartmentsScreen({
       <div className="ms-icon-grid">
         {shown.map((dept) => {
           const mark = resolveFolderIconKey(dept.icon);
+          const pinned = isPinned(dept);
           return (
             <button
               key={dept.id}
@@ -2607,7 +2738,7 @@ function MobileDepartmentsScreen({
               onClick={() => onOpenDept(dept.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                togglePin(dept);
+                handleTogglePin(dept);
               }}
             >
               <span className="ms-squircle dept">
@@ -2616,6 +2747,7 @@ function MobileDepartmentsScreen({
                 ) : (
                   <span className="ms-squircle-serif">{dept.name.slice(0, 1)}</span>
                 )}
+                {pinned && <span className="ms-pin-pip" aria-label="常用" />}
               </span>
               <span className="ms-icon-label">{dept.name}</span>
             </button>
@@ -2632,6 +2764,11 @@ function MobileDepartmentsScreen({
           <span className="ms-icon-label ghost">新建文件夹</span>
         </button>
       </div>
+      {pinNotice && (
+        <div className="ms-empty-note" style={{ textAlign: "center", paddingTop: 6 }}>
+          {pinNotice}
+        </div>
+      )}
 
       {creating && (
         <MobileFolderEditorSheet
@@ -2905,8 +3042,10 @@ type MobileSearchResult = {
 
 function MobileSearchScreen({
   onOpenResult,
+  onInputFocusChange,
 }: {
   onOpenResult: (result: MobileSearchResult) => void;
+  onInputFocusChange?: (focused: boolean) => void;
 }) {
   const { isEnabled } = useReleaseChannel();
   const [query, setQuery] = useState("");
@@ -3008,6 +3147,8 @@ function MobileSearchScreen({
           placeholder="文章、记录、任务、消费…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => onInputFocusChange?.(true)}
+          onBlur={() => onInputFocusChange?.(false)}
         />
         {query && (
           <button

@@ -15,8 +15,39 @@ const query = (name: string, schema: object, required = true) => ({ name, in: "q
 const quote = object({ id: { ...text, pattern: quoteIdPattern }, name: text, price: text, currency: text,
   priceCNY: text, at: { ...text, format: "date-time" }, changePercent: { type: "number" },
   timeSource: { enum: ["market", "retrieved"] } }, ["id", "name", "price", "currency", "priceCNY", "at"]);
+const sprintProjection = {
+  type: "object",
+  additionalProperties: true,
+  description: "A derived Sprint view. Writes continue through the sync command protocol.",
+};
+const sprintList = object({
+  active: { type: "array", items: sprintProjection },
+  history: { type: "array", items: sprintProjection },
+});
 
 export const supportingPaths = {
+  "/v1/sprints": {
+    get: {
+      operationId: "listSprints",
+      parameters: [query("day", { ...text, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }, false)],
+      responses: {
+        200: success("Active Sprint projections and compact historical projections.", sprintList),
+        ...authFailure,
+      },
+    },
+  },
+  "/v1/sprints/{id}": {
+    get: {
+      operationId: "readSprint",
+      parameters: [{ name: "id", in: "path", required: true, schema: { ...text, format: "uuid" } },
+        query("day", { ...text, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }, false)],
+      responses: {
+        200: success("One derived Sprint projection.", sprintProjection),
+        401: authFailure[401],
+        404: error("Sprint not found."),
+      },
+    },
+  },
   [weChatPayStatusPath]: {
     get: { operationId: "readWeChatPayStatus", responses: {
       200: success("Current WeChat Pay bridge status for the account.", ref("WeChatPayStatus")), ...authFailure,

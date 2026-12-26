@@ -21,6 +21,7 @@ export const expandedSections = {
   practice: ["domain", "activity", "problem", "solution", "practiceEvent", "session", "progress"],
   preparation_checklists: ["checklist", "checklistRun"],
   metrics: ["metric", "metricLog"],
+  sprints: ["sprint", "sprintLine", "sprintStage", "sprintNode", "sprintEntry"],
 } as const satisfies Record<string, readonly EntityType[]>;
 
 export const expandedTypes = [...new Set(Object.values(expandedSections).flat())];

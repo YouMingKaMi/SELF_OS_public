@@ -59,7 +59,7 @@ struct TodayScreen: View {
         case .chronicle: ChronicleCard(today: today, capture: $capture, onOpen: { onOpen(.chronicle) })
         case .pair: PairCards(today: today, capture: $capture, onOpen: onOpen)
         case .tasks: TodayTasksCard(today: today, capture: $capture, onOpen: onOpenTodayTasks ?? { onOpen(.tasks) })
-        case .next: NextTasksCard(today: today, capture: $capture)
+        case .next: NextTasksCard(today: today, capture: $capture, onOpen: { onOpen(.tasks) })
         case .habits: TodayHabitsCard(today: today, onOpen: { onOpen(.habits) })
         case .days: TodayDaysCard(today: today, onOpen: { onOpen(.days) })
         case .metrics: TodayMetricsCard(today: today, onOpen: { onOpen(.metrics) })
@@ -116,7 +116,7 @@ struct TodayScreen: View {
   var header: some View {
     HStack(alignment: .lastTextBaseline) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(Day.short(today)).font(Ink.display).foregroundStyle(Ink.text)
+        Text(Day.short(today)).font(Ink.display).monospacedDigit().foregroundStyle(Ink.text)
         Text("周" + Day.weekday(today) + (studio.isBetaMode ? " · 测试版" : " · 今天，也在慢慢向前")).font(Ink.meta)
           .foregroundStyle(studio.isBetaMode ? Ink.amber : Ink.text3)
       }
@@ -135,9 +135,10 @@ struct SyncBadge: View {
       HStack(spacing: 5) {
         Image(systemName: studio.syncState.symbol)
           .symbolEffect(.rotate, isActive: studio.syncState == .syncing)
-        Text(studio.syncState.label)
+        Text(studio.syncState.label).lineLimit(1).minimumScaleFactor(0.85)
       }.font(.system(size: 12)).foregroundStyle(
-        studio.syncState == .attention ? Ink.amber : Ink.text3)
+        (studio.syncState == .attention || studio.syncState == .unauthorized || studio.syncState == .upgradeRequired) ? Ink.amber : Ink.text3)
+        .padding(.vertical, 8).padding(.leading, 8).contentShape(Rectangle())
     }.buttonStyle(.plain)
   }
 }
@@ -224,6 +225,7 @@ struct NowCard: View {
           } label: {
             HStack(spacing: 6) {
               Text(domain?.title ?? "添加领域").font(.system(size: 26, weight: .bold))
+                .multilineTextAlignment(.leading).lineLimit(2).minimumScaleFactor(0.8)
               Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Ink.text3)
             }.foregroundStyle(Ink.text).padding(.vertical, 4).contentShape(Rectangle())
@@ -244,8 +246,10 @@ struct NowCard: View {
           } label: {
             HStack(spacing: 4) {
               Text(selectedActivity?.title ?? "直接推进领域")
+                .multilineTextAlignment(.leading).lineLimit(2)
               Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-            }.font(Ink.meta).foregroundStyle(Ink.text2).padding(.vertical, 4).contentShape(Rectangle())
+            }.font(Ink.meta).foregroundStyle(Ink.text2)
+              .frame(minHeight: 36, alignment: .leading).contentShape(Rectangle())
           }
         }
         Spacer()
@@ -277,6 +281,7 @@ struct PracticeTimerModeMenu: View {
     } label: {
       Label(pomodoro ? "番茄钟 · 25 分钟" : "直接计时", systemImage: "timer")
         .font(Ink.meta).foregroundStyle(Ink.text2)
+        .frame(minHeight: 36, alignment: .leading).contentShape(Rectangle())
     }.accessibilityLabel("计时模式")
   }
 }
@@ -294,7 +299,7 @@ struct LiveSession: View {
           .symbolEffect(.pulse, isActive: running)
         Text(running ? (pomodoro ? "番茄钟" : "正在推进") : "已暂停").font(Ink.meta).foregroundStyle(Ink.text2)
         Text("· " + (studio.record(session.text("domainId"), in: "domain")?.title ?? ""))
-          .font(Ink.meta).foregroundStyle(Ink.text3)
+          .font(Ink.meta).foregroundStyle(Ink.text3).lineLimit(1)
       }
       Text(session.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
         .lineLimit(2)
@@ -305,16 +310,17 @@ struct LiveSession: View {
           VStack(alignment: .leading, spacing: 2) {
             Text(digits)
               .font(.system(size: 46, weight: .medium, design: .rounded)).monospacedDigit()
+              .lineLimit(1).minimumScaleFactor(0.65)
               .foregroundStyle(running ? Ink.text : Ink.text2).contentTransition(.numericText())
               .accessibilityLabel(pomodoro ? "番茄钟剩余时间" : "已用时间")
               .accessibilityValue(digits)
             if let deadline = TimeMath.pomodoroPauseDeadline(session) {
               let remaining = ceil(deadline.timeIntervalSince(context.date) - 0.001)
-              Text("可暂停 " + Clock.digits(remaining)).font(Ink.meta).foregroundStyle(Ink.text2)
+              Text("可暂停 " + Clock.digits(remaining)).font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
             }
           }
         }
-        Spacer()
+        Spacer(minLength: 8)
         Menu {
           Button(pomodoro ? "提前结束（计入总时长）" : "结束并保存", systemImage: "stop.fill") {
             Task { await studio.control(session, "finish") }
@@ -324,13 +330,13 @@ struct LiveSession: View {
           }
         } label: {
           Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold))
-            .frame(width: 48, height: 48).background(Ink.raised, in: Circle())
+            .frame(width: 48, height: 48).background(Ink.raised, in: Circle()).contentShape(Circle())
         }.accessibilityLabel("本次计时选项")
         Button {
           Task { await studio.control(session, running ? "pause" : "resume") }
         } label: {
           Image(systemName: running ? "pause.fill" : "play.fill").font(.system(size: 20, weight: .bold))
-            .foregroundStyle(.black).frame(width: 60, height: 60).background(Ink.text, in: Circle())
+            .foregroundStyle(.black).frame(width: 60, height: 60).background(Ink.text, in: Circle()).contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel(running ? "暂停" : "继续")
           .sensoryFeedback(.impact(weight: .medium), trigger: running)
       }.foregroundStyle(Ink.text)
@@ -483,7 +489,7 @@ struct TodayTasksCard: View {
             Hairline(inset: 36)
             Button(action: onOpen) {
               HStack(spacing: 6) {
-                Text("查看其余 \(tasks.count - 4) 项").font(.system(size: 14, weight: .medium))
+                Text("查看其余 \(tasks.count - 4) 项").font(.system(size: 14, weight: .medium)).monospacedDigit()
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
               }
               .foregroundStyle(Ink.text2)
@@ -510,6 +516,7 @@ struct NextTasksCard: View {
   @Environment(Studio.self) private var studio
   let today: String
   @Binding var capture: Capture?
+  var onOpen: () -> Void = {}
 
   var body: some View {
     let all = studio.all("task")
@@ -521,14 +528,14 @@ struct NextTasksCard: View {
     Card(icon: "checkmark.circle", title: "接下来") {
       HStack(spacing: 6) {
         NavigationLink("查看全部", value: Feature.tasks)
-          .font(Ink.meta).padding(.vertical, 6).contentShape(Rectangle())
+          .font(Ink.meta).frame(minHeight: 44).contentShape(Rectangle())
         Spacer()
         Button { Task { await studio.sync() } } label: {
-          Image(systemName: "arrow.clockwise").frame(width: 38, height: 38).contentShape(Rectangle())
+          Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("刷新任务")
         Button { capture = .task } label: {
-          Image(systemName: "plus").frame(width: 38, height: 38).contentShape(Rectangle())
+          Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("添加任务")
       }.buttonStyle(.plain).foregroundStyle(Ink.text2)
@@ -536,7 +543,7 @@ struct NextTasksCard: View {
         VStack(spacing: 0) {
           ForEach(Array(visible.enumerated()), id: \.element.id) { index, task in
             if index > 0 { Hairline(inset: 36) }
-            TaskLine(task: task, blocked: false, today: today, now: now)
+            TaskLine(task: task, blocked: false, today: today, now: now, onOpenRow: onOpen)
           }
           if next.isEmpty { EmptyNote(text: "现在没有可做的任务") }
         }
@@ -565,10 +572,10 @@ struct TaskLine: View {
         Task { await studio.task(task, done ? "reopen" : "complete") }
       } label: {
         Ring(value: done ? 1 : 0, size: 22)
-          .frame(width: 38, height: 38)
+          .frame(width: 44, height: 44)
           .contentShape(Rectangle())
       }.buttonStyle(.plain).disabled(blocked).opacity(blocked ? 0.35 : 1)
-        .padding(.leading, -8)
+        .padding(.leading, -11)
         .accessibilityLabel((done ? "恢复 " : "完成 ") + task.title)
         .sensoryFeedback(.success, trigger: done) { _, new in new }
       VStack(alignment: .leading, spacing: 2) {
@@ -578,15 +585,17 @@ struct TaskLine: View {
         let late = TaskRules.overdueDays(task, day: today ?? Day.today)
         let countdown = DeadlineCountdown.label(for: task, now: now)
         if blocked {
-          Text(late > 0 ? "等前置 · 晚了 \(late) 天" : (countdown.map { "等前置 · \($0)" } ?? "等前置")).font(Ink.meta)
+          Text(late > 0 ? "等前置 · 晚了 \(late) 天" : (countdown.map { "等前置 · \($0)" } ?? "等前置"))
+            .font(.system(size: 12)).monospacedDigit()
             .foregroundStyle(late > 0 ? Ink.danger : Ink.amber)
         } else if late > 0 {
           let clock = task.text("scheduleTime")
           Text("晚了 \(late) 天 · " + TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock))
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.danger)
+            .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.danger)
         } else if schedule.kind != "unscheduled" {
           let clock = task.text("scheduleTime")
-          Text((countdown ?? TaskRules.label(schedule)) + (clock.isEmpty ? "" : " " + clock)).font(.system(size: 12))
+          Text((countdown ?? TaskRules.label(schedule)) + (clock.isEmpty ? "" : " " + clock))
+            .font(.system(size: 12)).monospacedDigit()
             .foregroundStyle(Ink.text3)
         }
       }
@@ -656,9 +665,12 @@ struct TodayDaysCard: View {
               Spacer()
               if item.1 == 0 {
                 Text("今天").font(Ink.figureSmall).foregroundStyle(Ink.amber)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
               } else {
-                Text("\(item.1)").font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
-                Text("天").font(Ink.meta).foregroundStyle(Ink.text3)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                  Text("\(item.1)").font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
+                  Text("天").font(Ink.meta).foregroundStyle(Ink.text3)
+                }.fixedSize(horizontal: true, vertical: false)
               }
             }.padding(.vertical, 8).contentShape(Rectangle()).onTapGesture(perform: onOpen)
           }
@@ -678,16 +690,22 @@ struct TodayMetricsCard: View {
     let readings = Dictionary(grouping: todays) { $0.text("metricId") }
     if !metrics.isEmpty {
       OpenableCard(icon: "waveform.path.ecg", title: "每日指标", chevron: true, onOpen: onOpen) {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 10) {
           ForEach(metrics.prefix(3)) { metric in
             let value = MetricRules.value(readings[metric.id] ?? [])
+            let unit = metric.text("unit")
             VStack(alignment: .leading, spacing: 4) {
               Text(metric.title).font(Ink.micro).foregroundStyle(Ink.text3)
+                .lineLimit(1).minimumScaleFactor(0.8)
               HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value.map(Self.number) ?? "—")
                   .font(Ink.figureSmall).monospacedDigit().foregroundStyle(
                     value == nil ? Ink.text3 : Ink.text)
-                Text(metric.text("unit")).font(.system(size: 11)).foregroundStyle(Ink.text3)
+                  .lineLimit(1).minimumScaleFactor(0.65)
+                if !unit.isEmpty {
+                  Text(unit).font(.system(size: 11)).foregroundStyle(Ink.text3)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
               }
             }.frame(maxWidth: .infinity, alignment: .leading)
           }

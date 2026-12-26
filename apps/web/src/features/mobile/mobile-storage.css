@@ -148,6 +148,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
+  height: auto;
   min-height: 94px;
   padding: 14px 8px 11px;
   border: 1px solid transparent;
@@ -155,6 +156,7 @@
   background: var(--surface);
   color: var(--text);
   text-align: center;
+  white-space: normal;
   min-width: 0;
 }
 
@@ -263,6 +265,7 @@
   background: var(--surface-2);
   color: var(--text);
   text-align: left;
+  white-space: normal;
   height: auto;
 }
 
@@ -391,6 +394,7 @@
   background: transparent;
   color: var(--text);
   text-align: left;
+  white-space: normal;
   height: auto;
 }
 

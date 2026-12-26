@@ -217,10 +217,17 @@ function MobileChronicleScreen({
     return (
       <React.Fragment key={e.id}>
         {idx > 0 && <InkHairline />}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           className="mw-journal-row"
           {...selectableRow(() => openEdit(e))}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              openEdit(e);
+            }
+          }}
         >
           <div className="mw-journal-body-col">
             <div className="mw-journal-text selectable-text">{str(e, "body")}</div>
@@ -230,7 +237,7 @@ function MobileChronicleScreen({
               <Icon name="sync" size={13} />
             </span>
           )}
-        </button>
+        </div>
       </React.Fragment>
     );
   }
@@ -570,11 +577,18 @@ function MobileRawScreen({
     return (
       <React.Fragment key={e.id}>
         {idx > 0 && <InkHairline />}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           data-mw-journal-id={e.id}
           className={"mw-journal-row" + (highlightedId === e.id ? " highlighted" : "")}
           {...selectableRow(() => setActionRow(e))}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              setActionRow(e);
+            }
+          }}
         >
           <div className="mw-journal-body-col">
             <div className={"mw-journal-text mono selectable-text" + (done ? " done-raw" : "")}>
@@ -591,7 +605,7 @@ function MobileRawScreen({
               <Icon name="sync" size={13} />
             </span>
           )}
-        </button>
+        </div>
       </React.Fragment>
     );
   }

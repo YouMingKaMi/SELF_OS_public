@@ -1,5 +1,6 @@
 export interface SelfOSAndroidBridge {
   setTheme?: (theme: "dark" | "light") => void;
+  isSystemDark?: () => boolean;
   openEndpointSettings?: () => void;
   isLocalMode?: () => boolean;
   beginExport?: (filename: string, mimeType: string) => string;
@@ -30,13 +31,23 @@ export function isAndroidLocalMode(): boolean {
   return bridge()?.isLocalMode?.() === true;
 }
 
+export function isAndroidSystemDark(): boolean | null {
+  try {
+    const fn = bridge()?.isSystemDark;
+    return typeof fn === "function" ? Boolean(fn()) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function syncAndroidTheme(theme: "dark" | "light"): void {
   if (typeof document !== "undefined") {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
       const mobileDark =
         typeof window !== "undefined" &&
-        (isAndroidApp() || window.matchMedia("(max-width: 760px)").matches);
+        (isAndroidApp() ||
+          window.matchMedia("(max-width: 760px), (pointer: coarse) and (max-height: 500px)").matches);
       meta.setAttribute(
         "content",
         theme === "light" ? "#f3f2ee" : mobileDark ? "#000000" : "#181818",

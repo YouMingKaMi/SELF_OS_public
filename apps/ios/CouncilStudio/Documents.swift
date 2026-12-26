@@ -40,14 +40,19 @@ struct DocumentsScreen: View {
         NavigationLink {
           ReaderScreen(id: doc.id)
         } label: {
+          let excerpt = Self.excerpt(doc.text("body"))
           VStack(alignment: .leading, spacing: 5) {
             Text(doc.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(2)
-            Text(Self.excerpt(doc.text("body"))).font(Ink.meta).foregroundStyle(Ink.text2).lineLimit(2)
-              .lineSpacing(2)
+            if !excerpt.isEmpty {
+              Text(excerpt).font(Ink.meta).foregroundStyle(Ink.text2).lineLimit(2)
+                .lineSpacing(2)
+            }
             HStack(spacing: 6) {
               Text(kind == "monthly" ? doc.text("month") : doc.text("day"))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
               if kind == "note", let domain = studio.record(doc.text("domainId"), in: "domain") {
-                Text("· " + domain.title)
+                Text("· " + domain.title).lineLimit(1)
               }
             }.font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
           }.padding(.vertical, 4)
@@ -259,14 +264,18 @@ struct ReaderScreen: View {
               .font(.system(size: isEditorial ? 26 : 28, weight: .bold))
               .foregroundStyle(Ink.text)
               .lineSpacing(4)
-            HStack(spacing: 8) {
-              Text(doc.text("kind") == "monthly" ? doc.text("month") : doc.text("day"))
-              Text("· \(charCount) 字")
-              if isEditorial {
-                Text("· 约 \(readMinutes) 分钟阅读")
-              }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              let dateText = doc.text("kind") == "monthly" ? doc.text("month") : doc.text("day")
+              let metaText = isEditorial
+                ? "\(dateText) · \(charCount) 字 · 约 \(readMinutes) 分钟阅读"
+                : "\(dateText) · \(charCount) 字"
+              Text(metaText)
               if doc.text("kind") == "note", !doc.text("source").isEmpty, doc.text("source") != "unknown" {
-                Text(Words.of(doc.text("source"))).padding(.horizontal, 7).padding(.vertical, 2)
+                Text(Words.of(doc.text("source")))
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2)
                   .overlay(Capsule().stroke(Ink.line))
               }
             }.font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.text3)
@@ -331,7 +340,10 @@ struct MarkdownView: View {
             .padding(.top, level == 1 ? 14 : 10)
         case .bullet(let marker):
           HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(marker.count > 1 ? marker : "•").foregroundStyle(Ink.text3)
+            Text(marker.count > 1 ? marker : "•")
+              .monospacedDigit()
+              .fixedSize(horizontal: true, vertical: false)
+              .foregroundStyle(Ink.text3)
             Text(inline(block.text))
           }
           .font(.system(size: scale.bodySize))
@@ -407,7 +419,8 @@ struct DocumentEditor: View {
   @State private var loaded = false
   @State private var previewing = false
   @State private var saveError: String?
-  @FocusState private var titleFocused: Bool
+  private enum EditorFocus { case title, body }
+  @FocusState private var focusedField: EditorFocus?
   private var scale: EditorialScale { EditorialScale(rawValue: scaleRaw) ?? .comfort }
   private var isEditorial: Bool { ["thought", "monthly", "note"].contains(kind) }
 
@@ -427,31 +440,39 @@ struct DocumentEditor: View {
             .frame(maxWidth: .infinity, alignment: .leading)
           }
         } else {
-          TextField("标题", text: $title).font(.system(size: 24, weight: .bold))
-            .focused($titleFocused)
+          TextField("标题", text: $title, axis: .vertical)
+            .font(.system(size: 24, weight: .bold))
+            .lineLimit(1...3)
+            .focused($focusedField, equals: .title)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .background(Color.clear.contentShape(Rectangle()).onTapGesture { titleFocused = true })
-          HStack(spacing: 10) {
-            DatePicker("", selection: $day, displayedComponents: .date).labelsHidden()
-            if kind == "note" {
-              if let lockedDomainId {
-                Text(studio.record(lockedDomainId, in: "domain")?.title ?? "已移除领域")
-                  .foregroundStyle(Ink.text2)
-              } else {
-                Picker("领域", selection: $domainId) {
-                  Text("不属于领域").tag("")
-                  ForEach(studio.all("domain")) { Text($0.title).tag($0.id) }
-                }
-              }
-              if !domainId.isEmpty {
-                Picker("来源", selection: $source) {
-                  ForEach(["unknown", "original", "ai", "assisted", "excerpt"], id: \.self) { Text(Words.of($0)).tag($0) }
-                }
-              }
-            } else {
+            .background(Color.clear.contentShape(Rectangle()).onTapGesture { focusedField = .title })
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+              DatePicker("", selection: $day, displayedComponents: .date).labelsHidden()
               Spacer()
               Text("\(text.filter { !$0.isWhitespace }.count) 字")
                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
+            if kind == "note" {
+              HStack(spacing: 10) {
+                if let lockedDomainId {
+                  Text(studio.record(lockedDomainId, in: "domain")?.title ?? "已移除领域")
+                    .foregroundStyle(Ink.text2)
+                    .lineLimit(1)
+                } else {
+                  Picker("领域", selection: $domainId) {
+                    Text("不属于领域").tag("")
+                    ForEach(studio.all("domain")) { Text($0.title).tag($0.id) }
+                  }
+                }
+                if !domainId.isEmpty {
+                  Picker("来源", selection: $source) {
+                    ForEach(["unknown", "original", "ai", "assisted", "excerpt"], id: \.self) { Text(Words.of($0)).tag($0) }
+                  }
+                }
+                Spacer(minLength: 0)
+              }
             }
           }.font(Ink.meta)
           if isEditorial {
@@ -470,10 +491,13 @@ struct DocumentEditor: View {
             if let latest = studio.record(record.id, in: "document") {
               if latest.version != record.version || latest.data != record.data {
                 DisclosureGroup("查看当前同步版本") {
-                  VStack(alignment: .leading, spacing: 6) {
-                    Text(latest.title).bold()
-                    Text(latest.text("body")).textSelection(.enabled)
-                  }.frame(maxWidth: .infinity, alignment: .leading)
+                  ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                      Text(latest.title).bold()
+                      Text(latest.text("body")).textSelection(.enabled)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                  }
+                  .frame(maxHeight: 160)
                 }.font(Ink.meta)
               }
             } else {
@@ -483,6 +507,7 @@ struct DocumentEditor: View {
           TextEditor(text: $text)
             .font(.system(size: isEditorial ? scale.bodySize : 16))
             .lineSpacing(isEditorial ? 5 : 3)
+            .focused($focusedField, equals: .body)
             .scrollContentBackground(.hidden)
             .overlay(alignment: .topLeading) {
               if text.isEmpty {
@@ -505,6 +530,10 @@ struct DocumentEditor: View {
           ToolbarItem(placement: .confirmationAction) {
             Button("保存") { save() }.fontWeight(.semibold)
               .disabled(saving || title.trimmingCharacters(in: .whitespaces).isEmpty)
+          }
+          ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("完成") { focusedField = nil }
           }
         }
     }.studioSheet().presentationDetents([.large])
@@ -535,9 +564,11 @@ struct DocumentEditor: View {
     Button(label, action: action)
       .font(.system(size: 12, weight: .medium))
       .foregroundStyle(Ink.text2)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 5)
+      .lineLimit(1)
+      .padding(.horizontal, 11)
+      .frame(minHeight: 34)
       .background(Ink.raised, in: Capsule())
+      .contentShape(Capsule())
       .buttonStyle(.plain)
   }
 

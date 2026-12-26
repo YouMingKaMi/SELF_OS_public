@@ -190,6 +190,55 @@ export const schema = {
     achievementIds: strings,
   }),
 
+  // sprint
+  // A sprint is a bounded outcome with one main line and any number of
+  // measurable side lines. Progress is derived from nodes and daily entries.
+  sprint: entity("sprint", "sprints", {
+    name: text(true, 160),
+    goal: text(true, 4000),
+    why: text(false, 4000),
+    startDay: day(true),
+    endDay: day(true),
+    status: choice(["active", "completed", "archived"]),
+    domains: strings,
+    result: text(false, 4000),
+    order: number(),
+  }),
+  sprintLine: entity("sprint", "sprint_lines", {
+    sprintId: ref("sprint", true),
+    kind: choice(["main", "quantity"]),
+    title: text(true, 200),
+    short: text(false, 120),
+    domainId: ref("domain"),
+    unit: text(false, 40),
+    total: number(),
+    daily: number(),
+    weight: number(),
+    order: integer(0, 10000),
+    milestoneValues: strings,
+    milestoneLabels: strings,
+  }),
+  sprintStage: entity("sprint", "sprint_stages", {
+    lineId: ref("sprintLine", true),
+    title: text(true, 200),
+    note: text(false, 400),
+    order: integer(0, 10000),
+  }),
+  sprintNode: entity("sprint", "sprint_nodes", {
+    stageId: ref("sprintStage", true),
+    title: text(true, 300),
+    meta: text(false, 1000),
+    planDay: integer(0, 10000),
+    completedDay: integer(0, 10000),
+    order: integer(0, 10000),
+  }),
+  sprintEntry: entity("sprint", "sprint_entries", {
+    lineId: ref("sprintLine", true),
+    day: day(true),
+    amount: number(),
+    note: text(false, 2000),
+  }),
+
   // habits
   habit: entity("habits", "habit_definitions", {
     name: text(true),

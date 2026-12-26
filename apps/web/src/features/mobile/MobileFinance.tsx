@@ -1,6 +1,7 @@
 import { createMealTemplate } from "../starter-categories.ts";
 import { useReleaseChannel } from "../workspace-config.ts";
 import React, { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   put,
   putKey,
@@ -837,62 +838,64 @@ export function MobileFinance() {
         onClose={() => setRecurringEdit(undefined)}
       />
 
-      {showWeChatAlertModal && wechatAlert.status && (
-        <div
-          className="mf-alert-backdrop"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              wechatAlert.acknowledge();
-              setWeChatModalManual(false);
-            }
-          }}
-        >
+      {showWeChatAlertModal && wechatAlert.status &&
+        createPortal(
           <div
-            className="mf-alert-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="mf-wechat-alert-title"
-          >
-            <h3 id="mf-wechat-alert-title">
-              {weChatPayAlertTitle(wechatAlert.status.status)}
-            </h3>
-            <p className="mf-alert-reason">
-              {wechatAlert.status.reason ??
-                "微信自动记账已停止，新付款将不会自动写入账本。"}
-            </p>
-            {(wechatAlert.status.occurredAt || wechatAlert.status.lastOkAt) && (
-              <div className="mf-alert-meta">
-                {wechatAlert.status.occurredAt && (
-                  <div>
-                    <span>发生时间</span>
-                    <b>{formatWeChatPayAlertTime(wechatAlert.status.occurredAt)}</b>
-                  </div>
-                )}
-                {wechatAlert.status.lastOkAt && (
-                  <div>
-                    <span>最近正常同步</span>
-                    <b>{formatWeChatPayAlertTime(wechatAlert.status.lastOkAt)}</b>
-                  </div>
-                )}
-              </div>
-            )}
-            <p className="mf-alert-hint">
-              请在 Mac 端打开 SELF OS「花销 → 微信支付」检查并恢复。
-            </p>
-            <button
-              type="button"
-              className="mf-alert-ok"
-              autoFocus
-              onClick={() => {
+            className="mf-alert-backdrop"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
                 wechatAlert.acknowledge();
                 setWeChatModalManual(false);
-              }}
+              }
+            }}
+          >
+            <div
+              className="mf-alert-dialog"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="mf-wechat-alert-title"
             >
-              我知道了
-            </button>
-          </div>
-        </div>
-      )}
+              <h3 id="mf-wechat-alert-title">
+                {weChatPayAlertTitle(wechatAlert.status.status)}
+              </h3>
+              <p className="mf-alert-reason">
+                {wechatAlert.status.reason ??
+                  "微信自动记账已停止，新付款将不会自动写入账本。"}
+              </p>
+              {(wechatAlert.status.occurredAt || wechatAlert.status.lastOkAt) && (
+                <div className="mf-alert-meta">
+                  {wechatAlert.status.occurredAt && (
+                    <div>
+                      <span>发生时间</span>
+                      <b>{formatWeChatPayAlertTime(wechatAlert.status.occurredAt)}</b>
+                    </div>
+                  )}
+                  {wechatAlert.status.lastOkAt && (
+                    <div>
+                      <span>最近正常同步</span>
+                      <b>{formatWeChatPayAlertTime(wechatAlert.status.lastOkAt)}</b>
+                    </div>
+                  )}
+                </div>
+              )}
+              <p className="mf-alert-hint">
+                请在 Mac 端打开 SELF OS「花销 → 微信支付」检查并恢复。
+              </p>
+              <button
+                type="button"
+                className="mf-alert-ok"
+                autoFocus
+                onClick={() => {
+                  wechatAlert.acknowledge();
+                  setWeChatModalManual(false);
+                }}
+              >
+                我知道了
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </InkScreen>
   );
 }
@@ -1157,6 +1160,7 @@ function ExpenseSheet({
                       if (on) {
                         setCategoryId("");
                         setSubcategoryId("");
+                        setRememberMerchant(false);
                       } else {
                         setCategoryId(p.id);
                         setNecessary(p.data.necessary !== false);
@@ -1209,7 +1213,6 @@ function ExpenseSheet({
           </div>
           <div className="mk-form-row">
             <InkSegmented
-              onCard
               options={[
                 { value: "immediate", label: "当次" },
                 { value: "estimated", label: "预计使用" },
@@ -1296,13 +1299,16 @@ function ExpenseSheet({
                   记住这个商户的用途
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-3)" }}>
-                  下次同商户的微信支付会沿用名称与分类
+                  {categoryId
+                    ? "下次同商户的微信支付会沿用名称与分类"
+                    : "请先在上方选择用途后再开启"}
                 </div>
               </div>
               <InkSwitch
-                checked={rememberMerchant}
+                checked={Boolean(categoryId) && rememberMerchant}
+                disabled={!categoryId}
                 onChange={(v) => {
-                  if (categoryId) setRememberMerchant(v);
+                  if (!v || categoryId) setRememberMerchant(v);
                 }}
                 label="记住商户规则"
               />

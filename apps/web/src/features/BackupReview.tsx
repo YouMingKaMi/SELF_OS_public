@@ -30,7 +30,7 @@ export function BackupReview({ review, onChange }: {
       {review.changes.length > 0 && (
         <details>
           <summary>逐条核对差异（已勾选 {review.approved.size} / {review.changes.length}）</summary>
-          <div style={{ maxHeight: "35vh", overflow: "auto", overflowWrap: "anywhere" }}>
+          <div className="backup-diff-list" style={{ maxHeight: "35vh", overflow: "auto", overflowWrap: "anywhere" }}>
             {review.changes.map(({ before, after }) => (
               <div key={after.id}>
                 <label>

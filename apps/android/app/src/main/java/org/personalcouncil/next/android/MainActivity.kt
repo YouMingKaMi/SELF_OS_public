@@ -53,6 +53,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -179,6 +180,7 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyTheme()
+        notifySystemTheme(newConfig)
         root.post { ViewCompat.requestApplyInsets(root) }
     }
 
@@ -284,6 +286,9 @@ class MainActivity : ComponentActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(true)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, false)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
     }
@@ -560,6 +565,7 @@ class MainActivity : ComponentActivity() {
             const capability = '$token';
             Object.defineProperty(window, 'SelfOSAndroid', { value: Object.freeze({
                 setTheme: theme => native.setTheme(capability, theme),
+                isSystemDark: () => native.isSystemDark(capability),
                 isLocalMode: () => native.isLocalMode(capability),
                 openEndpointSettings: () => native.openEndpointSettings(capability),
                 beginExport: (name, mime) => native.beginExport(capability, name, mime),
@@ -601,6 +607,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun isSystemDark(capability: String): Boolean =
+            onUiThread(capability, true) { isNightUiMode(resources.configuration) }
 
         @JavascriptInterface
         fun isLocalMode(capability: String): Boolean =
@@ -738,7 +748,7 @@ class MainActivity : ComponentActivity() {
         else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         if (next == Screen.Web || next == Screen.Loading) return
 
-        val context = if (next == Screen.Onboarding) ContextThemeWrapper(this, R.style.Theme_SelfOS) else themedContext()
+        val context = themedContext()
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
@@ -759,8 +769,8 @@ class MainActivity : ComponentActivity() {
         if (next == Screen.Onboarding) {
             content.addView(Button(context).apply {
                 setText(R.string.use_local)
-                backgroundTintList = ColorStateList.valueOf(getColor(R.color.shell_light))
-                setTextColor(getColor(R.color.shell_dark))
+                backgroundTintList = ColorStateList.valueOf(getColor(if (lightTheme) R.color.shell_dark else R.color.shell_light))
+                setTextColor(getColor(if (lightTheme) R.color.shell_light else R.color.shell_dark))
                 setOnClickListener { openLocalMode() }
             })
             content.addView(TextView(context).apply { setText(R.string.connect_description) })
@@ -838,6 +848,18 @@ class MainActivity : ComponentActivity() {
     private fun shellTheme() = if (lightTheme) R.style.Theme_SelfOS_Light else R.style.Theme_SelfOS
     private fun themedContext() = ContextThemeWrapper(this, shellTheme())
     private fun shellColor() = if (lightTheme) getColor(R.color.shell_light) else getColor(R.color.shell_dark)
+    private fun isNightUiMode(config: Configuration) =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun notifySystemTheme(config: Configuration) {
+        val view = webView ?: return
+        if (!trustedPage(view)) return
+        val dark = isNightUiMode(config)
+        view.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('selfos-system-theme',{detail:$dark}))",
+            null,
+        )
+    }
 
     private fun applyTheme() {
         val color = shellColor()

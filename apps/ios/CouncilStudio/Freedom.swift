@@ -70,11 +70,11 @@ struct FreedomScreen: View {
         }
         if let free {
           Text("按现在的花法，能撑到 " + Day.shift(today, free))
-            .font(Ink.meta).foregroundStyle(Ink.text2)
+            .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
         }
         if volatile > 0 && extra > 0 {
           Text("另有波动资产 \(Money.format(volatile))，按现价可再撑 \(extra) 天。未计入上面的数字。")
-            .font(Ink.meta).foregroundStyle(Ink.text3)
+            .font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text3)
         }
         if let free, remaining > 0 {
           let covered = min(1, Double(free) / Double(remaining))
@@ -100,6 +100,7 @@ struct FreedomScreen: View {
       Group {
         if let since = cost.since {
           Text("从 \(since) 算起。" + (basis == "current" ? "预计使用类按已用天数平均；固定期限仍按完整期限。" : "长期物品按使用期限平均。"))
+            .monospacedDigit()
         } else {
           Text("还没有日常花销记录，填入第一笔后才会开始计算日均。")
         }
@@ -127,8 +128,10 @@ struct FreedomScreen: View {
         if let yesterday = loaded?.yesterday, let free,
            let previous = FreedomRules.days(assets: stable, average: yesterday.average) {
           let delta = free - previous
-          Text("自由 \(delta >= 0 ? "+" : "")\(delta) 天")
-            .font(Ink.row).foregroundStyle(delta >= 0 ? Ink.live : Ink.text2)
+          let deltaText = delta > 0 ? "+\(delta)" : (delta < 0 ? "−\(-delta)" : "0")
+          Text("自由 \(deltaText) 天")
+            .font(Ink.row).monospacedDigit()
+            .foregroundStyle(delta > 0 ? Ink.live : (delta < 0 ? Ink.text2 : Ink.text3))
         }
       }.id("freedom-today")
       Card(title: "离目标还差") {
@@ -138,17 +141,21 @@ struct FreedomScreen: View {
           ForEach([(10, 3653), (20, 7305)], id: \.0) { span in
             let need = max(0, cost.average * Decimal(span.1) - stable)
             HStack {
-              Text("再有 \(span.0) 年").font(Ink.meta).foregroundStyle(Ink.text2)
-              Spacer()
-              Text(need <= 0 ? "已覆盖" : Money.format(need)).font(Ink.row)
+              Text("再有 \(span.0) 年").font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+              Spacer(minLength: 8)
+              Text(need <= 0 ? "已覆盖" : Money.format(need))
+                .font(Ink.row).monospacedDigit().foregroundStyle(Ink.text)
+                .lineLimit(1).layoutPriority(1)
             }
           }
           if remaining > 0 {
             let need = max(0, cost.average * Decimal(remaining) - stable)
             HStack {
-              Text("到 \(age) 岁").font(Ink.meta).foregroundStyle(Ink.text2)
-              Spacer()
-              Text(need <= 0 ? "已覆盖" : Money.format(need)).font(Ink.row)
+              Text("到 \(age) 岁").font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text2)
+              Spacer(minLength: 8)
+              Text(need <= 0 ? "已覆盖" : Money.format(need))
+                .font(Ink.row).monospacedDigit().foregroundStyle(Ink.text)
+                .lineLimit(1).layoutPriority(1)
             }
           }
         } else {
@@ -157,7 +164,7 @@ struct FreedomScreen: View {
       }.id("freedom-gaps")
       Card(title: "试算 · 如果今天") {
         Picker("变化", selection: $direction) { Text("花掉").tag("spend"); Text("国库增加").tag("income") }.pickerStyle(.segmented)
-        TextField("金额", text: $amount).keyboardType(.decimalPad)
+        TextField("金额", text: $amount).keyboardType(.decimalPad).monospacedDigit()
           .focused($amountFocused)
           .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
           .padding(12)
@@ -188,13 +195,25 @@ struct FreedomScreen: View {
         NavigationStack {
           Form {
             Section("人生方格") {
-              TextField("生日 YYYY-MM-DD", text: $birthday)
+              LabeledContent("生日") {
+                TextField("YYYY-MM-DD", text: $birthday)
+                  .multilineTextAlignment(.trailing).monospacedDigit()
+                  .autocorrectionDisabled().textInputAutocapitalization(.never)
+              }
               Toggle("显示已经过去的年份", isOn: $showPast)
               Toggle("在方格中显示波动资产", isOn: $showVolatile)
-              Stepper("目标年龄 \(age) 岁", value: $age, in: 1...130)
-              TextField("积累起点 YYYY-MM-DD", text: $start)
-              TextField("记账起点（留空自动）", text: $since)
-            }
+              Stepper("目标年龄 \(age) 岁", value: $age, in: 1...130).monospacedDigit()
+              LabeledContent("积累起点") {
+                TextField("YYYY-MM-DD", text: $start)
+                  .multilineTextAlignment(.trailing).monospacedDigit()
+                  .autocorrectionDisabled().textInputAutocapitalization(.never)
+              }
+              LabeledContent("记账起点") {
+                TextField("留空自动", text: $since)
+                  .multilineTextAlignment(.trailing).monospacedDigit()
+                  .autocorrectionDisabled().textInputAutocapitalization(.never)
+              }
+            }.listRowBackground(Ink.raised)
             if studio.isBetaMode {
               Section("跨设备复制计算设置") {
                 Text("仅在自己的设备间传递。含资产编号、归属、计算口径和起算日。应用后替换本机这几项设置。")
@@ -203,7 +222,7 @@ struct FreedomScreen: View {
                   .autocorrectionDisabled().textInputAutocapitalization(.never)
                 Button("应用到本机") { importOptions() }.disabled(transferInput.isEmpty)
                 if !transferStatus.isEmpty { Text(transferStatus) }
-              }
+              }.listRowBackground(Ink.raised)
             }
             Section("资产如何计入（仅本机）") {
               ForEach(items) { item in
@@ -211,8 +230,12 @@ struct FreedomScreen: View {
                   Text("稳定资产").tag("stable"); Text("波动资产").tag("volatile"); Text("不计入").tag("off")
                 }
               }
-            }
-          }.navigationTitle("指南灯设置").toolbar { Button("完成") { settings = false } }
+            }.listRowBackground(Ink.raised)
+          }
+          .scrollContentBackground(.hidden).background(Ink.card)
+          .scrollDismissesKeyboard(.interactively)
+          .navigationTitle("指南灯设置").navigationBarTitleDisplayMode(.inline)
+          .toolbar { Button("完成") { settings = false }.fontWeight(.semibold) }
         }.studioSheet()
       }
   }
@@ -322,10 +345,10 @@ private struct FreedomTrends: View {
     let request = Request(from: BusinessDate.day(from), to: BusinessDate.day(to), projection: projection?.request)
     Card(title: "历史趋势") {
       Picker("趋势范围", selection: $months) {
-        Text("1 个月").tag(1)
-        Text("3 个月").tag(3)
-        Text("6 个月").tag(6)
-        Text("1 年").tag(12)
+        Text("1月").tag(1)
+        Text("3月").tag(3)
+        Text("6月").tag(6)
+        Text("1年").tag(12)
         Text("自定义").tag(0)
       }.pickerStyle(.segmented)
       if months == 0 {
@@ -392,12 +415,12 @@ private struct FreedomTrends: View {
     let highlighted = active.map { (day: points[$0].day, value: values[$0]) } ??
       samples.last.map { (day: $0.date, value: Optional($0.value)) }
     return VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(title).font(Ink.title)
-        Spacer()
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(Ink.title).foregroundStyle(Ink.text)
         if let highlighted {
           Text(BusinessDate.day(highlighted.day) + " · " + (highlighted.value.map(format) ?? "无记录"))
             .font(Ink.meta).foregroundStyle(Ink.text2).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.8)
         }
       }
       if let first = points.first, let last = points.last, !samples.isEmpty {
@@ -415,7 +438,8 @@ private struct FreedomTrends: View {
         }
         .chartXScale(domain: first.day...(last.day == first.day ? last.day.addingTimeInterval(86_400) : last.day))
         .chartYScale(domain: .automatic(includesZero: false))
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits)) } }
+        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits)).foregroundStyle(Ink.text3) } }
+        .chartYAxis { AxisMarks(position: .trailing) { AxisGridLine().foregroundStyle(Ink.line); AxisValueLabel().foregroundStyle(Ink.text3) } }
         .chartXSelection(value: $selected)
         .frame(height: 132)
       } else {

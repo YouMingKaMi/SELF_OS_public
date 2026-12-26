@@ -428,8 +428,8 @@ export function MobileFreedom() {
 
       {/* 1. Freedom Hero InkCard AT THE VERY TOP */}
       <InkCard>
-        <div className="mf-card-head">
-          <span className="mf-card-title">已买下的自由</span>
+        <div className="mfr-card-head">
+          <span className="mfr-card-title">已买下的自由</span>
           {free.days !== null && free.days >= 365 && (
             <span className="mf-card-meta">约 {spanText(free.days)}</span>
           )}
@@ -542,8 +542,8 @@ export function MobileFreedom() {
 
       {/* 3. Life Grid (人生方格) */}
       <InkCard>
-        <div className="mf-card-head">
-          <span className="mf-card-title">人生方格</span>
+        <div className="mfr-card-head">
+          <span className="mfr-card-title">人生方格</span>
           <span className="mf-card-meta">一行一岁 · 一格一天</span>
         </div>
 
@@ -588,7 +588,7 @@ export function MobileFreedom() {
               )}
             </div>
             <p className="mf-hero-muted">
-              白线是今天。上下滑动看年龄。
+              竖线是今天。上下滑动看年龄。
               {eventPreview?.days != null ? "（绿色增加，红色减少）" : ""}
             </p>
           </>
@@ -605,8 +605,8 @@ export function MobileFreedom() {
 
       {/* 4. Today & Target Gaps */}
       <InkCard>
-        <div className="mf-card-head">
-          <span className="mf-card-title">今天</span>
+        <div className="mfr-card-head">
+          <span className="mfr-card-title">今天</span>
           {cost.days > 1 && (
             <span className="mf-card-meta">
               {cost.today <= yesterdayAverage ? "低于" : "高于"}此前日均{" "}
@@ -630,8 +630,8 @@ export function MobileFreedom() {
 
         <InkHairline />
 
-        <div className="mf-card-head">
-          <span className="mf-card-title">离目标还差</span>
+        <div className="mfr-card-head">
+          <span className="mfr-card-title">离目标还差</span>
         </div>
         {!complete ? (
           <p className="mf-hero-muted">补齐稳定资产估值后，可计算目标缺口。</p>
@@ -664,8 +664,8 @@ export function MobileFreedom() {
 
       {/* 5. 假设推演 (What-If) */}
       <InkCard>
-        <div className="mf-card-head">
-          <span className="mf-card-title">假设推演</span>
+        <div className="mfr-card-head">
+          <span className="mfr-card-title">假设推演</span>
           <span className="mf-card-meta">仅试算，不记账</span>
         </div>
 
@@ -736,17 +736,14 @@ export function MobileFreedom() {
             <div className="mf-slider-block">
               <div className="mf-slider-head">
                 <span>每月净储蓄（元）</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <ClearableNumberInput
                   className="mf-slider-num"
                   min={0}
                   max={500000}
                   step={500}
+                  fallback={0}
                   value={monthlySaveYuan}
-                  onChange={(e) =>
-                    setMonthlySaveYuan(Math.max(0, Number(e.target.value) || 0))
-                  }
+                  onCommit={setMonthlySaveYuan}
                 />
               </div>
               <input
@@ -763,19 +760,14 @@ export function MobileFreedom() {
             <div className="mf-slider-block">
               <div className="mf-slider-head">
                 <span>假设日均花销（元）</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <ClearableNumberInput
                   className="mf-slider-num"
                   min={1}
                   max={10000}
                   step={10}
+                  fallback={1}
                   value={simDailyYuan}
-                  onChange={(e) =>
-                    setSimDailyYuanOverride(
-                      Math.max(1, Number(e.target.value) || 1),
-                    )
-                  }
+                  onCommit={setSimDailyYuanOverride}
                 />
               </div>
               <input
@@ -835,8 +827,8 @@ export function MobileFreedom() {
 
       {/* 6. 历史趋势 (Trend) */}
       <InkCard>
-        <div className="mf-card-head">
-          <span className="mf-card-title">历史趋势</span>
+        <div className="mfr-card-head">
+          <span className="mfr-card-title">历史趋势</span>
         </div>
 
         <InkChipBar
@@ -998,22 +990,13 @@ export function MobileFreedom() {
               >
                 −
               </button>
-              <input
-                type="number"
-                inputMode="numeric"
+              <ClearableNumberInput
                 className="mf-age-input"
                 min={1}
                 max={130}
+                fallback={80}
                 value={settings.age}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    age: Math.max(
-                      1,
-                      Math.min(130, Number(e.target.value) || 80),
-                    ),
-                  })
-                }
+                onCommit={(age) => setSettings({ ...settings, age })}
               />
               <span className="mf-age-unit">岁</span>
               <button
@@ -1204,11 +1187,13 @@ function MobileLifeGrid({
       : "rgba(255, 255, 255, 0.42)";
     const todayColor = isLight ? "#181818" : "#ffffff";
 
-    const goldColor = "#f0b94a";
-    const blueColor = "#5b92f0";
-    const volatileColor = "rgba(167, 139, 218, 0.68)";
-    const gainedColor = "#4ddb87";
-    const lostColor = "#ff6e6e";
+    const goldColor = isLight ? "#c98a18" : "#f0b94a";
+    const blueColor = isLight ? "#2f6bd8" : "#5b92f0";
+    const volatileColor = isLight
+      ? "rgba(123, 92, 196, 0.82)"
+      : "rgba(167, 139, 218, 0.68)";
+    const gainedColor = isLight ? "#2d8a4e" : "#4ddb87";
+    const lostColor = isLight ? "#d64545" : "#ff6e6e";
 
     ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textBaseline = "middle";
@@ -1274,5 +1259,71 @@ function MobileLifeGrid({
         />
       </div>
     </div>
+  );
+}
+
+function ClearableNumberInput({
+  value,
+  min,
+  max,
+  step,
+  fallback,
+  className,
+  onCommit,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  fallback: number;
+  className: string;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState<{ text: string; base: number } | null>(null);
+  const activeDraft = draft && draft.base === value ? draft.text : null;
+
+  useEffect(() => {
+    if (draft !== null && draft.base !== value) {
+      setDraft(null);
+    }
+  }, [draft, value]);
+
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      className={className}
+      min={min}
+      max={max}
+      step={step}
+      value={activeDraft ?? String(value)}
+      onFocus={() => setDraft({ text: String(value), base: value })}
+      onChange={(e) => {
+        const raw = e.target.value;
+        if (raw.trim() === "") {
+          setDraft({ text: raw, base: value });
+          return;
+        }
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          const clamped = Math.max(min, Math.min(max, parsed));
+          setDraft({ text: raw, base: clamped });
+          onCommit(clamped);
+        } else {
+          setDraft({ text: raw, base: value });
+        }
+      }}
+      onBlur={() => {
+        const raw = activeDraft;
+        setDraft(null);
+        if (raw === null) return;
+        const parsed = Number(raw.trim());
+        onCommit(
+          raw.trim() !== "" && Number.isFinite(parsed)
+            ? Math.max(min, Math.min(max, parsed))
+            : fallback,
+        );
+      }}
+    />
   );
 }

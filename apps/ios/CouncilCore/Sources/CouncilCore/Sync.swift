@@ -137,8 +137,15 @@ public actor SyncCoordinator {
         if let row = receipt.current, row.id != op.entityId || row.type != op.entityType {
           throw SyncError.invalidResponse
         }
-        try await store.conflict(op, current: receipt.current)
-        blocked.insert(op.entityId)
+        if let row = receipt.current, row.type == "session",
+           !row.deleted, row.text("timerMode") == "pomodoro", row.text("status") == "finished" {
+          // A stale local timer write cannot supersede a completed Pomodoro on
+          // another device. Adopt the authoritative server copy and converge.
+          try await store.accept(op, record: row)
+        } else {
+          try await store.conflict(op, current: receipt.current)
+          blocked.insert(op.entityId)
+        }
       } else {
         throw SyncError.invalidResponse
       }

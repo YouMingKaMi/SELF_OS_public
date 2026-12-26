@@ -38,16 +38,25 @@ struct ReadingListScreen: View {
 
     List {
       Section {
-        HStack {
+        HStack(spacing: 8) {
           ChipBar(options: [("all", "全部"), ("unread", "未初读"), ("read", "已初读")], selection: $status)
+            .clipped()
           if !tags.isEmpty {
             Menu {
               Button("全部标签") { tag = "" }
               ForEach(tags, id: \.self) { value in Button(value) { tag = value } }
             } label: {
               Label(tag.isEmpty ? "标签" : tag, systemImage: "line.3.horizontal.decrease")
-                .font(Ink.meta).lineLimit(1)
+                .font(Ink.meta)
+                .lineLimit(1)
+                .foregroundStyle(tag.isEmpty ? Ink.text2 : Ink.text)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
+                .frame(maxWidth: 112)
+                .background(Ink.raised, in: Capsule())
+                .overlay(Capsule().stroke(Ink.line))
             }
+            .fixedSize(horizontal: true, vertical: false)
           }
         }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
       }
@@ -108,10 +117,16 @@ struct ReadingListScreen: View {
           NavigationLink {
             PracticeScreen(requestedEventId: event.id)
           } label: {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text(eventPath(event)).lineLimit(2)
+              Spacer(minLength: 6)
               EventTimeLabel(sessions: studio.all("session").filter { $0.text("eventId") == event.id })
-            }.font(Ink.meta).foregroundStyle(Ink.text2)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+            }
+            .font(Ink.meta).foregroundStyle(Ink.text2)
+            .padding(.vertical, 4)
           }.buttonStyle(.borderless)
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
@@ -157,11 +172,17 @@ private struct ReadingRowContent: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       if !note.isEmpty && note != title {
+        let likelyLong = note.count > 44 || note.contains("\n")
         Button { withAnimation(.snappy) { expanded.toggle() } } label: {
           VStack(alignment: .leading, spacing: 4) {
             headline
             Text(note).font(Ink.meta).foregroundStyle(Ink.text2)
-              .lineLimit(expanded ? nil : 1)
+              .lineLimit(expanded ? nil : 2)
+            if likelyLong {
+              Text(expanded ? "收起" : "展开全文")
+                .font(Ink.micro)
+                .foregroundStyle(Ink.text3)
+            }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
@@ -172,9 +193,12 @@ private struct ReadingRowContent: View {
         headline
       }
       if let link {
-        Link(destination: link) { Label("打开原文", systemImage: "arrow.up.right").font(Ink.meta) }
-          .buttonStyle(.borderless).foregroundStyle(Ink.text2)
-          .padding(.vertical, 4)
+        Link(destination: link) {
+          Label("打开原文", systemImage: "arrow.up.right")
+            .font(Ink.meta)
+            .frame(minHeight: 36, alignment: .leading)
+        }
+        .buttonStyle(.borderless).foregroundStyle(Ink.text2)
       }
     }
   }
@@ -215,7 +239,7 @@ private struct ReadingEditorSheet: View {
     NavigationStack {
       Form {
         Section {
-          TextField("标题或网址", text: $title)
+          TextField("标题或网址", text: $title, axis: .vertical).lineLimit(1...3)
           TextField("来源（如微信、X）", text: $source)
           TextField("标签（如 AI、计算机）", text: $tags)
           TextField("说明（网址或备注）", text: $note, axis: .vertical).lineLimit(3...8)
@@ -226,6 +250,7 @@ private struct ReadingEditorSheet: View {
         }
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle(record == nil ? "添加收藏" : "编辑收藏")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

@@ -24,12 +24,18 @@ enum FieldWords {
     "showMealTypes": "显示早餐、午餐和晚餐", "walletId": "账户", "quantity": "数量", "at": "时间", "minimum": "最小值", "maximum": "最大值",
     "calendar": "历法", "date": "日期", "repeat": "重复", "interval": "间隔", "intervalUnit": "间隔单位",
     "remindDays": "提前提醒（天）", "active": "启用", "checklistId": "清单", "source": "来源",
-    "defaultChildId": "默认细分", "features": "功能", "symbol": "代码",
+    "defaultChildId": "默认细分", "features": "功能", "symbol": "代码", "category": "类型", "goal": "目标",
     "manualPrice": "备用价格（人民币，行情不可用时）", "quoteId": "行情来源", "assetId": "标的",
   ]
   static func label(_ key: String) -> String { labels[key] ?? key }
-  static let hidden: Set<String> = ["syncEarnFrom", "syncGapAt", "transferPeerId", "syncObservedAt", "syncName", "syncAccount", "syncIdentity", "syncCollector", "syncPaused", "syncScope", "syncUnverified", "order", "segments", "runningSince", "elapsedSeconds", "startedAt", "endedAt"]
+  static let hidden: Set<String> = [
+    "syncEarnFrom", "syncGapAt", "transferPeerId", "syncObservedAt", "syncName", "syncAccount",
+    "syncIdentity", "syncCollector", "syncPaused", "syncScope", "syncUnverified",
+    "syncGrant", "syncSuffix", "syncMinutes", "syncAttemptAt", "syncSuccessAt", "syncHealth",
+    "order", "segments", "runningSince", "elapsedSeconds", "startedAt", "endedAt",
+  ]
   static let long: Set<String> = ["body", "note", "reason"]
+  static let wrapText: Set<String> = ["title", "goal"]
 }
 
 struct EntityFormSheet: View {
@@ -54,8 +60,10 @@ struct EntityFormSheet: View {
   var body: some View {
     NavigationStack {
       Form {
+        let fields = shown
+        let multipleTextFields = fields.filter { $0.kind == .string || $0.kind == .month }.count > 1
         Section {
-          ForEach(shown, id: \.name) { field in control(field) }
+          ForEach(fields, id: \.name) { field in control(field, multipleTextFields: multipleTextFields) }
         }.listRowBackground(Ink.raised)
         if let record = form.record {
           Section {
@@ -72,6 +80,7 @@ struct EntityFormSheet: View {
         }
       }
       .scrollContentBackground(.hidden).background(Ink.card)
+      .scrollDismissesKeyboard(.interactively)
       .environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle((form.record == nil ? "新" : "编辑") + typeName).navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -115,17 +124,30 @@ struct EntityFormSheet: View {
       }
     }
   }
-  @ViewBuilder func control(_ field: FieldSpec) -> some View {
+  @ViewBuilder func control(_ field: FieldSpec, multipleTextFields: Bool) -> some View {
     let label = FieldWords.label(field.name)
     switch field.kind {
     case .string, .month:
-      TextField(label, text: text(field.name), axis: FieldWords.long.contains(field.name) ? .vertical : .horizontal)
-        .lineLimit(FieldWords.long.contains(field.name) ? 3...8 : 1...1)
+      let isLong = FieldWords.long.contains(field.name)
+      let wraps = isLong || FieldWords.wrapText.contains(field.name)
+      if !isLong && multipleTextFields {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(label).font(Ink.micro).foregroundStyle(Ink.text3)
+          TextField(label, text: text(field.name), axis: wraps ? .vertical : .horizontal)
+            .lineLimit(wraps ? 1...3 : 1...1)
+        }
+      } else {
+        TextField(label, text: text(field.name), axis: wraps ? .vertical : .horizontal)
+          .lineLimit(isLong ? 3...8 : (wraps ? 1...3 : 1...1))
+      }
     case .money, .decimal, .integer, .number:
       HStack {
         Text(label).foregroundStyle(Ink.text2)
         TextField(field.required ? "必填" : "可留空", text: text(field.name))
-          .keyboardType(field.kind == .integer ? .numberPad : .decimalPad).multilineTextAlignment(.trailing)
+          .keyboardType(field.kind == .integer ? .numberPad : .decimalPad)
+          .multilineTextAlignment(.trailing)
+          .monospacedDigit()
+          .frame(minWidth: 96)
       }
     case .strings:
       TextField(label, text: text(field.name), axis: .vertical).lineLimit(2...8)
@@ -161,7 +183,8 @@ struct EntityFormSheet: View {
               data[field.name] = nil
             } label: {
               Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.text3)
-            }.buttonStyle(.plain)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.borderless).accessibilityLabel("清除\(label)")
           }
         }
       } else {

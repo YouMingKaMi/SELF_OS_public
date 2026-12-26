@@ -4,7 +4,7 @@
  * Strictly 360px safe: ZERO horizontal overflow, single-column settings sheet.
  */
 
-.mf-card-head {
+.mfr-card-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -12,7 +12,7 @@
   min-width: 0;
 }
 
-.mf-card-title {
+.mfr-card-title {
   font-size: 14px;
   font-weight: 600;
   color: var(--text-2);
@@ -76,9 +76,6 @@
 .mf-grid-scroll {
   width: 100%;
   max-width: 100%;
-  max-height: 300px;
-  overflow-y: auto;
-  overflow-x: hidden;
   border-radius: 10px;
 }
 
@@ -113,13 +110,22 @@
 .mf-dot.gold {
   background: #f0b94a;
 }
+:root[data-theme="light"] .mf-dot.gold {
+  background: #c98a18;
+}
 
 .mf-dot.blue {
   background: #5b92f0;
 }
+:root[data-theme="light"] .mf-dot.blue {
+  background: #2f6bd8;
+}
 
 .mf-dot.volatile {
   background: #a78bda;
+}
+:root[data-theme="light"] .mf-dot.volatile {
+  background: #7b5cc4;
 }
 
 .mf-dot.none {
