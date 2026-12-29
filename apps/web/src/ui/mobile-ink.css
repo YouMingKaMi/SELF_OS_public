@@ -80,6 +80,8 @@
     background: var(--bg);
     font-size: var(--fs);
     line-height: 1.48;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   /* Toast & Pairing screen on OLED black */

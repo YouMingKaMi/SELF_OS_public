@@ -1269,6 +1269,7 @@ function FocusDetailSubPage({
 
         {/* 1. Top Action Card */}
         <InkCard>
+          <h2 className="mf-detail-title">{focus.data.title}</h2>
           <div className="mf-pill-strip">
             <span className="mf-tag">
               {isShort ? "短期战役" : "长期主线"}

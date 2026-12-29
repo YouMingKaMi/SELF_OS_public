@@ -13,8 +13,8 @@ enum Ink {
   static let pressed = Color(white: 0.16)
   static let line = Color.white.opacity(0.075)
   static let text = Color.white.opacity(0.94)
-  static let text2 = Color.white.opacity(0.56)
-  static let text3 = Color.white.opacity(0.34)
+  static let text2 = Color.white.opacity(0.60)
+  static let text3 = Color.white.opacity(0.46)
   static let live = Color(red: 0.30, green: 0.86, blue: 0.53)
   static let amber = Color(red: 0.97, green: 0.73, blue: 0.30)
   static let danger = Color(red: 1, green: 0.43, blue: 0.43)
@@ -59,6 +59,7 @@ struct Card<Content: View>: View {
           if let meta {
             Text(meta).font(Ink.meta).foregroundStyle(Ink.text3).monospacedDigit()
               .lineLimit(1).minimumScaleFactor(0.8).multilineTextAlignment(.trailing)
+              .layoutPriority(1)
           }
           if chevron {
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
@@ -88,7 +89,7 @@ struct SectionLabel: View {
           Button(trailing, action: action).font(Ink.meta).foregroundStyle(Ink.text2)
             .padding(.vertical, 6).padding(.leading, 8).contentShape(Rectangle())
         } else {
-          Text(trailing).font(Ink.meta).foregroundStyle(Ink.text3)
+          Text(trailing).font(Ink.meta).foregroundStyle(Ink.text3).monospacedDigit().lineLimit(1)
         }
       }
     }.padding(.horizontal, 6).padding(.top, 8)
@@ -136,6 +137,7 @@ struct Figure: View {
   var unit: String? = nil
   var caption: String? = nil
   var font: Font = Ink.figure
+  var captionLineLimit: Int? = nil
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -143,10 +145,13 @@ struct Figure: View {
           .contentTransition(.numericText())
         if let unit {
           Text(unit).font(Ink.meta).foregroundStyle(Ink.text2)
-            .lineLimit(1).minimumScaleFactor(0.75)
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
         }
       }.foregroundStyle(Ink.text)
-      if let caption { Text(caption).font(Ink.meta).foregroundStyle(Ink.text3) }
+      if let caption {
+        Text(caption).font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text3)
+          .lineLimit(captionLineLimit).minimumScaleFactor(captionLineLimit == 1 ? 0.8 : 1)
+      }
     }
   }
 }
@@ -155,12 +160,17 @@ struct Figure: View {
 struct StatRow: View {
   let items: [(String, String)]
   var body: some View {
-    HStack(alignment: .top, spacing: 10) {
+    let dense = items.count >= 4
+    HStack(alignment: .top, spacing: dense ? 6 : 10) {
       ForEach(Array(items.enumerated()), id: \.offset) { _, item in
         VStack(alignment: .leading, spacing: 3) {
-          Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.8)
-          Text(item.1).font(.system(size: 17, weight: .semibold, design: .rounded))
-            .monospacedDigit().foregroundStyle(Ink.text).lineLimit(1).minimumScaleFactor(0.6)
+          Text(item.0)
+            .font(dense ? .system(size: 10.5, weight: .medium) : Ink.micro)
+            .foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.8)
+          Text(item.1)
+            .font(.system(size: dense ? 14 : 17, weight: .semibold, design: .rounded))
+            .monospacedDigit().foregroundStyle(Ink.text)
+            .lineLimit(1).minimumScaleFactor(dense ? 0.72 : 0.65)
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
     }
@@ -213,6 +223,7 @@ struct PillStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(size: compact ? 13 : 15, weight: .semibold))
+      .lineLimit(1).minimumScaleFactor(0.85)
       .foregroundStyle(prominent ? Color.black : Ink.text)
       .padding(.horizontal, compact ? 13 : 16).frame(minHeight: compact ? 36 : 44)
       .background(prominent ? Ink.text : Ink.raised, in: Capsule())

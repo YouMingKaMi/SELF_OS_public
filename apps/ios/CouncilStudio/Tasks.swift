@@ -581,7 +581,7 @@ struct TasksScreen: View {
       listName.flatMap { $0.isEmpty ? nil : $0 },
       focusTitle.flatMap { $0.isEmpty ? nil : "◎ \($0)" },
     ].compactMap { $0 }
-    return HStack(spacing: 0) {
+    return HStack(alignment: fixedHeight ? .center : .top, spacing: 0) {
       Button {
         toggle(task)
       } label: {
@@ -667,7 +667,7 @@ struct TasksScreen: View {
   ) -> Text? {
     var parts: [Text] = []
     if late > 0 {
-      parts.append(Text("晚了 \(late) 天").foregroundStyle(Ink.danger).fontWeight(.medium))
+      parts.append(Text("晚了\u{00A0}\(late)\u{00A0}天").foregroundStyle(Ink.danger).fontWeight(.medium))
     }
     if let scheduleText, !scheduleText.isEmpty {
       parts.append(Text(scheduleText).foregroundStyle(Ink.text3))
@@ -679,13 +679,13 @@ struct TasksScreen: View {
       parts.append(Text(listName).foregroundStyle(Ink.text3))
     }
     if let focusTitle, !focusTitle.isEmpty {
-      parts.append(Text("◎ \(focusTitle)").foregroundStyle(Ink.text3))
+      parts.append(Text("◎\u{00A0}\(focusTitle)").foregroundStyle(Ink.text3))
     }
     if blockersCount > 0 {
-      parts.append(Text("↳ 等 \(blockersCount) 项").foregroundStyle(Ink.text3))
+      parts.append(Text("↳\u{00A0}等\u{00A0}\(blockersCount)\u{00A0}项").foregroundStyle(Ink.text3))
     }
     if unlocks > 0 {
-      parts.append(Text("↪ 解锁 \(unlocks) 项").foregroundStyle(Ink.live))
+      parts.append(Text("↪\u{00A0}解锁\u{00A0}\(unlocks)\u{00A0}项").foregroundStyle(Ink.live))
     }
     guard var result = parts.first else { return nil }
     for part in parts.dropFirst() {
@@ -1014,8 +1014,8 @@ private struct TaskMap: View {
   let canSelect: (Record) -> Bool
   let select: (Record) -> Void
   @State private var zoom: CGFloat = 1
-  private let nodeSize = CGSize(width: 164, height: 68)
-  private let step = CGSize(width: 182, height: 108)
+  private let nodeSize = CGSize(width: 170, height: 74)
+  private let step = CGSize(width: 188, height: 114)
 
   var body: some View {
     let levels = TaskDependencyLayout.layers(tasks)
@@ -1115,6 +1115,7 @@ private struct TaskMap: View {
     return Button { select(item) } label: {
       VStack(alignment: .leading, spacing: 3) {
         Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
+          .multilineTextAlignment(.leading)
           .strikethrough(done).foregroundStyle(done ? Ink.text3 : Ink.text)
         HStack(spacing: 5) {
           if waiting > 0 { Text("↳ 等 \(waiting) 项").fixedSize() }

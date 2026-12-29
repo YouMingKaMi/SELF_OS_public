@@ -91,7 +91,7 @@
   min-width: 0;
 }
 .mk-figure-num {
-  font-size: 36px;
+  font-size: clamp(24px, 8.2vw, 36px);
   font-weight: 600;
   line-height: 1.08;
   letter-spacing: -0.03em;
@@ -102,10 +102,10 @@
   text-overflow: ellipsis;
 }
 .mk-figure-num.md {
-  font-size: 28px;
+  font-size: clamp(21px, 6.6vw, 28px);
 }
 .mk-figure-num.sm {
-  font-size: 22px;
+  font-size: clamp(18px, 5.4vw, 22px);
 }
 .mk-figure-cap {
   font-size: 13px;
@@ -118,6 +118,9 @@
   grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
   gap: 10px;
   width: 100%;
+}
+.mk-stat-row[style*="--cols: 4"] {
+  gap: 6px;
 }
 .mk-stat-cell {
   display: flex;
@@ -132,14 +135,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.mk-stat-row[style*="--cols: 4"] .mk-stat-cell small {
+  font-size: 10.5px;
+  letter-spacing: -0.02em;
+}
 .mk-stat-cell strong {
-  font-size: 15.5px;
+  font-size: clamp(13px, 3.9vw, 15.5px);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.mk-stat-row[style*="--cols: 4"] .mk-stat-cell strong {
+  font-size: clamp(11.5px, 3.3vw, 13.5px);
+  letter-spacing: -0.025em;
 }
 .mk-stat-cell strong.warn {
   color: var(--warn);
@@ -315,6 +326,7 @@
   justify-content: center;
   gap: 6px;
   height: 36px;
+  max-width: 100%;
   padding: 0 15px;
   border: 0;
   border-radius: 999px;
@@ -323,6 +335,9 @@
   font-size: 13.5px;
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
 }
 .mk-pill.sm {
   height: 30px;
@@ -582,11 +597,15 @@
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .mk-row-sub {
   font-size: 12.5px;
   color: var(--text-3);
   line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .mk-row-sub.warn {
   color: var(--warn);
@@ -895,6 +914,8 @@ button.mk-sheet-nav-btn.primary:hover:not(:disabled) {
   text-align-last: right;
   padding-right: 18px;
   background-position: right 6px center, right 2px center;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mk-form-textarea {
   width: 100%;

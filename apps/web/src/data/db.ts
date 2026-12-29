@@ -11,6 +11,8 @@ import { applyPatch, legacyPut } from "../../../../packages/contracts/edit.ts";
 export type Pending = Command & {
   sequence: number;
   batchId?: string;
+  /** Device-only dependency on an earlier close or a locally removed child. */
+  sprintWaitFor?: string[];
   state: "queued" | "sending" | "conflict" | "error";
   /** Server copy returned with a conflict. */
   server?: AnyEntity | null;

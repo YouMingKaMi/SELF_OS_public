@@ -461,7 +461,7 @@ struct MobileAchievementCard: View {
                 .padding(.vertical, 2)
                 .background(Ink.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: 92)
             }
           }
 
@@ -482,8 +482,8 @@ struct MobileAchievementCard: View {
             if (target > 1 || prog.autoSynced) && !done {
               HStack(spacing: 10) {
                 Meter(value: ratio, tint: Ink.text2, height: 5)
-                Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
-                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target))\u{00A0}\(record.text("unit", "次"))")
+                  .font(.system(size: 11, weight: .medium)).monospacedDigit()
                   .foregroundStyle(Ink.text3)
                   .lineLimit(1)
                   .fixedSize(horizontal: true, vertical: false)
@@ -491,14 +491,14 @@ struct MobileAchievementCard: View {
             } else {
               HStack(spacing: 6) {
                 Text(done ? (completedAt.isEmpty ? "已达成" : "\(completedAt) 达成") : "未完成")
-                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                  .font(.system(size: 11, weight: .medium)).monospacedDigit()
                   .foregroundStyle(done ? Ink.text2 : Ink.text3)
                   .lineLimit(1)
                   .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 4)
                 if target > 1 {
-                  Text("\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
-                    .font(.system(size: 11, design: .monospaced))
+                  Text("\(AchievementFormat.number(target))\u{00A0}\(record.text("unit", "次"))")
+                    .font(.system(size: 11)).monospacedDigit()
                     .foregroundStyle(Ink.text3)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -519,15 +519,14 @@ struct MobileAchievementCard: View {
 
       if ready {
         HStack(spacing: 8) {
-          Text("\(AchievementFormat.number(current))/\(AchievementFormat.number(target)) \(record.text("unit", "次"))")
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
+          Text("已达标 · \(AchievementFormat.number(current))/\(AchievementFormat.number(target))\u{00A0}\(record.text("unit", "次"))")
+            .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
             .foregroundStyle(Ink.amber)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+            .lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
-          Button("已达标 · 点击达成") {
+          Button("点击达成") {
             Task {
               await studio.update(record, [
                 "completed": .bool(true),
@@ -536,7 +535,7 @@ struct MobileAchievementCard: View {
               ])
             }
           }
-          .font(.system(size: 11.5, weight: .bold))
+          .font(.system(size: 12, weight: .bold))
           .foregroundStyle(.black)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
@@ -547,7 +546,6 @@ struct MobileAchievementCard: View {
           .buttonStyle(.plain)
           .sensoryFeedback(.success, trigger: done)
         }
-        .padding(.leading, 59)
       }
     }
     .padding(.horizontal, 14)
@@ -1140,6 +1138,7 @@ struct AchievementCategoriesSheet: View {
               newName = ""
             }
             .buttonStyle(PillStyle(prominent: true, compact: true))
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
         }.listRowBackground(Ink.raised)
@@ -1163,6 +1162,7 @@ struct AchievementCategoriesSheet: View {
                     renamingTarget = nil
                   }
                   .buttonStyle(PillStyle(prominent: true, compact: true))
+                  .fixedSize(horizontal: true, vertical: false)
                   Button("取消") {
                     renamingTarget = nil
                   }

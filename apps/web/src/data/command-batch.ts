@@ -1,3 +1,5 @@
+import { localDay, validateSprintChanges } from "../../../../modules/sprint/index.ts";
+import { checkSprintQueue, invalidateSprintReviews, isSprintClose, reviewAgain, sprintRows, waitingForSprint } from "./sprint-validation.ts";
 import type { IDBPObjectStore, IDBPTransaction } from "idb";
 import {
   maxBatchCommands, type BatchReceipt, type CommandBatch,
@@ -32,7 +34,21 @@ export function validateEntryTime(type: EntityType, data?: Data) {
     throw new Error("流水时间不能晚于现在。");
 }
 
-async function append(tx: WriteTransaction, writes: LocalWrite[], grouped = true) {
+// A new daily entry uses a deterministic ID. A second tab can create the
+// same day after the editor checked for an existing value. Check again in
+// the write transaction. Explicit versioned writes and tombstone reuse are OK.
+function checkEntryInsert(write: LocalWrite, current?: AnyEntity) {
+  if (
+    write.type === "sprintEntry" &&
+    write.action === "put" &&
+    write.baseVersion === undefined &&
+    current &&
+    !current.deleted
+  )
+    throw Error("DUPLICATE_SPRINT_ENTRY");
+}
+
+async function append(tx: WriteTransaction, writes: LocalWrite[], grouped = true, restore = false) {
   const pending = tx.objectStore("pending");
   const confirmed = tx.objectStore("confirmed");
   const meta = tx.objectStore("meta");
@@ -40,16 +56,25 @@ async function append(tx: WriteTransaction, writes: LocalWrite[], grouped = true
   const batchId = crypto.randomUUID();
   const occurredAt = new Date().toISOString();
   const commands: Pending[] = [];
+  const check = writes.some((w) => w.type.startsWith("sprint"));
+  const previous = check ? (await pending.getAll()).sort(inOrder) : [];
+  const before = check ? await sprintRows(confirmed, previous) : null;
   for (const write of writes) {
     validateEntryTime(write.type, write.data);
     const earlier = (await pending.index("entityId").getAll(write.id)).sort(inOrder);
     if (earlier.some(stuck)) throw new Error("请先处理相关记录的同步异常");
     const current = project(await confirmed.get(write.id), earlier);
+    checkEntryInsert(write, current);
     const baseVersion = current?.version ?? 0;
     if (write.baseVersion !== undefined && write.baseVersion !== baseVersion)
       throw new Error("这条记录已更新，请重新打开后编辑");
-    if (write.action === "patch" && (!current || current.deleted || current.type !== write.type ||
-        (write.editBase && hasFieldConflict(write.editBase, current.data, write.data ?? {}))))
+    if (
+      write.action === "patch" &&
+      (!current ||
+        current.deleted ||
+        current.type !== write.type ||
+        (write.editBase && hasFieldConflict(write.editBase, current.data, write.data ?? {})))
+    )
       throw new Error("这条记录已经变更，请重新打开后编辑");
     commands.push({
       operationId: commands.length ? crypto.randomUUID() : batchId,
@@ -66,6 +91,10 @@ async function append(tx: WriteTransaction, writes: LocalWrite[], grouped = true
     // Make preceding commands visible to later patches of this same record.
     await pending.put(commands[commands.length - 1]);
   }
+  if (before) {
+    checkSprintQueue(before, previous, commands, restore);
+    for (const op of commands) if (op.sprintWaitFor) await pending.put(op);
+  }
   await meta.put(String(sequence), "sequence");
   return commands;
 }
@@ -77,38 +106,56 @@ export async function commitLocalWrites(writes: LocalWrite[]): Promise<void> {
   const updated: AnyEntity[] = [];
   const updatedAt = new Date().toISOString();
   try {
+    const before = writes.some((w) => w.type.startsWith("sprint")) ? await sprintRows(tx.store) : null;
     for (const write of writes) {
       validateEntryTime(write.type, write.data);
       if (write.action === "delete" && guardedParents.has(write.type))
         assertRemovable(await tx.store.getAll(), write.type, write.id);
       const current = await tx.store.get(write.id);
+      checkEntryInsert(write, current);
       const version = current?.version ?? 0;
       if (write.baseVersion !== undefined && write.baseVersion !== version)
         throw new Error("这条记录已更新，请重新打开后编辑");
-      if (write.action === "patch" && (!current || current.deleted || current.type !== write.type ||
-          (write.editBase && hasFieldConflict(write.editBase, current.data, write.data ?? {})))) {
+      if (
+        write.action === "patch" &&
+        (!current ||
+          current.deleted ||
+          current.type !== write.type ||
+          (write.editBase && hasFieldConflict(write.editBase, current.data, write.data ?? {})))
+      ) {
         if (writes.length > 1) throw new Error("这条记录已经变更，请重新打开后编辑");
-        throw new Error(!current || current.deleted
-          ? "这条记录已被移除，草稿仍保留。"
-          : "另一台设备已修改相同字段，草稿仍保留。请先对照当前版本。");
+        throw new Error(
+          !current || current.deleted
+            ? "这条记录已被移除，草稿仍保留。"
+            : "另一台设备已修改相同字段，草稿仍保留。请先对照当前版本。",
+        );
       }
-      if (current && current.type !== write.type)
-        throw new Error("这条记录的类型与原记录不一致");
-      const data = write.action === "patch"
-        ? applyPatch(current?.data ?? {}, write.data ?? {})
-        : write.action === "put" && write.data
-          ? legacyPut(write.type, current?.data, write.data)
-          : current?.data ?? {};
+      if (current && current.type !== write.type) throw new Error("这条记录的类型与原记录不一致");
+      const data =
+        write.action === "patch"
+          ? applyPatch(current?.data ?? {}, write.data ?? {})
+          : write.action === "put" && write.data
+            ? legacyPut(write.type, current?.data, write.data)
+            : (current?.data ?? {});
       const next = {
-        id: write.id, type: write.type, version: version + 1,
-        data, deleted: write.action === "delete", updatedAt,
+        id: write.id,
+        type: write.type,
+        version: version + 1,
+        data,
+        deleted: write.action === "delete",
+        updatedAt,
       };
       await tx.store.put(next);
       updated.push(next);
     }
+    if (before) validateSprintChanges([...before.values()], updated, localDay(updatedAt));
     await tx.done;
   } catch (error) {
-    try { tx.abort(); } catch { /* IndexedDB may have aborted the transaction itself. */ }
+    try {
+      tx.abort();
+    } catch {
+      /* IndexedDB may have aborted the transaction itself. */
+    }
     await tx.done.catch(() => {});
     throw error;
   }
@@ -116,8 +163,11 @@ export async function commitLocalWrites(writes: LocalWrite[]): Promise<void> {
 }
 
 export async function queueBatch(writes: LocalWrite[]) {
-  if (writes.length < 2 || writes.length > maxBatchCommands ||
-      new Set(writes.map((write) => write.id.toLowerCase())).size !== writes.length)
+  if (
+    writes.length < 2 ||
+    writes.length > maxBatchCommands ||
+    new Set(writes.map((write) => write.id.toLowerCase())).size !== writes.length
+  )
     throw new Error("这次修改包含重复记录或记录数超限");
   if (isLocalMode()) return commitLocalWrites(writes);
   await persistQueue(writes, true);
@@ -125,25 +175,35 @@ export async function queueBatch(writes: LocalWrite[]) {
 
 /** One IndexedDB transaction, independent server commands with explicit versions. */
 export function queueImport(writes: LocalWrite[]) {
-  return persistQueue(writes, false);
+  return persistQueue(writes, false, true);
 }
 
-async function persistQueue(writes: LocalWrite[], grouped: boolean) {
+export async function queueSprintWrite(write: LocalWrite) {
+  if (isLocalMode()) return commitLocalWrites([write]);
+  await persistQueue([write], false);
+}
+
+async function persistQueue(writes: LocalWrite[], grouped: boolean, restore = false) {
   const db = await database;
   const tx = db.transaction(["confirmed", "pending", "meta"], "readwrite");
   try {
-    const entries = await append(tx, writes, grouped);
+    const entries = await append(tx, writes, grouped, restore);
     await tx.done;
     apply({ pendingDelta: { entries } });
     return entries;
   } catch (error) {
-    try { tx.abort(); } catch { /* IndexedDB may have aborted the transaction itself. */ }
+    try {
+      tx.abort();
+    } catch {
+      /* IndexedDB may have aborted the transaction itself. */
+    }
     await tx.done.catch(() => {});
     throw error;
   }
 }
 
 /** A blocked member holds its other batch members and their later dependent writes. */
+
 export async function claimWrite(pending: IDBPObjectStore<Local, ["pending"], "pending", "readwrite">) {
   const blocked = new Set<string>();
   const seen = new Set<string>();
@@ -152,14 +212,14 @@ export async function claimWrite(pending: IDBPObjectStore<Local, ["pending"], "p
     remaining = true;
     const op = cursor.value;
     if (!op.batchId) {
-      if (stuck(op)) blocked.add(op.entityId);
+      if (stuck(op) || waitingForSprint(op,blocked)) blocked.add(op.entityId);
       else if (!blocked.has(op.entityId)) return { group: [op], remaining };
       continue;
     }
     if (seen.has(op.batchId)) continue;
     seen.add(op.batchId);
     const group = (await pending.index("batchId").getAll(op.batchId)).sort(inOrder);
-    if (group.length >= 2 && !group.some((member) => stuck(member) || blocked.has(member.entityId))) return { group, remaining };
+    if (group.length >= 2 && !group.some((member) => stuck(member) || blocked.has(member.entityId) || waitingForSprint(member,blocked))) return { group, remaining };
     for (const member of group) blocked.add(member.entityId);
   }
   return { group: [], remaining };
@@ -241,6 +301,8 @@ export async function settleBatch(batchId: string, keepLocal: boolean): Promise<
       await tx.done;
       return;
     }
+    if (keepLocal && members.some(isSprintClose)) throw Error(reviewAgain);
+    await invalidateSprintReviews(pending, members);
     // A transfer's source subtraction was computed against the original body.
     if (keepLocal && members.length === 2 &&
         members.some((member) => member.entityType === "idea") &&

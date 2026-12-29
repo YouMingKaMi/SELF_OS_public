@@ -52,7 +52,11 @@ const dbFixture = {
       return {
         async get(key: string) { return structuredClone(rows.get(key)); },
         async getKey(key: string) { return rows.has(key) ? key : undefined; },
-        async getAll() { return structuredClone([...rows.values()]); },
+        async getAll(range?: { lower:string }, count?: number) {
+          if (!count) return structuredClone([...rows.values()]);
+          const keys = [...rows.keys()].sort().filter(id => !range || id > range.lower);
+          return structuredClone(keys.slice(0, count).map(key => rows.get(key)));
+        },
         async count() { return rows.size; },
         async openCursor() { return openRows([...rows.values()]); },
         async put(row: Row, key?: string) {
@@ -66,16 +70,20 @@ const dbFixture = {
         index(index: string) {
           if (name === "confirmed") {
             assert.equal(index, "type");
-            return { async openCursor(type: string) {
+            return {
+              async getAll(type:string) {
+                return structuredClone([...rows.values()].filter((row) => (row as AnyEntity).type === type));
+              },
+              async openCursor(type: string) {
               return openRows([...rows.values()].filter((row) => (row as AnyEntity).type === type));
             } };
           }
           assert.equal(name, "pending");
-          assert.ok(index === "entityId" || index === "sequence");
+          assert.ok(index === "entityId" || index === "sequence" || index === "batchId");
           return {
             async getAll(id: string) {
-              assert.equal(index, "entityId");
-              return structuredClone([...rows.values()].filter((row) => (row as Pending).entityId === id));
+              assert.ok(index === "entityId" || index === "batchId");
+              return structuredClone([...rows.values()].filter((row) => (row as Pending)[index] === id));
             },
             async openCursor() {
               assert.equal(index, "sequence");
@@ -794,4 +802,346 @@ test("local backup restores both sides of a settled trade or neither", async t =
   const payment = record("walletEntry","y",{...base,assetId:"b",transferPeerId:"x",quantity:"-600"});
   assert.equal((await importWorkspaceBackup(backupOf(asset,cash,buy,payment),"replace")).imported,4);
   await assert.rejects(importWorkspaceBackup(backupOf(asset,cash,buy,{...payment,data:{...payment.data,quantity:"600"}}),"replace"),/结算/);
+});
+
+test("Sprint backup restores closed children before sealing history and opening the next period", async t => {
+  remote(t);
+  const id = (n:number) => "00000000-0000-4000-8000-" + String(n).padStart(12,"0");
+  const period = {name:"一期",goal:"学习",startDay:"2026-03-01",endDay:"2026-03-21"};
+  const rows = [
+    record("sprint",id(1),{...period,status:"active",name:"下一期"}),
+    record("sprintEntry",id(2),{lineId:id(3),amount:2,day:"2026-03-02"}),
+    record("sprintLine",id(3),{sprintId:id(4),kind:"quantity",title:"读",daily:1,total:21,weight:1}),
+    record("sprint",id(4),{...period,status:"archived",closedDay:"2026-03-03"}),
+  ];
+  const sync = new SyncService(new MemoryStore(),composeRules(),()=>new Date("2026-04-01T00:00:00Z"));
+  await importWorkspaceBackup(backupOf(...rows),"merge");
+  for (const op of queuedWrites()) assert.equal((await sync.execute("fixture","test",op)).outcome,"accepted");
+  const restored = (await sync.readLive("fixture",["sprint","sprintLine","sprintEntry"])).rows;
+  assert.equal(restored.length,4);
+  assert.equal(restored.find(r=>r.id===id(4))?.data.closedDay,"2026-03-03");
+  assert.equal(restored.find(r=>r.id===id(4))?.data.status,"archived");
+});
+
+const sprintKey = (n: number) => "12340000-0000-4000-8000-" + String(n).padStart(12, "0");
+function sprintHistory(size: number) {
+  const root = record("sprint", sprintKey(1), {
+    name: "上期",
+    goal: "阅读",
+    startDay: "2024-02-01",
+    endDay: "2024-03-13",
+    status: "archived",
+    closedDay: "2024-03-13",
+  });
+  const line = record("sprintLine", sprintKey(2), {
+    sprintId: root.id,
+    kind: "quantity",
+    title: "阅读",
+    unit: "页",
+    weight: 1,
+    total: 42,
+    daily: 1,
+  });
+  const entries = Array.from({ length: size }, (_, i) =>
+    record("sprintEntry", sprintKey(i + 3), {
+      lineId: line.id,
+      day: new Date(Date.UTC(2024, 1, 1 + i)).toISOString().slice(0, 10),
+      recordedUnit: "页",
+      amount: 1,
+    }),
+  );
+  return { root, line, entries };
+}
+
+test("Sprint restore validates the final graph before replacing local records or enqueuing any remote change", async (t) => {
+  local(t);
+  const original = task("keep");
+  stores.confirmed.set(original.id, original);
+  const { root, line, entries } = sprintHistory(1);
+  const bad = [
+    [[{ ...root, data: { ...root.data, endDay: "2024-02-19" } }], /INVALID_SPRINT_DURATION/],
+    [[root, line, ...entries, { ...entries[0], id: sprintKey(66) }], /DUPLICATE_SPRINT_ENTRY/],
+    [
+      [root, line, ...entries, { ...entries[0], data: { ...entries[0].data, amount: 7 } }],
+      /同一条 Sprint 记录/,
+    ],
+    [
+      [root, line, { ...entries[0], data: { ...entries[0].data, recordedUnit: "小时" } }],
+      /SPRINT_UNIT_CHANGED/,
+    ],
+    [[root, ...entries], /SPRINT_ORPHAN/],
+    [
+      [root, line, { ...entries[0], data: { ...entries[0].data, amount: -1 } }],
+      /INVALID_SPRINT_AMOUNT|不完整/,
+    ],
+  ] as const;
+  for (const [items, error] of bad) {
+    setLocalModeOverrideForTest(true);
+    await assert.rejects(async () => importWorkspaceBackup(backupOf(...items), "replace"), error);
+    setLocalModeOverrideForTest(false);
+    await assert.rejects(async () => importWorkspaceBackup(backupOf(...items), "merge"), error);
+    assert.deepEqual([...stores.confirmed.values()], [original]);
+    assert.equal(stores.pending.size, 0);
+  }
+});
+
+test("a 42-day restore survives interrupted replay and waits for a failed child without blocking unrelated records", async (t) => {
+  remote(t);
+  const { claimWrite } = await import("../../apps/web/src/data/command-batch.ts");
+  const { sprintBasis, projectSprints } = await import("../../modules/sprint/index.ts");
+  const { root, line, entries } = sprintHistory(42);
+  const original = [line, ...entries].map((r, i) => ({ ...r, version: 5 + i }));
+  root.data.closeBasis = sprintBasis(original);
+  await importWorkspaceBackup(backupOf(...original.reverse(), root), "merge");
+  const ops = queuedWrites();
+  assert.equal(ops.length, 45);
+  const close = ops.at(-1)!;
+  const child = ops.at(-2)!;
+  assert.notEqual(close.data?.closeBasis, root.data.closeBasis);
+  const sync = new SyncService(new MemoryStore(), composeRules(), () => new Date("2026-04-01T00:00:00Z"));
+  const read = async () =>
+    projectSprints(
+      (await sync.readLive("fixture", ["sprint", "sprintLine", "sprintEntry"])).rows,
+      "2026-03-01",
+    );
+  for (const op of ops.slice(0, -2)) {
+    assert.equal((await sync.execute("fixture", "web", op)).outcome, "accepted");
+    stores.pending.delete(op.operationId);
+  }
+  const replay = ops[18];
+  assert.equal((await sync.execute("fixture", "web", replay)).outcome, "accepted");
+  await assert.rejects(sync.execute("fixture", "web", close), /SPRINT_REVIEW_REQUIRED/);
+  assert.equal((await read()).active.length, 1);
+  stores.pending.set(child.operationId, { ...child, state: "error" });
+  const other: Pending = {
+    ...child,
+    operationId: "other",
+    entityType: "task",
+    entityId: "task",
+    sequence: 999,
+  };
+  stores.pending.set("other", other);
+  const claim = () => claimWrite(dbFixture.transaction("pending", "readwrite").store as never);
+  assert.deepEqual(
+    (await claim()).group.map((o) => o.operationId),
+    ["other"],
+  );
+  stores.pending.delete("other");
+  assert.deepEqual((await claim()).group, []);
+  assert.equal((await sync.execute("fixture", "web", child)).outcome, "accepted");
+  stores.pending.delete(child.operationId);
+  assert.equal((await claim()).group[0].operationId, close.operationId);
+  assert.equal((await sync.execute("fixture", "web", close)).outcome, "accepted");
+  const result = await read();
+  assert.equal(result.history[0].pct, 100);
+  assert.equal(result.history[0].sides[0].done, 42);
+  assert.equal(result.issues.length, 0);
+});
+
+test("resolving a competing version cannot let a stale offline rollover pass, even when the version numbers coincide", async (t) => {
+  remote(t);
+  const { settle } = await import("../../apps/web/src/data/sync.ts");
+  const { queueSprintWrite, queueBatch, claimWrite } =
+    await import("../../apps/web/src/data/command-batch.ts");
+  const { sprintBasis } = await import("../../modules/sprint/index.ts");
+  const {
+    root,
+    line,
+    entries: [entry],
+  } = sprintHistory(1);
+  root.data.status = "active";
+  delete root.data.closedDay;
+  for (const item of [root, line, entry]) stores.confirmed.set(item.id, item);
+  await queueSprintWrite({ type: "sprintEntry", id: entry.id, action: "patch", data: { amount: 3 } });
+  const finish = {
+    type: "sprint",
+    id: root.id,
+    action: "patch",
+    baseVersion: 1,
+    data: {
+      status: "completed",
+      closedDay: "2024-02-04",
+      result: "复盘草稿",
+      closeBasis: sprintBasis([line, { ...entry, version: 2 }]),
+    },
+  } as const;
+  const open = {
+    type: "sprint",
+    id: sprintKey(66),
+    action: "put",
+    data: { ...root.data, name: "下一期" },
+  } as const;
+  await queueBatch([finish, open]);
+  const edit = queuedWrites()[0];
+  const winner = { ...entry, data: { ...entry.data, amount: 4 }, version: 2 };
+  stores.pending.set(edit.operationId, { ...edit, server: winner, state: "conflict" });
+  const claim = () => claimWrite(dbFixture.transaction("pending", "readwrite").store as never);
+  assert.deepEqual((await claim()).group, []);
+  await settle(entry.id, false);
+  assert.equal((stores.confirmed.get(entry.id) as AnyEntity).data.amount, 4);
+  assert.deepEqual(
+    queuedWrites().map((op) => op.state),
+    ["error", "error"],
+  );
+  assert.equal(queuedWrites()[0].data?.result, "复盘草稿");
+  assert.deepEqual((await claim()).group, []);
+  await assert.rejects(settle(root.id, true), /核对/);
+  await assert.rejects(settle(open.id, true), /核对/);
+  assert.equal(queuedWrites().length, 2);
+  await settle(root.id, false);
+  assert.equal(stores.pending.size, 0);
+  assert.equal(stores.confirmed.has(open.id), false);
+  await queueBatch([finish, open]);
+  assert.equal((await claim()).group.length, 2);
+});
+
+test("two years round trip through local export, merge, interrupted replay and the service with dates, units and totals intact", async (t) => {
+  local(t);
+  const { sprintBasis, projectSprint, projectSprints, shiftDay, sprintTypes } =
+    await import("../../modules/sprint/index.ts");
+  const domain = record("domain", sprintKey(9999), { name: "学习", focused: true, order: 0 });
+  const backupRows = [domain];
+  for (let n = 0; n < 27; n++) {
+    const id = (offset: number) => sprintKey(100 * n + offset);
+    const day = (offset: number) => shiftDay("2023-01-01", 28 * n + offset);
+    const children = [
+      record("sprintLine", id(1), { sprintId: id(0), kind: "main", weight: 60, title: "主线", total: 1 }),
+      record("sprintStage", id(2), { lineId: id(1), title: "第一阶段" }),
+      record("sprintNode", id(3), {
+        stageId: id(2),
+        title: "测试",
+        planDay: 0,
+        completedDay: 1,
+        ...(n >= 3 ? { completedOn: day(1) } : {}),
+      }),
+      record("sprintLine", id(4), {
+        sprintId: id(0),
+        kind: "quantity",
+        weight: 40,
+        title: "阅读",
+        unit: "页",
+        total: 56,
+        daily: 2,
+        domainId: domain.id,
+      }),
+      ...Array.from({ length: 28 }, (_, i) =>
+        record("sprintEntry", id(5 + i), {
+          lineId: id(4),
+          amount: 1.125,
+          day: day(i),
+          ...(n >= 3 ? { recordedUnit: "页" } : {}),
+        }),
+      ),
+    ].map((r, i) => ({ ...r, version: 1 + (i % 3) }));
+    const root = record("sprint", id(0), {
+      name: "第" + (n + 1) + "期",
+      goal: "读一章",
+      domains: [domain.id],
+      startDay: day(0),
+      endDay: day(27),
+      status: n === 26 ? "active" : "archived",
+      ...(n === 26 || n === 0 ? {} : { closedDay: day(27) }),
+      ...(n < 3 || n === 26 ? {} : { closeBasis: sprintBasis(children) }),
+    });
+    backupRows.push(root, ...children);
+  }
+  const asOf = "2025-03-01";
+  const verify = (rows: AnyEntity[]) => {
+    const list = projectSprints(rows, asOf);
+    assert.deepEqual(list.issues, []);
+    assert.equal(list.history.length, 26);
+    assert.equal(list.active.length, 1);
+    assert.equal(list.history.at(-1)?.closedDay, undefined);
+    for (const plan of [...list.history, list.active[0].sprint]) {
+      const view = projectSprint(rows, plan.id, asOf)!;
+      const side = view.lines[1];
+      assert.equal(side.stats.done, 31.5);
+      assert.equal(side.entries.length, 28);
+      assert.equal(side.unit, "页");
+      assert.equal(view.days[1].completed, 1);
+      assert.equal(view.days[0].completed, 0);
+      assert.ok(Math.abs(view.overall.pct - 0.825) < 1e-12);
+      if ("pct" in plan) assert.equal(plan.pct, Math.round(view.overall.pct * 100));
+      for (const [i, item] of side.entries.entries()) {
+        assert.equal(item.day, shiftDay(plan.startDay, i));
+        assert.equal(item.amount, 1.125);
+        assert.equal(item.recordedUnit ?? side.unit, "页");
+      }
+    }
+  };
+  await importWorkspaceBackup(backupOf(...backupRows.reverse()), "replace");
+  if (!("IDBKeyRange" in globalThis)) {
+    Object.defineProperty(globalThis, "IDBKeyRange", {
+      configurable: true,
+      value: { lowerBound: (lower: string) => ({ lower }) },
+    });
+    t.after(() => {
+      Reflect.deleteProperty(globalThis, "IDBKeyRange");
+    });
+  }
+  let json = "";
+  await writeWorkspaceExport(async (chunk) => {
+    json += chunk;
+  });
+  const backup = parseWorkspaceImport(json);
+  assert.equal(backup.entities.length, 892);
+  verify(backup.entities);
+  remote(t);
+  await importWorkspaceBackup(backup, "merge");
+  const ops = queuedWrites();
+  assert.equal(ops.length, 918);
+  const service = new SyncService(new MemoryStore(), composeRules(), () => new Date("2025-03-01T00:00:00Z"));
+  const { claimWrite } = await import("../../apps/web/src/data/command-batch.ts");
+  const failed = ops.find((op) => op.entityType === "sprintEntry")!;
+  for (const op of ops) {
+    if (op === failed) {
+      stores.pending.set(op.operationId, { ...op, state: "error" });
+      const claimed = await claimWrite(dbFixture.transaction("pending", "readwrite").store as never);
+      // The rest of this period may be sent. The next one must wait.
+      assert.equal(claimed.group[0]?.entityType, "sprintEntry");
+      const later = ops.filter((w) => w.sequence > op.sequence);
+      const seal = later.find((w) => w.entityType === "sprint" && w.data?.closeBasis)!;
+      for (const item of later.filter((w) => w.sequence < seal.sequence))
+        stores.pending.delete(item.operationId);
+      const blocked = await claimWrite(dbFixture.transaction("pending", "readwrite").store as never);
+      assert.deepEqual(blocked.group, []);
+      for (const item of later.filter((w) => w.sequence < seal.sequence))
+        stores.pending.set(item.operationId, item);
+    }
+    const send = () => service.execute("restore-long", "browser", op);
+    assert.equal((await send()).outcome, "accepted");
+    if (op.sequence % 89 === 0) assert.equal((await send()).outcome, "accepted");
+    stores.pending.delete(op.operationId);
+  }
+  const restored = (await service.readLive("restore-long", [...sprintTypes, "domain"])).rows;
+  assert.equal(restored.length, backup.entities.length);
+  verify(restored);
+  assert.equal(restored.filter((r) => r.type === "sprintNode" && !!r.data.completedOn).length, 27);
+  assert.equal(restored.filter((r) => r.type === "sprintEntry" && r.data.recordedUnit === "页").length, 756);
+});
+
+test("simultaneous new entries cannot blindly replace another window's same-day value", async (t) => {
+  const { queueSprintWrite } = await import("../../apps/web/src/data/command-batch.ts");
+  const {
+    root,
+    line,
+    entries: [entry],
+  } = sprintHistory(1);
+  const { closedDay: _, ...active } = root.data;
+  for (const localOnly of [true, false]) {
+    local(t);
+    setLocalModeOverrideForTest(localOnly);
+    stores.confirmed.set(root.id, { ...root, data: { ...active, status: "active" } });
+    stores.confirmed.set(line.id, line);
+    const insert = (amount: number) =>
+      queueSprintWrite({ type: "sprintEntry", id: entry.id, action: "put", data: { ...entry.data, amount } });
+    await insert(5);
+    await assert.rejects(insert(9), /DUPLICATE_SPRINT_ENTRY/);
+    if (localOnly) assert.equal((stores.confirmed.get(entry.id) as AnyEntity).data.amount, 5);
+    else
+      assert.deepEqual(
+        queuedWrites().map((w) => w.data?.amount),
+        [5],
+      );
+  }
 });

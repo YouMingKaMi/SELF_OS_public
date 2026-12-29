@@ -38,8 +38,8 @@ android {
         applicationId = "org.personalcouncil.next.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 45
-        versionName = "0.3.39"
+        versionCode = 47
+        versionName = "0.3.41"
         buildConfigField("String", "DEFAULT_ENDPOINT", "\"$defaultEndpoint\"")
     }
 

@@ -439,7 +439,7 @@ struct StorageScreen: View {
             .foregroundStyle(Ink.text)
             .lineLimit(2)
           Spacer(minLength: 4)
-          Text(outCount > 0 ? "\(storedCount) 件 (+\(outCount)外)" : "\(storedCount) 件")
+          Text(outCount > 0 ? "\(storedCount) 件 · \(outCount) 在外" : "\(storedCount) 件")
             .font(.system(size: 12))
             .monospacedDigit()
             .foregroundStyle(Ink.text3)
@@ -465,8 +465,8 @@ struct StorageScreen: View {
     let elapsed = StorageHelpers.elapsed(item.text("takenAt"))
     let bid = item.text("boxId")
     let qty = StorageHelpers.quantity(of: item)
-    return HStack(spacing: 10) {
-      HStack(spacing: 10) {
+    return HStack(alignment: .top, spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
         StorageItemGlyph(
           icon: item.text("icon"),
           name: item.text("name"),
@@ -475,7 +475,7 @@ struct StorageScreen: View {
           size: 16,
           color: Ink.amber
         )
-        .frame(width: 24)
+        .frame(width: 24).padding(.top, 2)
         VStack(alignment: .leading, spacing: 3) {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(item.text("name")).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)

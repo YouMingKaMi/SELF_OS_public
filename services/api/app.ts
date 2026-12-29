@@ -209,7 +209,7 @@ export function buildApp(
   });
   const caller = (req: FastifyRequest) => callers.get(req)!;
 
-  const sprintTypes = ["sprint", "sprintLine", "sprintStage", "sprintNode", "sprintEntry", "domain"] as const;
+  const sprintTypes = ["sprint", "sprintLine", "sprintStage", "sprintNode", "sprintEntry", "domain", "session"] as const;
   const shanghaiDay = () => new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());

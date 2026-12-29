@@ -90,13 +90,21 @@ public actor SyncCoordinator {
   private func push(_ base: URL, token: String, device: String, scope: SyncScope?) async throws {
     let pending = try await store.operations()
     var blocked = Set<String>()
+    func waiting(_ op: PendingOperation, for blocked: Set<String>) -> Bool {
+      guard !blocked.isEmpty, op.entityType == "sprint",
+        let command = try? JSONDecoder().decode(Command.self, from: op.data),
+        let proof = command.data?["closeBasis"]?.stringValue else { return false }
+      return proof.split(separator: "|").dropFirst().contains {
+        blocked.contains(String($0.prefix(while: { $0 != "@" })))
+      }
+    }
     let batches = Dictionary(grouping: pending.filter { $0.batchId != nil }, by: { $0.batchId! })
     var handled = Set<String>()
     for op in pending {
       if let batchId = op.batchId {
         guard handled.insert(batchId).inserted, let members = batches[batchId] else { continue }
         if members.count < 2 || members.contains(where: {
-          blocked.contains($0.entityId) || ["error", "conflict"].contains($0.state)
+          blocked.contains($0.entityId) || waiting($0, for: blocked) || ["error", "conflict"].contains($0.state)
         }) {
           blocked.formUnion(members.map(\.entityId))
         } else if try await !pushBatch(base, token: token, device: device, scope: scope,
@@ -105,7 +113,7 @@ public actor SyncCoordinator {
         }
         continue
       }
-      if ["error", "conflict"].contains(op.state) { blocked.insert(op.entityId) }
+      if ["error", "conflict"].contains(op.state) || waiting(op, for: blocked) { blocked.insert(op.entityId) }
       guard !blocked.contains(op.entityId) else { continue }
       guard try await store.mark(op, state: "sending") else { continue }
       var body = op.data

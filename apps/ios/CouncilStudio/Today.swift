@@ -114,14 +114,16 @@ struct TodayScreen: View {
     .sheet(isPresented: $arranging) { ArrangeSheet(layout: $layout) }
   }
   var header: some View {
-    HStack(alignment: .lastTextBaseline) {
+    HStack(alignment: .lastTextBaseline, spacing: 8) {
       VStack(alignment: .leading, spacing: 2) {
         Text(Day.short(today)).font(Ink.display).monospacedDigit().foregroundStyle(Ink.text)
+          .lineLimit(1).minimumScaleFactor(0.82)
         Text("周" + Day.weekday(today) + (studio.isBetaMode ? " · 测试版" : " · 今天，也在慢慢向前")).font(Ink.meta)
           .foregroundStyle(studio.isBetaMode ? Ink.amber : Ink.text3)
+          .lineLimit(1).minimumScaleFactor(0.85)
       }
-      Spacer()
-      SyncBadge()
+      Spacer(minLength: 6)
+      SyncBadge().fixedSize(horizontal: true, vertical: false)
     }.padding(.horizontal, 4).padding(.bottom, 6)
   }
 }
@@ -151,6 +153,7 @@ private struct OpenableCard<Content: View>: View {
   var title: String? = nil
   var meta: String? = nil
   var chevron = false
+  var padding: CGFloat = Ink.pad
   var onOpen: () -> Void
   @ViewBuilder var content: Content
 
@@ -163,9 +166,15 @@ private struct OpenableCard<Content: View>: View {
               Image(systemName: icon).font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Ink.text2).frame(width: 18)
             }
-            if let title { Text(title).font(Ink.title).foregroundStyle(Ink.text) }
+            if let title {
+              Text(title).font(Ink.title).foregroundStyle(Ink.text)
+                .multilineTextAlignment(.leading).lineLimit(2)
+            }
             Spacer(minLength: 8)
-            if let meta { Text(meta).font(Ink.meta).foregroundStyle(Ink.text3).monospacedDigit() }
+            if let meta {
+              Text(meta).font(Ink.meta).foregroundStyle(Ink.text3).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+            }
             if chevron {
               Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Ink.text3)
@@ -178,7 +187,7 @@ private struct OpenableCard<Content: View>: View {
       }
       content
     }
-    .padding(Ink.pad)
+    .padding(padding)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
       RoundedRectangle(cornerRadius: Ink.radius, style: .continuous)
@@ -298,6 +307,7 @@ struct LiveSession: View {
         Circle().fill(running ? Ink.amber : Ink.text3).frame(width: 7, height: 7)
           .symbolEffect(.pulse, isActive: running)
         Text(running ? (pomodoro ? "番茄钟" : "正在推进") : "已暂停").font(Ink.meta).foregroundStyle(Ink.text2)
+          .lineLimit(1).fixedSize(horizontal: true, vertical: false)
         Text("· " + (studio.record(session.text("domainId"), in: "domain")?.title ?? ""))
           .font(Ink.meta).foregroundStyle(Ink.text3).lineLimit(1)
       }
@@ -397,23 +407,24 @@ struct PairCards: View {
       expenses, month: String(today.prefix(7)), basis: .actual, asOf: today)
     let summary = TimeMath.summarize(studio.all("session"), now: Date())
     let seconds = summary.daily[today] ?? 0
+    let pairFont = Font.system(size: 22, weight: .semibold, design: .rounded)
     HStack(alignment: .top, spacing: Ink.gap) {
-      OpenableCard(icon: "creditcard", title: "今日花销", onOpen: { onOpen(.expenses) }) {
-        VStack(alignment: .leading, spacing: 14) {
+      OpenableCard(icon: "creditcard", title: "今日花销", padding: 14, onOpen: { onOpen(.expenses) }) {
+        VStack(alignment: .leading, spacing: 12) {
           Figure(value: Money.format(todaySpend), caption: "本月 " + Money.format(month),
-            font: Ink.figureMid)
+            font: pairFont, captionLineLimit: 1)
           Spacer(minLength: 0)
           Button {
             capture = .expense
           } label: {
-            Label("记一笔", systemImage: "plus").font(.system(size: 14, weight: .semibold))
+            Label("记一笔", systemImage: "plus").font(.system(size: 13.5, weight: .semibold))
           }.buttonStyle(.chip)
         }.frame(maxHeight: .infinity, alignment: .topLeading)
       }.frame(maxHeight: .infinity)
-      OpenableCard(icon: "clock", title: "今日积累", onOpen: { onOpen(.practice) }) {
-        VStack(alignment: .leading, spacing: 14) {
+      OpenableCard(icon: "clock", title: "今日积累", padding: 14, onOpen: { onOpen(.practice) }) {
+        VStack(alignment: .leading, spacing: 12) {
           Figure(value: Clock.span(seconds), caption: "本周 " + Clock.span(week(summary)),
-            font: Ink.figureMid)
+            font: pairFont, captionLineLimit: 1)
           Spacer(minLength: 0)
           WeekBars(today: today, daily: summary.daily)
         }.frame(maxHeight: .infinity, alignment: .topLeading)
@@ -585,12 +596,12 @@ struct TaskLine: View {
         let late = TaskRules.overdueDays(task, day: today ?? Day.today)
         let countdown = DeadlineCountdown.label(for: task, now: now)
         if blocked {
-          Text(late > 0 ? "等前置 · 晚了 \(late) 天" : (countdown.map { "等前置 · \($0)" } ?? "等前置"))
+          Text(late > 0 ? "等前置 · 晚了\u{00A0}\(late)\u{00A0}天" : (countdown.map { "等前置 · \($0)" } ?? "等前置"))
             .font(.system(size: 12)).monospacedDigit()
             .foregroundStyle(late > 0 ? Ink.danger : Ink.amber)
         } else if late > 0 {
           let clock = task.text("scheduleTime")
-          Text("晚了 \(late) 天 · " + TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock))
+          Text("晚了\u{00A0}\(late)\u{00A0}天 · " + TaskRules.label(schedule) + (clock.isEmpty ? "" : " " + clock))
             .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.danger)
         } else if schedule.kind != "unscheduled" {
           let clock = task.text("scheduleTime")
@@ -599,6 +610,7 @@ struct TaskLine: View {
             .foregroundStyle(Ink.text3)
         }
       }
+      .multilineTextAlignment(.leading)
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
       .onTapGesture { onOpenRow?() }
@@ -654,9 +666,9 @@ struct TodayDaysCard: View {
         VStack(spacing: 0) {
           ForEach(Array(soon.prefix(3).enumerated()), id: \.element.0.id) { index, item in
             if index > 0 { Hairline() }
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 10) {
               VStack(alignment: .leading, spacing: 2) {
-                Text(item.0.title).font(Ink.row).foregroundStyle(Ink.text)
+                Text(item.0.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
                 if let next = DayRule.next(item.0, from: date) {
                   Text(CalendarDays.string(next)).font(.system(size: 12)).monospacedDigit()
                     .foregroundStyle(Ink.text3)
@@ -668,7 +680,7 @@ struct TodayDaysCard: View {
                   .lineLimit(1).fixedSize(horizontal: true, vertical: false)
               } else {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
-                  Text("\(item.1)").font(Ink.figureMid).monospacedDigit().foregroundStyle(Ink.text)
+                  Text("\(item.1)").font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Ink.text)
                   Text("天").font(Ink.meta).foregroundStyle(Ink.text3)
                 }.fixedSize(horizontal: true, vertical: false)
               }

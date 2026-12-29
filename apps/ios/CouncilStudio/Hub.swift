@@ -434,7 +434,7 @@ private struct AcademyDirectorySection: View {
         Card {
           StatRow(items: [
             ("研究中心", "\(domains.count) 个"),
-            ("本月总推进", Clock.span(monthTotal)),
+            ("本月推进", Clock.span(monthTotal)),
             ("累计投入", Clock.span(allTotal)),
             ("沉淀笔记", "\(notesTotal) 篇"),
           ])
@@ -498,7 +498,7 @@ private struct AcademyDirectorySection: View {
         ForEach(visibleCards) { card in
           NavigationLink(value: AcademyDomainRoute(id: card.domain.id)) {
             VStack(alignment: .leading, spacing: 10) {
-              HStack(alignment: .firstTextBaseline, spacing: 6) {
+              HStack(alignment: .center, spacing: 6) {
                 Text(card.domain.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.text)
                   .multilineTextAlignment(.leading).lineLimit(2)
                 if card.focused {
@@ -533,7 +533,7 @@ private struct AcademyDirectorySection: View {
               }
               Text(
                 (["累计 \(Clock.span(card.totalSeconds))", "\(card.noteCount) 篇笔记"]
-                  + (card.branches.isEmpty ? [] : ["\(card.branches.count) 分支"])).joined(separator: " · ")
+                  + (card.branches.isEmpty ? [] : ["\(card.branches.count) 个分支"])).joined(separator: " · ")
               ).font(Ink.micro).monospacedDigit().foregroundStyle(Ink.text3)
             }
             .padding(Ink.pad)
@@ -997,7 +997,7 @@ private struct AcademyDomainNotesList: View {
         .cardRow()
 
         HStack(spacing: 10) {
-          Button("写今日复盘", action: onWriteReview).buttonStyle(.pillProminent)
+          Button("写今日复盘", action: onWriteReview).buttonStyle(PillStyle(prominent: true, compact: true))
           Button("新建", action: onNewNote).buttonStyle(.chip)
           Button("导入 .md", action: onImportMarkdown).buttonStyle(.chip)
         }
@@ -1078,8 +1078,8 @@ struct AppIcon: View {
             .overlay(Circle().stroke(Ink.bg, lineWidth: 2)).offset(x: 3, y: -3)
         }
       }
-      Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(ghost ? Ink.text3 : Ink.text2)
-        .lineLimit(1).minimumScaleFactor(0.85)
+      Text(name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(ghost ? Ink.text3 : Ink.text2)
+        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
     }
   }
 }
@@ -1173,7 +1173,7 @@ struct ReviewScreen: View {
       LazyVGrid(columns: [GridItem(.flexible(), spacing: Ink.gap), GridItem(.flexible(), spacing: Ink.gap)], spacing: Ink.gap) {
         tile("推进", Clock.span(time), "scope")
         tile("花销", Money.format(spend), "creditcard")
-        tile("完成任务", "\(doneTasks.count)", "checklist")
+        tile("完成任务", "\(doneTasks.count) 件", "checklist")
         tile("习惯完成", "\(monthSummaries.map(\.completedDays).reduce(0, +)) 次", "repeat")
       }
       Card(icon: "book.closed", title: "这个月发生的事", meta: "\(lines.count) 件") {
@@ -1346,7 +1346,7 @@ struct SettingsSheet: View {
             Text("状态")
             Spacer()
             Label(studio.syncState.label, systemImage: studio.syncState.symbol)
-              .foregroundStyle(Ink.text2)
+              .foregroundStyle(Ink.text2).lineLimit(1).minimumScaleFactor(0.85)
           }
           TextField("服务地址", text: $studio.endpoint).textInputAutocapitalization(.never)
             .keyboardType(.URL).autocorrectionDisabled()
@@ -1378,18 +1378,20 @@ struct SettingsSheet: View {
             let isTransferBatch = op.batchId != nil
               && batchOps.contains(where: { $0.entityType == "idea" })
               && batchOps.contains(where: { $0.entityType == "journal" })
+            let failedClose = op.isSprintClose || (op.batchId != nil && batchOps.contains(where: \.isSprintClose))
             let summary = studio.pendingSummary(for: op)
             let needsReview = op.state == "conflict" || op.state == "error"
             VStack(alignment: .leading, spacing: 6) {
               Text(summary.title).lineLimit(2)
               Text(summary.metadata).font(.caption).monospacedDigit().foregroundStyle(Ink.text3)
               Text(
-                isTransferBatch && needsReview
+                failedClose && needsReview ? CouncilStore.sprintReviewMessage
+                  : isTransferBatch && needsReview
                   ? "另一端已修改原文，请采用服务器版本后再打开最新原文重新选段"
                   : op.state == "conflict"
                     ? "另一端也改了这条"
                     : op.state == "error"
-                      ? (op.error ?? "内容需要检查")
+                      ? (op.entityType.hasPrefix("sprint") ? SprintRules.errorMessage(op.error) : (op.error ?? "内容需要检查"))
                       : op.state == "sending" ? "正在发送" : "等待同步"
               )
                 .font(.caption).foregroundStyle(needsReview ? Ink.amber : Ink.text3)
@@ -1399,10 +1401,10 @@ struct SettingsSheet: View {
               }
               if needsReview {
                 HStack {
-                  if !isTransferBatch {
+                  if !isTransferBatch && !failedClose {
                     Button("保留本机") { Task { await studio.resolve(op, keep: true) } }.buttonStyle(.chip)
                   }
-                  Button(isTransferBatch ? "采用服务器（之后重选）" : "采用服务器") {
+                  Button(failedClose ? "取消这次结束或换期" : isTransferBatch ? "采用服务器（之后重选）" : "采用服务器") {
                     Task { await studio.resolve(op, keep: false) }
                   }.buttonStyle(.chip)
                 }
@@ -1421,7 +1423,7 @@ struct SettingsSheet: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(label).fontWeight(.semibold)
       ForEach(lines.indices, id: \.self) { index in
-        Text(lines[index])
+        Text(lines[index]).textSelection(.enabled)
       }
     }.font(.caption).foregroundStyle(Ink.text2)
   }

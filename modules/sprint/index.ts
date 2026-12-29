@@ -1,193 +1,296 @@
-import type { AnyEntity, Entity, EntityData } from "../../packages/contracts/entities.ts";
-
+import type { AnyEntity, Entity } from "../../packages/contracts/entities.ts";
+import { timeSummary } from "../practice/index.ts";
+import {
+  childrenOf,
+  completionIndex,
+  shiftDay,
+  sprintBasis,
+  sprintGraph,
+  validSprintDay,
+  type Period,
+} from "./model.ts";
 export { rules } from "./rules.ts";
+export {
+  checkTransition,
+  childrenOf,
+  completionIndex,
+  daysBetween,
+  localDay,
+  shiftDay,
+  sprintBasis,
+  sprintGraph,
+  sprintTypes,
+  sprintUnit,
+  validSprintDay,
+  validateSprint,
+  validateSprintEdit,
+  validatePeriod,
+  validateSprintChanges,
+  validateSprintWorkspace,
+} from "./model.ts";
 
-const DAY = 86_400_000;
-const dayNumber = (day: string) => Date.parse(day + "T00:00:00Z");
-export const validSprintDay = (day: string) =>
-  /^\d{4}-\d{2}-\d{2}$/.test(day) &&
-  Number.isFinite(dayNumber(day)) &&
-  new Date(dayNumber(day)).toISOString().slice(0, 10) === day;
-const diffDays = (from: string, to: string) => Math.round((dayNumber(to) - dayNumber(from)) / DAY);
-const addDays = (day: string, amount: number) => new Date(dayNumber(day) + amount * DAY).toISOString().slice(0, 10);
-const inclusiveDays = (start: string, end: string) => diffDays(start, end) + 1;
-const sorted = <T extends { id: string; data: { order?: number } }>(rows: T[]) =>
-  rows.sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0) || a.id.localeCompare(b.id));
+import { byOrder, measure, ratio } from "./progress.ts";
+export { adjustSprintAmount } from "./progress.ts";
 
-type SprintRow = Entity<"sprint">;
-type LineRow = Entity<"sprintLine">;
-type StageRow = Entity<"sprintStage">;
-type NodeRow = Entity<"sprintNode">;
-type EntryRow = Entity<"sprintEntry">;
-type DomainRow = Entity<"domain">;
-
-export type SprintProjection = {
-  sprint: EntityData<"sprint"> & {
-    id: string;
-    totalDays: number;
-    today: string;
-    todayIdx: number;
-    dayNo: number;
-    daysLeft: number;
-    weeks: number;
-    weekNo: number;
+function group(rows: readonly AnyEntity[], asOf: string, now: number) {
+  if (!validSprintDay(asOf)) throw Error("INVALID_DAY");
+  const { periods, detached } = sprintGraph(rows);
+  const domains = new Map(
+    rows.filter((r) => !r.deleted && r.type === "domain").map((r) => [r.id, String(r.data.name)]),
+  );
+  const sessions = rows.filter(
+    (r) => !r.deleted && r.type === "session" && r.data.status !== "cancelled",
+  ) as Entity<"session">[];
+  // Scoped to one read. A running timer, correction or imported session
+  // cannot leave stale values in another read.
+  const cache = new Map<string, Record<string, number>>();
+  const daily = (ids: Set<string>) => {
+    const key = JSON.stringify([...ids].sort());
+    let result = cache.get(key);
+    if (!result) {
+      result = ids.size
+        ? timeSummary(
+            sessions.filter((s) => ids.has(s.data.domainId)),
+            now,
+          ).daily
+        : {};
+      cache.set(key, result);
+    }
+    return result;
   };
-  lines: unknown[];
-  overall: unknown;
-  todayTasks: unknown[];
+  return { periods, domains, detached, daily };
+}
+
+export type SprintTask = {
+  lineId: string;
+  kind: "node" | "quantity";
+  title: string;
+  nodeId?: string;
+  stageId?: string;
+  planDay?: number;
+  overdue: boolean;
+  done: number;
+  target: number;
+  remaining: number;
+  excess: number;
+  unit: string;
+  pct: number;
 };
 
-function asRows(rows: readonly AnyEntity[]) {
-  const live = rows.filter((row) => !row.deleted);
-  return {
-    sprints: live.filter((row): row is SprintRow => row.type === "sprint"),
-    lines: live.filter((row): row is LineRow => row.type === "sprintLine"),
-    stages: live.filter((row): row is StageRow => row.type === "sprintStage"),
-    nodes: live.filter((row): row is NodeRow => row.type === "sprintNode"),
-    entries: live.filter((row): row is EntryRow => row.type === "sprintEntry"),
-    domains: live.filter((row): row is DomainRow => row.type === "domain"),
-  };
-}
-
-function quantityStats(
-  line: LineRow,
-  entries: EntryRow[],
-  start: string,
-  todayIdx: number,
-  totalDays: number,
-) {
-  const total = line.data.total ?? 0;
-  const daily = line.data.daily ?? 0;
-  const amountByDay = new Map(entries.map((entry) => [entry.data.day, entry.data.amount]));
-  // The route filters entries to the as-of day before calling this function.
-  const done = entries.reduce((sum, entry) => sum + (entry.data.amount ?? 0), 0);
-  const expected = Math.min(total, daily * Math.max(0, todayIdx + 1));
-  const today = amountByDay.get(addDays(start, todayIdx)) ?? 0;
-  const remaining = Math.max(0, total - done);
-  const daysRemaining = Math.max(0, totalDays - todayIdx - 1);
-  let streak = 0;
-  for (let i = todayIdx; i >= 0; i--) {
-    if ((amountByDay.get(addDays(start, i)) ?? 0) < daily) break;
-    streak++;
-  }
-  return {
-    done, total, pct: total > 0 ? Math.min(1, done / total) : 0,
-    expected, expectedPct: total > 0 ? expected / total : 0, delta: done - expected,
-    todayDone: today, todayTarget: daily, todayPct: daily > 0 ? Math.min(1, today / daily) : 0,
-    remaining, needPerDay: daysRemaining > 0 ? remaining / daysRemaining : remaining,
-    unit: line.data.unit ?? "", streak,
-  };
-}
-
-function nodeStats(nodes: NodeRow[], todayIdx: number, totalDays: number) {
-  const done = nodes.filter((node) => node.data.completedDay !== undefined && node.data.completedDay <= todayIdx).length;
-  const expected = nodes.filter((node) => (node.data.planDay ?? 0) <= todayIdx).length;
-  const todayDone = nodes.filter((node) => node.data.completedDay === todayIdx).length;
-  const current = nodes.find((node) => node.data.completedDay === undefined || node.data.completedDay > todayIdx) ?? null;
-  const total = nodes.length;
-  const remaining = total - done;
-  const daysRemaining = Math.max(0, totalDays - todayIdx - 1);
-  return {
-    done, total, pct: total > 0 ? done / total : 0,
-    expected, expectedPct: total > 0 ? expected / total : 0, delta: done - expected,
-    todayDone, todayTarget: 1, todayPct: Math.min(1, todayDone),
-    remaining, needPerDay: daysRemaining > 0 ? remaining / daysRemaining : remaining,
-    unit: "节点", currentNodeId: current?.id ?? null, streak: 0,
-  };
-}
-
-function projectOne(row: SprintRow, allRows: ReturnType<typeof asRows>, asOf: string): SprintProjection {
-  const start = row.data.startDay;
-  const totalDays = inclusiveDays(start, row.data.endDay);
-  const todayIdx = Math.max(-1, Math.min(totalDays - 1, diffDays(start, asOf)));
-  const dayNo = Math.max(0, todayIdx + 1);
-  const daysLeft = Math.max(0, totalDays - dayNo);
-  const sprintLines = sorted(allRows.lines.filter((line) => line.data.sprintId === row.id));
-  sprintLines.sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0) ||
-    (a.data.kind === b.data.kind ? 0 : a.data.kind === "main" ? -1 : 1) || a.id.localeCompare(b.id));
-  const lineProjections: any[] = [];
-  for (const line of sprintLines) {
-    const stages = sorted(allRows.stages.filter((stage) => stage.data.lineId === line.id));
-    const nodes = stages.flatMap((stage) => sorted(allRows.nodes.filter((node) => node.data.stageId === stage.id)));
-    const entries = allRows.entries.filter((entry) =>
-      entry.data.lineId === line.id && entry.data.day >= start && entry.data.day <= asOf,
-    );
-    const stats = line.data.kind === "main"
-      ? nodeStats(nodes, todayIdx, totalDays)
-      : quantityStats(line, entries, start, todayIdx, totalDays);
-    lineProjections.push({
-      id: line.id, kind: line.data.kind, role: line.data.kind === "main" ? "主线" : "副线",
-      title: line.data.title, short: line.data.short,
-      domainId: line.data.domainId,
-      domain: line.data.domainId ? allRows.domains.find((domain) => domain.id === line.data.domainId)?.data.name : undefined,
-      unit: line.data.unit,
-      total: line.data.kind === "main" ? nodes.length : line.data.total,
-      daily: line.data.daily, weight: line.data.weight ?? 0, order: line.data.order ?? 0,
-      milestones: (line.data.milestoneValues ?? []).map((value, index) => ({
-        value, label: line.data.milestoneLabels?.[index] ?? value,
-      })),
-      stages: stages.map((stage) => ({
-        id: stage.id, title: stage.data.title, note: stage.data.note, order: stage.data.order,
-        nodes: sorted(allRows.nodes.filter((node) => node.data.stageId === stage.id)).map((node) => ({
-          id: node.id, title: node.data.title, meta: node.data.meta,
-          planDay: node.data.planDay ?? 0, plan: addDays(start, node.data.planDay ?? 0),
-          completedDay: node.data.completedDay ?? null,
-          completed: node.data.completedDay !== undefined && node.data.completedDay <= todayIdx,
-          doneDay: node.data.completedDay ?? null,
-        })),
-      })),
-      entries: entries.map((entry) => ({ id: entry.id, day: entry.data.day, amount: entry.data.amount, note: entry.data.note })),
-      stats,
-    });
-  }
-  const weight = lineProjections.reduce((sum, line) => sum + line.weight, 0) || 1;
-  const pct = lineProjections.reduce((sum, line) => sum + line.weight * line.stats.pct, 0) / weight;
-  const expectedPct = lineProjections.reduce((sum, line) => sum + line.weight * line.stats.expectedPct, 0) / weight;
-  const todayTasks = lineProjections.flatMap((line) => {
-    if (line.kind === "main") {
-      const node = line.stages.flatMap((stage: any) => stage.nodes).find((candidate: any) => candidate.completedDay === todayIdx) ??
-        line.stages.flatMap((stage: any) => stage.nodes).find((candidate: any) => !candidate.completed);
-      return node ? [{ lineId: line.id, kind: "node", title: node.title, nodeId: node.id,
-        done: node.completed ? 1 : 0, target: 1, unit: "节点", pct: node.completed ? 1 : 0 }] : [];
-    }
-    const done = line.stats.todayDone;
-    return [{ lineId: line.id, kind: "quantity", title: line.short ?? line.title, done,
-      target: line.daily ?? 0, unit: line.unit ?? "", pct: line.stats.todayPct }];
-  });
-  const completedToday = todayTasks.filter((task) => task.pct >= 1).length;
-  return {
-    sprint: { ...row.data, id: row.id, totalDays, today: asOf, todayIdx, dayNo,
-      daysLeft, weeks: Math.ceil(totalDays / 7), weekNo: Math.max(1, Math.floor(Math.max(0, todayIdx) / 7) + 1) },
-    lines: lineProjections,
-    overall: {
-      pct, expectedPct, delta: pct - expectedPct,
-      todayPct: todayTasks.length ? todayTasks.reduce((sum, task) => sum + task.pct, 0) / todayTasks.length : 0,
-      todayDoneCount: completedToday, todayCount: todayTasks.length,
-      elapsedPct: totalDays > 0 ? Math.min(1, Math.max(0, dayNo / totalDays)) : 0,
+function projectOne(period: Period, all: ReturnType<typeof group>, asOf: string) {
+  const {
+    sprint,
+    lines: measured,
+    days,
+    practice,
+    actual: pct,
+    expectedPct,
+  } = measure(period, asOf, all.daily, true);
+  const { startDay: start, endDay: end, status, todayIdx, totalDays, dayNo, daysLeft, inPeriod } = sprint;
+  const todayTasks: SprintTask[] = [];
+  period.stages.sort(byOrder);
+  period.nodes.sort(byOrder);
+  const lines = measured.map(
+    ({
+      id,
+      data: l,
+      entries: dailyEntries,
+      series,
+      total,
+      done,
+      pct: linePct,
+      expected,
+      expectedPct: lineExpectedPct,
+      delta,
+      todayDelta,
+      milestones,
+      streak,
+      remaining,
+      unit,
+      plannedShortfall,
+    }) => {
+      const main = l.kind === "main";
+      const stages = period.stages
+        .filter((s) => s.data.lineId === id)
+        .map((stage) => {
+          const nodes = period.nodes
+            .filter((n) => n.data.stageId === stage.id)
+            .map(({ id, data: n }) => {
+              const planDay = n.planDay ?? 0;
+              const actual = completionIndex(start, n);
+              const completedDay = actual != null && actual <= todayIdx ? actual : null;
+              return {
+                ...n,
+                id,
+                planDay,
+                plan: shiftDay(start, planDay),
+                completedDay,
+                completedOn: completedDay == null ? undefined : n.completedOn,
+                doneDay: completedDay,
+                completed: completedDay != null,
+              };
+            });
+          const done = nodes.filter((n) => n.completed).length;
+          return {
+            ...stage.data,
+            id: stage.id,
+            nodes,
+            done,
+            total: nodes.length,
+            pct: ratio(done, nodes.length),
+          };
+        });
+      const nodes = stages.flatMap((s) => s.nodes);
+      const entries = dailyEntries
+        .sort((a, b) => a.data.day.localeCompare(b.data.day))
+        .map((e) => ({ ...e.data, id: e.id, amount: e.data.amount! }));
+      const due = nodes.filter(
+        (n) =>
+          n.completedDay === todayIdx || (n.planDay <= todayIdx && (n.planDay === todayIdx || !n.completed)),
+      );
+      const today = series[todayIdx];
+      const todayDone = !inPeriod ? 0 : main ? due.filter((n) => n.completed).length : today.amount;
+      const todayTarget = !inPeriod ? 0 : main ? due.length : today.target;
+      const todayPct = ratio(todayDone, todayTarget, main ? todayDone >= todayTarget : todayDelta >= 0);
+      if (inPeriod && main)
+        for (const n of due)
+          todayTasks.push({
+            lineId: id,
+            kind: "node",
+            nodeId: n.id,
+            stageId: n.stageId,
+            title: n.title,
+            planDay: n.planDay,
+            overdue: n.planDay < todayIdx && !n.completed,
+            done: +n.completed,
+            target: 1,
+            remaining: n.completed ? 0 : 1,
+            excess: 0,
+            unit,
+            pct: +n.completed,
+          });
+      if (inPeriod && !main && todayTarget > 0)
+        todayTasks.push({
+          lineId: id,
+          kind: "quantity",
+          title: l.short ?? l.title,
+          overdue: false,
+          done: todayDone,
+          target: todayTarget,
+          remaining: Math.max(0, -todayDelta),
+          excess: Math.max(0, todayDelta),
+          unit,
+          pct: todayPct,
+        });
+      const current = nodes.filter((n) => !n.completed).sort((a, b) => a.planDay - b.planDay)[0];
+      return {
+        ...l,
+        id,
+        total,
+        unit,
+        weight: l.weight ?? 0,
+        order: l.order ?? 0,
+        role: main ? "主线" : "副线",
+        domain: l.domainId ? all.domains.get(l.domainId) : undefined,
+        milestones,
+        stages,
+        entries,
+        series,
+        stats: {
+          done,
+          total,
+          pct: linePct,
+          expected,
+          expectedPct: lineExpectedPct,
+          delta,
+          todayDone,
+          todayTarget,
+          todayPct,
+          remaining,
+          // Include today's usable time. No invented extra day once the period is over.
+          needPerDay: status !== "active" || asOf > end ? 0 : remaining / (daysLeft + (inPeriod ? 1 : 0)),
+          plannedShortfall,
+          requiredAverage: total / totalDays,
+          unit,
+          streak,
+          currentNodeId: current?.id ?? null,
+        },
+      };
     },
+  );
+  todayTasks.sort((a, b) => (a.planDay ?? Infinity) - (b.planDay ?? Infinity));
+  const todayDoneCount = todayTasks.filter((t) => t.pct >= 1).length;
+  return {
+    reviewBasis: sprintBasis(childrenOf(period)),
+    sprint,
+    lines,
+    days,
     todayTasks,
+    practice,
+    overall: {
+      pct,
+      expectedPct,
+      delta: pct - expectedPct,
+      elapsedPct: dayNo / totalDays,
+      todayPct: ratio(
+        todayTasks.reduce((s, t) => s + t.pct, 0),
+        todayTasks.length,
+        todayDoneCount === todayTasks.length,
+      ),
+      todayDoneCount,
+      todayCount: todayTasks.length,
+    },
+  };
+}
+export type SprintProjection = ReturnType<typeof projectOne>;
+
+function historyItem(period: Period, all: ReturnType<typeof group>, asOf: string) {
+  const { sprint, lines, practice, actual } = measure(period, asOf, all.daily, false);
+  const summarize = (l: (typeof lines)[number]) => ({
+    title: l.data.title,
+    unit: l.unit,
+    done: l.done,
+    total: l.total,
+  });
+  const main = lines.find((l) => l.data.kind === "main");
+  return {
+    ...sprint,
+    ratio: actual,
+    pct: actual === 1 ? 100 : Math.min(99, Math.round(actual * 100)),
+    practice,
+    main: main ? summarize(main) : null,
+    sides: lines.filter((l) => l.data.kind === "quantity").map(summarize),
   };
 }
 
-export function projectSprints(rows: readonly AnyEntity[], asOf: string) {
-  const allRows = asRows(rows);
-  const projections = allRows.sprints.map((row) => projectOne(row, allRows, asOf));
-  const active = projections.filter((item) => item.sprint.status === "active");
-  const history = projections.filter((item) => item.sprint.status !== "active").map((item) => {
-    const main = (item.lines as any[]).find((line) => line.kind === "main");
-    const sides = (item.lines as any[]).filter((line) => line.kind !== "main");
-    return {
-      ...item.sprint, pct: Math.round((item.overall as any).pct * 100),
-      result: item.sprint.result, main: main ? { title: main.title, unit: main.unit ?? "节点", done: main.stats.done, total: main.stats.total } : null,
-      sides: sides.map((line) => ({ title: line.title, unit: line.unit, done: line.stats.done, total: line.total })),
-    };
-  });
-  return { active, history };
+export function projectSprints(rows: readonly AnyEntity[], asOf: string, now = Date.now()) {
+  const all = group(rows, asOf, now);
+  const issues = all.detached.map((id) => ({ id, code: "SPRINT_ORPHAN" }));
+  const active: SprintProjection[] = [];
+  const history: ReturnType<typeof historyItem>[] = [];
+  for (const p of [...all.periods.values()].sort(
+    (a, b) =>
+      String(b.root.data.startDay).localeCompare(String(a.root.data.startDay)) || byOrder(a.root, b.root),
+  )) {
+    try {
+      if (p.root.data.status === "active") active.push(projectOne(p, all, asOf));
+      else history.push(historyItem(p, all, asOf));
+      if (
+        [...(p.root.data.domains ?? []), ...p.lines.map((l) => l.data.domainId)].some(
+          (id) => id && !all.domains.has(id),
+        )
+      )
+        issues.push({ id: p.root.id, code: "MISSING_REFERENCE:domainId" });
+    } catch (error) {
+      if (!(error instanceof Error) || !/^[A-Z_]+(:\w+)?$/.test(error.message)) throw error;
+      issues.push({ id: p.root.id, code: error.message });
+    }
+  }
+  return { active, history, issues };
 }
 
-export function projectSprint(rows: readonly AnyEntity[], sprintId: string, asOf: string) {
-  const allRows = asRows(rows);
-  const row = allRows.sprints.find((sprint) => sprint.id === sprintId);
-  return row ? projectOne(row, allRows, asOf) : null;
+export function projectSprint(rows: readonly AnyEntity[], id: string, asOf: string, now = Date.now()) {
+  const all = group(rows, asOf, now);
+  const period = all.periods.get(id);
+  return period ? projectOne(period, all, asOf) : null;
 }
-

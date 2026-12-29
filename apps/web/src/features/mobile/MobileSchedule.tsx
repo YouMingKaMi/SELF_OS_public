@@ -536,15 +536,6 @@ export function MobileSchedule({
       <MobileToolbar>
         <button
           type="button"
-          className={"msch-nav-pill" + (showTrace ? " active" : "")}
-          aria-pressed={showTrace}
-          onClick={() => setShowTrace(!showTrace)}
-        >
-          {showTrace && <span className="msch-nav-dot" />}
-          <span>轨迹</span>
-        </button>
-        <button
-          type="button"
           className="msch-nav-pill"
           onClick={() => setUnscheduledOpen(true)}
         >
@@ -691,15 +682,28 @@ export function MobileSchedule({
           </div>
         </InkCard>
 
-        {/* View Mode Switcher */}
-        <InkSegmented
-          options={[
-            { value: "compact" as const, label: "紧凑时间线" },
-            { value: "grid" as const, label: "小时网格" },
-          ]}
-          value={mode}
-          onChange={setMode}
-        />
+        {/* View Mode Switcher + Trace Toggle */}
+        <div className="msch-mode-row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <InkSegmented
+              options={[
+                { value: "compact" as const, label: "紧凑时间线" },
+                { value: "grid" as const, label: "小时网格" },
+              ]}
+              value={mode}
+              onChange={setMode}
+            />
+          </div>
+          <button
+            type="button"
+            className={"msch-trace-toggle" + (showTrace ? " active" : "")}
+            aria-pressed={showTrace}
+            onClick={() => setShowTrace(!showTrace)}
+          >
+            {showTrace && <span className="msch-nav-dot" />}
+            <span>轨迹</span>
+          </button>
+        </div>
 
         {/* All-Day & Important Days Strip */}
         {(dayImportantDays.length > 0 || allDayEvents.length > 0) && (
@@ -878,7 +882,7 @@ export function MobileSchedule({
                       };
                       const top = (item.startMin / 60) * HOUR_PX;
                       const spanMin = Math.max(25, item.endMin - item.startMin);
-                      const height = Math.max(24, (spanMin / 60) * HOUR_PX - 2);
+                      const height = Math.max(28, (spanMin / 60) * HOUR_PX - 2);
                       const widthPct = 100 / pos.colCount;
                       const leftPct = pos.col * widthPct;
 

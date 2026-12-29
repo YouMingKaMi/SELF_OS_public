@@ -77,6 +77,88 @@ export function formatQuantity(scaled: bigint | null | undefined): string {
   return fraction ? grouped + "." + fraction : grouped;
 }
 
+function roundDecimalString(raw: string, decimals: number): string {
+  const negative = raw.startsWith("-");
+  const unsigned = negative ? raw.slice(1) : raw;
+  const [wholeRaw, fracRaw = ""] = unsigned.split(".");
+  if (decimals <= 0) {
+    const carry = fracRaw[0] && fracRaw[0] >= "5" ? 1n : 0n;
+    const rounded = BigInt(wholeRaw || "0") + carry;
+    return (negative && rounded > 0n ? "-" : "") + rounded.toString();
+  }
+  const padded = fracRaw.padEnd(decimals + 1, "0");
+  const keepDigits = BigInt((wholeRaw || "0") + padded.slice(0, decimals));
+  const carry = padded[decimals] >= "5" ? 1n : 0n;
+  const total = keepDigits + carry;
+  if (total === 0n) return "0";
+  const digits = total.toString().padStart(decimals + 1, "0");
+  const intPart = digits.slice(0, digits.length - decimals);
+  const fracPart = digits.slice(digits.length - decimals).replace(/0+$/, "");
+  const sign = negative ? "-" : "";
+  return fracPart ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
+}
+
+/**
+ * Compact display quantity for overview lists and flow rows:
+ * - Stablecoins / fiat / stocks: max 2 decimal places (trimmed trailing zeros; tiny non-zero falls back to 4 sig figs)
+ * - Crypto (BTC/ETH/etc.): >=100 -> 2 decimals, >=1 -> 4 decimals, <1 -> 4 significant fractional digits (e.g. 0.01461 BTC, 0.1019 ETH)
+ * Detail views ("总数量") and editors continue using full 12-decimal `formatQuantity`.
+ */
+export function formatCompactQuantity(
+  scaled: bigint | null | undefined,
+  asset?: Entity | { data?: { kind?: unknown; symbol?: unknown; quoteId?: unknown; name?: unknown } },
+): string {
+  if (scaled == null) return "未知";
+  if (scaled === 0n) return "0";
+  const raw = formatDecimal(scaled, 12);
+  const unsigned = raw.startsWith("-") ? raw.slice(1) : raw;
+  const [wholeRaw, fracRaw = ""] = unsigned.split(".");
+  const kind = typeof asset?.data?.kind === "string" ? asset.data.kind : "";
+  const isTwoDecKind =
+    kind === "stock" ||
+    kind === "fiat" ||
+    (asset ? isStablecoinAsset(asset as Entity) : false);
+
+  let rounded: string;
+  if (isTwoDecKind) {
+    rounded = roundDecimalString(raw, 2);
+    if (rounded === "0") {
+      const leadZeros = fracRaw.match(/^0*/)?.[0].length ?? 0;
+      rounded = roundDecimalString(raw, Math.min(12, leadZeros + 4));
+    }
+  } else {
+    const wholeVal = BigInt(wholeRaw || "0");
+    if (wholeVal >= 100n) {
+      rounded = roundDecimalString(raw, 2);
+    } else if (wholeVal >= 1n) {
+      rounded = roundDecimalString(raw, 4);
+    } else {
+      const leadZeros = fracRaw.match(/^0*/)?.[0].length ?? 0;
+      rounded = roundDecimalString(raw, Math.min(12, leadZeros + 4));
+    }
+  }
+  const neg = rounded.startsWith("-");
+  const [w, f] = (neg ? rounded.slice(1) : rounded).split(".");
+  const grouped = w.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (neg ? "-" : "") + (f ? `${grouped}.${f}` : grouped);
+}
+
+/** Unit label next to asset quantity: numeric stock tickers (e.g. 01810) use "股" so digits never mash together. */
+export function assetQuantityUnit(asset?: Entity): string {
+  if (!asset) return "";
+  const sym = str(asset, "symbol").trim();
+  if (asset.data.kind === "stock" && /^\d+$/.test(sym)) return "股";
+  return sym;
+}
+
+/** Subtle ticker shown next to stock name when symbol is numeric (e.g. 小米 01810). */
+export function assetTitleCode(asset?: Entity): string {
+  if (!asset) return "";
+  const sym = str(asset, "symbol").trim();
+  if (asset.data.kind === "stock" && /^\d+$/.test(sym)) return sym;
+  return "";
+}
+
 export function formatSignedQty(scaled: bigint): string {
   return (scaled < 0n ? "−" : scaled > 0n ? "+" : "") + formatQuantity(scaled < 0n ? -scaled : scaled);
 }

@@ -231,6 +231,8 @@ public enum EntitySchema {
       FieldSpec(name: "startDay", column: "start_day", kind: .day, required: true, storage: "TEXT"),
       FieldSpec(name: "endDay", column: "end_day", kind: .day, required: true, storage: "TEXT"),
       FieldSpec(name: "status", column: "status", kind: .choice, required: true, storage: "TEXT", values: ["active", "completed", "archived"]),
+      FieldSpec(name: "closedDay", column: "closed_day", kind: .day, required: false, storage: "TEXT"),
+      FieldSpec(name: "closeBasis", column: "close_basis", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "domains", column: "domains", kind: .strings, required: false, storage: "TEXT"),
       FieldSpec(name: "result", column: "result", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "order", column: "order", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
@@ -261,12 +263,14 @@ public enum EntitySchema {
       FieldSpec(name: "meta", column: "meta", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "planDay", column: "plan_day", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
       FieldSpec(name: "completedDay", column: "completed_day", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
+      FieldSpec(name: "completedOn", column: "completed_on", kind: .day, required: false, storage: "TEXT"),
       FieldSpec(name: "order", column: "order", kind: .integer, required: false, storage: "INTEGER", minimum: 0, maximum: 10000),
     ]),
     EntitySpec(type: "sprintEntry", module: "sprint", table: "sprint_entries", fields: [
       FieldSpec(name: "lineId", column: "line_id", kind: .ref, required: true, storage: "TEXT", target: "sprintLine"),
       FieldSpec(name: "day", column: "day", kind: .day, required: true, storage: "TEXT"),
       FieldSpec(name: "amount", column: "amount", kind: .number, required: false, storage: "REAL", minimum: 0, maximum: 1000000000000),
+      FieldSpec(name: "recordedUnit", column: "recorded_unit", kind: .string, required: false, storage: "TEXT"),
       FieldSpec(name: "note", column: "note", kind: .string, required: false, storage: "TEXT"),
     ]),
     EntitySpec(type: "habit", module: "habits", table: "habit_definitions", fields: [

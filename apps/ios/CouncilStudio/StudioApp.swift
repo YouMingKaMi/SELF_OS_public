@@ -44,14 +44,15 @@ extension EnvironmentValues {
               studio.pomodoroNotice = nil
             } label: {
               VStack(spacing: 2) {
-                Text(notice == .completed ? "番茄钟完成" : "番茄钟暂停超时").font(.subheadline.weight(.semibold))
+                Text(notice == .completed ? "番茄钟完成" : "番茄钟暂停超时").font(Ink.title).foregroundStyle(Ink.text)
                 Text(notice == .completed ? "已记录 25 分钟" : "本次已作废，专注时间已保留")
-                  .font(.caption).foregroundStyle(.secondary)
+                  .font(Ink.meta).foregroundStyle(Ink.text2)
               }
               .multilineTextAlignment(.center)
-              .padding(.horizontal, 22)
-              .padding(.vertical, 8)
-              .background(.regularMaterial, in: Capsule())
+              .padding(.horizontal, 20)
+              .padding(.vertical, 10)
+              .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Ink.line, lineWidth: 0.75))
               .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
             }
             .buttonStyle(.plain)

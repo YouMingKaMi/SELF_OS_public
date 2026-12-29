@@ -1129,16 +1129,16 @@ function MobileMetricDetail({
         <InkCard>
           <InkStatRow
             items={[
-              { label: "最新", value: fmtVal(stats.latest) },
+              { label: unit ? `最新(${unit})` : "最新", value: stats.latest === null ? "—" : formatNumber(stats.latest) },
               {
-                label: "30日均值",
+                label: "30日均",
                 value:
                   stats.avg30 === null
                     ? "—"
-                    : `${stats.avg30.toFixed(2)}${unit ? ` ${unit}` : ""}`,
+                    : formatNumber(Number(stats.avg30.toFixed(2))),
               },
-              { label: "最高", value: fmtVal(stats.max) },
-              { label: "最低", value: fmtVal(stats.min) },
+              { label: "最高", value: stats.max === null ? "—" : formatNumber(stats.max) },
+              { label: "最低", value: stats.min === null ? "—" : formatNumber(stats.min) },
             ]}
           />
         </InkCard>

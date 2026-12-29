@@ -124,7 +124,7 @@ struct TodayFocusCard: View {
                     Spacer(minLength: 0)
                   }
                   Text(metricText)
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(Ink.text3)
                     .lineLimit(1).minimumScaleFactor(0.85)
                   if !nextAction.isEmpty {
@@ -387,6 +387,7 @@ private struct FocusRowCard: View {
             Text(focus.title)
               .font(.system(size: 17, weight: .semibold))
               .foregroundStyle(Ink.text)
+              .multilineTextAlignment(.leading)
               .lineLimit(2)
           }
           Spacer(minLength: 6)
@@ -422,14 +423,16 @@ private struct FocusRowCard: View {
         if showMeter {
           VStack(alignment: .leading, spacing: 5) {
             Meter(value: ratio, tint: status == "completed" ? Ink.live : Ink.text, height: 5)
-            HStack {
+            HStack(spacing: 8) {
               if let lp = longProgress {
-                Text(FocusFormat.cadenceLabel(lp))
+                Text(FocusFormat.cadenceLabel(lp)).lineLimit(1).minimumScaleFactor(0.85)
               } else if let sp = shortProgress {
                 Text("验收 \(Int(sp.acceptance.current))/\(Int(sp.acceptance.target)) · 任务 \(Int(sp.tasks.current))/\(Int(sp.tasks.target))")
+                  .lineLimit(1).minimumScaleFactor(0.85)
               }
-              Spacer()
+              Spacer(minLength: 4)
               Text("\(Int((ratio * 100).rounded()))%")
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }.font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
           }
         }
@@ -635,12 +638,13 @@ struct FocusDetailScreen: View {
                       await studio.update(focus, ["checkedAcceptanceIds": .array(ordered.map(JSONValue.string))])
                     }
                   } label: {
-                    HStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
                       Ring(value: checked ? 1 : 0, size: 22)
                       Text(item.label)
                         .font(Ink.row)
                         .foregroundStyle(checked ? Ink.text3 : Ink.text)
                         .strikethrough(checked, color: Ink.text3)
+                        .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 10)
@@ -658,6 +662,7 @@ struct FocusDetailScreen: View {
                 .onSubmit { appendAcceptanceItem(focus) }
               Button("添加") { appendAcceptanceItem(focus) }
                 .buttonStyle(PillStyle(prominent: false, compact: true))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(newAcceptance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
           }
@@ -731,8 +736,8 @@ struct FocusDetailScreen: View {
                       Text("已达成").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.live)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                     } else if !prog.readyToClaim {
-                      Text("\(FocusFormat.number(prog.current))/\(FocusFormat.number(prog.target)) \(ach.text("unit", "次"))")
-                        .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.text3)
+                      Text("\(FocusFormat.number(prog.current))/\(FocusFormat.number(prog.target))\u{00A0}\(ach.text("unit", "次"))")
+                        .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.text3)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
                     }
                   }

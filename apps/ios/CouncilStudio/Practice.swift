@@ -335,7 +335,7 @@ struct PracticeScreen: View {
           StatRow(items: [
             ("今日", Clock.span(summary.daily[Day.today] ?? 0)),
             ("本月", Clock.span(monthSeconds)),
-            ("问题", "\(problems.filter { $0.text("status") == "active" }.count) 进行中"),
+            ("进行中问题", "\(problems.filter { $0.text("status") == "active" }.count)"),
           ])
         }
       }
@@ -470,7 +470,7 @@ struct PracticeScreen: View {
                     Text(entry.text("status") == "resolved" ? "已完成" : Words.of(entry.text("status")))
                     EventTimeLabel(sessions: domainSessions.filter { $0.text("eventId") == entry.id })
                   }.font(Ink.meta).foregroundStyle(Ink.text3)
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading).contentShape(Rectangle())
               }.buttonStyle(.plain)
               Button {
                 form = EntityForm(type: "practiceEvent", record: entry, fields: ["title", "note", "status"])
@@ -522,7 +522,7 @@ struct PracticeScreen: View {
                 Spacer()
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .bold))
                   .foregroundStyle(Ink.text3)
-              }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+              }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
             .contextMenu {
               Button("编辑问题", systemImage: "pencil") { form = EntityForm(type: "problem", record: p) }
@@ -534,8 +534,8 @@ struct PracticeScreen: View {
                   Button {
                     withAnimation(.snappy) { solutionId = solutionId == s.id ? "" : s.id }
                   } label: {
-                    HStack(spacing: 10) {
-                      StatusDot(status: s.text("status"))
+                    HStack(alignment: .top, spacing: 10) {
+                      StatusDot(status: s.text("status")).padding(.top, 6)
                       VStack(alignment: .leading, spacing: 2) {
                         Text(s.title).font(Ink.row)
                           .foregroundStyle(s.text("status") == "discarded" ? Ink.text3 : Ink.text)
@@ -544,7 +544,7 @@ struct PracticeScreen: View {
                           Text(s.text("reason")).font(.system(size: 12)).foregroundStyle(Ink.text3)
                             .lineLimit(solutionId == s.id ? nil : 2)
                         }
-                      }
+                      }.multilineTextAlignment(.leading)
                       Spacer()
                       if solutionId == s.id {
                         Image(systemName: "scope").foregroundStyle(Ink.amber).font(.system(size: 13))
@@ -695,7 +695,7 @@ struct PracticeScreen: View {
                 selectActivityScope(selected ? "" : row.id, scrollToTime: true)
               } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                  HStack(alignment: .firstTextBaseline, spacing: 6) {
+                  HStack(alignment: .center, spacing: 6) {
                     Text(row.archived ? "\(row.title)（已归档）" : row.title)
                       .font(Ink.row.weight(selected ? .semibold : .regular))
                       .foregroundStyle(selected ? Ink.amber : Ink.text)
@@ -732,7 +732,7 @@ struct PracticeScreen: View {
                 selectActivityScope("", scrollToTime: true)
               } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                  HStack(alignment: .firstTextBaseline, spacing: 6) {
+                  HStack(alignment: .center, spacing: 6) {
                     Text("直接推进领域")
                       .font(Ink.row).foregroundStyle(Ink.text2).lineLimit(1)
                     Spacer(minLength: 6)
@@ -740,6 +740,9 @@ struct PracticeScreen: View {
                       .font(.system(size: 14, weight: .semibold, design: .rounded))
                       .monospacedDigit().foregroundStyle(Ink.text2)
                       .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                    Image(systemName: "chevron.right")
+                      .font(.system(size: 10, weight: .semibold))
+                      .foregroundStyle(Ink.text3.opacity(0.6))
                   }
                   if directTotalSec > 0 {
                     Text("累计 \(Clock.span(directTotalSec)) · 未归属子领域")
@@ -1324,9 +1327,9 @@ private struct PomodoroRhythmCard: View {
             Rectangle().fill(Ink.line).frame(width: 1)
           }
           VStack(alignment: .leading, spacing: 4) {
-            Text(item.0).font(Ink.micro).foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.8)
+            Text(item.0).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.text3).lineLimit(1).minimumScaleFactor(0.8)
             Text(padCount(item.1))
-              .font(.system(size: 16, weight: .semibold, design: .rounded))
+              .font(.system(size: 14.5, weight: .semibold, design: .rounded))
               .monospacedDigit().foregroundStyle(Ink.text)
               .lineLimit(1).minimumScaleFactor(0.75)
             HStack(spacing: item.4 ? 1.5 : 2) {
@@ -1342,11 +1345,11 @@ private struct PomodoroRhythmCard: View {
                 }
               }
             }
-            Text(item.2).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.text3.opacity(0.75))
+            Text(item.2).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.text3)
               .lineLimit(1).minimumScaleFactor(0.75)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 8).padding(.vertical, 9)
+          .padding(.horizontal, 6).padding(.vertical, 8)
         }
       }
       .background(Ink.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

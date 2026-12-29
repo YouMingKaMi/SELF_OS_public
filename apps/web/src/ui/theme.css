@@ -10,6 +10,10 @@
  * Feature-specific rules live next to each feature (features/*.css).
  */
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 /* ───────────── tokens ───────────── */
 :root {
   color-scheme: dark;
@@ -1247,13 +1251,19 @@ button.row-main:hover strong {
   display: grid;
   justify-items: center;
   gap: 2px;
-  padding: 9px 27px;
+  height: auto;
+  min-height: 44px;
+  max-width: calc(100vw - 24px);
+  padding: 9px 22px;
   border: 1px solid var(--line-3);
-  border-radius: 999px;
+  border-radius: 24px;
   background: color-mix(in srgb, var(--surface-2) 88%, transparent);
   backdrop-filter: blur(20px);
   box-shadow: 0 6px 24px rgb(0 0 0 / 26%);
   color: var(--text);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.35;
   pointer-events: auto;
 }
 .pomodoro-notice span {

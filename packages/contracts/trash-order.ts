@@ -21,7 +21,7 @@ export const referenceFields = (Object.entries(schema) as [EntityType, EntitySpe
     metadata.kind === "ref" ? [{ source, field, target: metadata.target as EntityType }] : []),
 );
 // These parents are directly removable from ordinary editors. Preserve live children.
-export const guardedParents: ReadonlySet<EntityType> = new Set(["domain", "category", "wallet", "asset", "activity", "checklist"]);
+export const guardedParents: ReadonlySet<EntityType> = new Set(["domain", "category", "wallet", "asset", "activity", "checklist", "sprint", "sprintLine", "sprintStage"]);
 export function assertRemovable(rows: Iterable<AnyEntity>, type: EntityType, id: string) {
   if (!guardedParents.has(type)) return;
   const children = new Set<string>();
@@ -40,12 +40,16 @@ for (const ref of referenceFields) {
   refsByType.set(ref.source, fields);
 }
 export function* trashReferences(rows: Iterable<AnyEntity>): Iterable<TrashReference> {
-  for (const row of rows)
+  for (const row of rows) {
+    if (row.type === "sprint" && Array.isArray(row.data.domains))
+      for (const entityId of row.data.domains)
+        yield { source: { ...trashTarget(row), deleted: row.deleted }, target: { entityType: "domain" as const, entityId } };
     for (const { field, target } of refsByType.get(row.type) ?? []) {
       const entityId = row.data[field];
       if (typeof entityId === "string")
         yield { source: { ...trashTarget(row), deleted: row.deleted }, target: { entityType: target, entityId } };
     }
+  }
 }
 
 /** Order children before parents. Unselected rows, live rows and cycles keep their targets intact. */

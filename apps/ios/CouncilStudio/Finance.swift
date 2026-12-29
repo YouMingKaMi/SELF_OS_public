@@ -255,29 +255,32 @@ struct FinanceScreen: View {
     let isCurrent = month == String(businessDay.prefix(7))
     let shown = report.summary.total
     let projected = isCurrent && days > 0 ? shown / Decimal(days) * Decimal(monthDays) : shown
-    return VStack(alignment: .leading, spacing: 16) {
-      HStack(alignment: .top) {
-        Figure(
-          value: Money.format(shown),
-          caption: basis == .actual
-            ? (isCurrent ? "按目前节奏，月底约 " + Money.format(projected) : "实际净付款")
-            : "月度使用成本")
-        Spacer()
-        Menu {
-          Picker("口径", selection: $basis) {
-            Text("实际净付款").tag(FinanceRules.Basis.actual)
-            Text("使用成本 · 期限均摊").tag(FinanceRules.Basis.term)
-            Text("使用成本 · 当下均摊").tag(FinanceRules.Basis.current)
-          }
-        } label: {
-          HStack(spacing: 3) {
-            Text(basis == .actual ? "实付" : basis == .term ? "期限" : "当下")
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-          }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text2)
-            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 10).frame(height: 32).background(Ink.raised, in: Capsule())
-            .padding(.vertical, 4).contentShape(Rectangle())
-        }.layoutPriority(1)
+    let caption = basis == .actual
+      ? (isCurrent ? "按目前节奏，月底约 " + Money.format(projected) : "实际净付款")
+      : "月度使用成本"
+    return VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .center, spacing: 8) {
+          Figure(value: Money.format(shown))
+          Spacer(minLength: 6)
+          Menu {
+            Picker("口径", selection: $basis) {
+              Text("实际净付款").tag(FinanceRules.Basis.actual)
+              Text("使用成本 · 期限均摊").tag(FinanceRules.Basis.term)
+              Text("使用成本 · 当下均摊").tag(FinanceRules.Basis.current)
+            }
+          } label: {
+            HStack(spacing: 3) {
+              Text(basis == .actual ? "实付" : basis == .term ? "期限" : "当下")
+              Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text2)
+              .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 10).frame(height: 32).background(Ink.raised, in: Capsule())
+              .padding(.vertical, 4).contentShape(Rectangle())
+          }.layoutPriority(1)
+        }
+        Text(caption).font(Ink.meta).monospacedDigit().foregroundStyle(Ink.text3)
+          .lineLimit(1).minimumScaleFactor(0.85)
       }
       if let budget, budget > 0 {
         VStack(alignment: .leading, spacing: 8) {
@@ -342,7 +345,7 @@ struct FinanceScreen: View {
           Button {
             editing = row
           } label: {
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
               VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
                 Text(
@@ -353,7 +356,7 @@ struct FinanceScreen: View {
                     row.data["necessary"]?.boolValue == false ? "非必要" : nil,
                   ].compactMap { $0 }.joined(separator: " · ")
                 ).font(.system(size: 12)).foregroundStyle(Ink.text3).lineLimit(2)
-              }.frame(maxWidth: .infinity, alignment: .leading)
+              }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
               Text(Money.format(FinanceRules.net(row))).font(.system(size: 16, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(FinanceRules.net(row) < 0 ? Ink.live : Ink.text)
                 .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
@@ -496,7 +499,7 @@ struct FinanceScreen: View {
       editing = row
     } label: {
       VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
           Text(row.title).font(Ink.row).foregroundStyle(ended ? Ink.text2 : Ink.text).lineLimit(1)
           if ended {
             Text("已结束").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.text3)
@@ -510,16 +513,18 @@ struct FinanceScreen: View {
         }
         Meter(value: planned > 0 ? min(1, Double(used) / Double(planned)) : 0, height: 3)
         HStack {
-          Text(ended ? "\(start.suffix(5)) — \(end.suffix(5)) · 用了 \(used) 天" : "\(Words.of(row.text("mode"))) · 已用 \(used) / \(planned) 天")
+          Text(ended ? "\(start.suffix(5)) — \(end.suffix(5)) · 用了\u{00A0}\(used)\u{00A0}天" : "\(Words.of(row.text("mode"))) · 已用\u{00A0}\(used)\u{00A0}/\u{00A0}\(planned)\u{00A0}天")
           Spacer()
         }.font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-        HStack(spacing: 14) {
-          Text("期限 ").foregroundStyle(Ink.text3) + Text(format(.term)).foregroundStyle(Ink.text2)
-          Text("当下 ").foregroundStyle(Ink.text3) + Text(format(.current)).foregroundStyle(Ink.text)
-          Spacer()
-          Text("日均").foregroundStyle(Ink.text3)
+        HStack(spacing: 12) {
+          (Text("期限 ").foregroundStyle(Ink.text3) + Text(format(.term)).foregroundStyle(Ink.text2))
+            .lineLimit(1).minimumScaleFactor(0.8)
+          (Text("当下 ").foregroundStyle(Ink.text3) + Text(format(.current)).foregroundStyle(Ink.text))
+            .lineLimit(1).minimumScaleFactor(0.8)
+          Spacer(minLength: 4)
+          Text("日均").foregroundStyle(Ink.text3).lineLimit(1).fixedSize(horizontal: true, vertical: false)
         }.font(.system(size: 12, weight: .medium)).monospacedDigit()
-      }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading).contentShape(Rectangle())
     }.buttonStyle(.plain).cardRow()
   }
 

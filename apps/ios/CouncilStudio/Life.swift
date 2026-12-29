@@ -132,9 +132,13 @@ struct MetricMonth: View {
     let duplicates = days.values.filter { $0.count > 1 }.flatMap { $0 }.sorted { ($0.text("day"), $0.id) < ($1.text("day"), $1.id) }
     Card(icon: "chart.xyaxis.line", title: metric.title, meta: "缺日不计均") {
       MonthBar(month: $month)
+      let avgText: String = summary.average.map { v in
+        let r = (v * 100).rounded() / 100
+        return r == r.rounded() ? String(Int(r)) : String(format: "%g", r)
+      } ?? "—"
       StatRow(items: [
         ("记录", "\(summary.count) 天"),
-        ("平均", summary.average.map { String(format: "%.2f", $0) } ?? "—"),
+        ("平均", avgText),
         ("最高", summary.maximum.map(TodayMetricsCard.number) ?? "—"),
         ("最低", summary.minimum.map(TodayMetricsCard.number) ?? "—"),
       ])
@@ -156,7 +160,8 @@ struct MetricMonth: View {
         ForEach(duplicates) { row in
           let value = row.data["value"]?.numberValue
           let amount = value.map(TodayMetricsCard.number) ?? "未填数值"
-          Text("\(row.text("day")) · \(amount) · \(row.text("note", row.id))")
+          let note = row.text("note").trimmingCharacters(in: .whitespacesAndNewlines)
+          Text("\(row.text("day")) · \(amount) · \(note.isEmpty ? "无备注" : note)")
             .font(Ink.meta)
             .monospacedDigit()
             .foregroundStyle(Ink.text3)
@@ -186,7 +191,8 @@ struct DaysScreen: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text(n == 0 ? "就是今天" : "\(n)").font(.system(size: 64, weight: .semibold, design: .rounded))
                 .monospacedDigit().foregroundStyle(n == 0 ? Ink.amber : Ink.text)
-              if n > 0 { Text("天后").font(Ink.body).foregroundStyle(Ink.text2) }
+                .lineLimit(1).minimumScaleFactor(0.6)
+              if n > 0 { Text("天后").font(Ink.body).foregroundStyle(Ink.text2).fixedSize(horizontal: true, vertical: false) }
             }
             Text(CalendarDays.string(first.date) + " · " + DayRule.lunarText(first.date)).font(Ink.meta)
               .monospacedDigit()
@@ -237,11 +243,11 @@ struct DaysScreen: View {
     Button { editing = item } label: {
       HStack(alignment: .center, spacing: 8) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(item.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2)
+          Text(item.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
           Text(
             (date.map(CalendarDays.string) ?? "日期待检查") + " · "
               + (item.text("calendar") == "lunar" ? "农历" : "公历") + " · " + Words.of(item.text("repeat"))
-          ).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+          ).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3).multilineTextAlignment(.leading)
         }
         Spacer(minLength: 6)
         if let n = remaining {
@@ -461,10 +467,11 @@ struct ChecklistsScreen: View {
                 if on { checked.remove(item.id) } else { checked.insert(item.id) }
                 save(current, run: run, day: day, state: state, checked: checked)
               } label: {
-                HStack(spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
                   Ring(value: on ? 1 : 0, size: 24)
                   Text(item.label).font(.system(size: 17)).foregroundStyle(on ? Ink.text3 : Ink.text)
                     .strikethrough(on, color: Ink.text3)
+                    .multilineTextAlignment(.leading)
                   Spacer()
                 }.padding(.vertical, 13)
               }.buttonStyle(.row).sensoryFeedback(.success, trigger: on) { _, new in new }

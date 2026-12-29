@@ -2169,10 +2169,10 @@ function MobileTaskGraph({
   now: number;
 }) {
   const [zoom, setZoom] = useState(1);
-  const nodeW = 138;
-  const nodeH = 62;
-  const stepX = 154;
-  const stepY = 98;
+  const nodeW = 144;
+  const nodeH = 74;
+  const stepX = 160;
+  const stepY = 110;
   const maxCols = Math.max(1, ...layers.map((l) => l.length));
   const boardW = Math.max(296, maxCols * stepX + 20);
   const boardH = Math.max(240, layers.length * stepY + 24);

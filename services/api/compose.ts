@@ -63,6 +63,8 @@ export function composeRules(): Rules {
     const guard: Rules[typeof target] = {
       async checkDelete(row: AnyEntity, reader: Reader) {
         await existing?.(row as never, reader);
+        if (target === "domain" && await reader.count("sprint", { contains: { domains: row.id } }))
+          throw new Error("REFERENCED_BY_LIVE_RECORD:sprint");
         for (const { source, field } of incoming)
           if (await reader.count(source, { eq: { [field]: row.id } }))
             throw new Error("REFERENCED_BY_LIVE_RECORD:" + source);

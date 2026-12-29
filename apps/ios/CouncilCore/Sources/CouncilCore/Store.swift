@@ -58,6 +58,15 @@ public struct PendingOperation: Identifiable, Sendable, Equatable {
   public let error: String?
   public let server: Record?
   public let recoveryDraft: Record?
+
+  public var isSprintClose: Bool {
+    entityType == "sprint" && Self.isSprintClose(data)
+  }
+
+  static func isSprintClose(_ payload: Data) -> Bool {
+    let command = try? JSONDecoder().decode(Command.self, from: payload)
+    return command?.entityType == "sprint" && command?.data?["closeBasis"]?.stringValue != nil
+  }
 }
 
 /// The device's local database.
@@ -75,6 +84,7 @@ public actor CouncilStore {
   private static let encoder = JSONEncoder()
   private static let decoder = JSONDecoder()
   private static let schemaRefreshKey = "refreshExpandedFields"
+  public static let sprintReviewMessage = "本期记录有冲突。请先留存复盘草稿，再取消这次结束或换期，核对后重新提交。"
   private static let schemaReviewMessage = "此修改来自升级前的缓存。请核对服务器版本后重新编辑。"
 
   public init(path: String) throws {
@@ -109,7 +119,7 @@ public actor CouncilStore {
       for field in spec.fields where !existing.contains(field.column) {
         try db.execute(
           sql: "ALTER TABLE \"\(spec.table)\" ADD COLUMN \"\(field.column)\" \(field.storage)")
-        if ["transferPeerId", "showMealTypes", "archived"].contains(field.name) {
+        if ["transferPeerId", "showMealTypes", "archived", "completedOn", "recordedUnit", "closeBasis", "closedDay"].contains(field.name) {
           try db.execute(sql: """
             INSERT OR IGNORE INTO metadata SELECT ?, '1' WHERE EXISTS (
               SELECT 1 FROM metadata WHERE key='cursor')
@@ -326,6 +336,19 @@ public actor CouncilStore {
   ) throws -> [TrashRules.Reference] {
     let types = Set(targets.map(\.entityType))
     var refs: [TrashRules.Reference] = []
+    // The period-level selection is a list, not a single generated reference.
+    if types.contains("domain") {
+      let roots = try fetch(db, Query("sprint", includeDeleted: true)) + shadows.filter { $0.type == "sprint" }
+      for root in roots {
+        for id in root.data["domains"]?.strings ?? [] {
+          let target = PurgeTrashTarget(entityType: "domain", entityId: id)
+          if targets.contains(TrashRules.key(target)) {
+            refs.append(.init(source: .init(entityType: "sprint", entityId: root.id),
+              target: target, deleted: root.deleted))
+          }
+        }
+      }
+    }
     for spec in EntitySchema.all {
       for field in spec.fields {
         guard let targetType = field.target, types.contains(targetType) else { continue }
@@ -484,6 +507,9 @@ public actor CouncilStore {
     }
     try database.write { db in
       guard let editBase else {
+        if type == "sprintEntry", let existing = try Self.fetchOne(db, type: type, id: id), !existing.deleted {
+          throw StoreError.editChanged
+        }
         try Self.enqueue(db, type: type, id: id, action: "put", data: data)
         return
       }
@@ -643,6 +669,16 @@ public actor CouncilStore {
       throw StoreError.unresolvedConflict
     }
     let current = try fetchOne(db, type: type, id: id)
+    var data = data
+    if type.hasPrefix("sprint") {
+      data = try SprintRules.checkedWrite(type: type, id: id, action: action, data: data,
+        current: current, today: BusinessDate.day(), get: { try fetchOne(db, type: $0, id: $1) },
+        list: { try fetch(db, $0) }, conflicts: {
+          Set(try String.fetchAll(db, sql: """
+            SELECT entity_id FROM operations WHERE entity_type LIKE 'sprint%' AND state IN ('conflict','error')
+            """))
+        })
+    }
     if type == "walletEntry", batchId == nil,
        (data?["transferPeerId"]?.stringValue != nil ||
         (current?.text("transferPeerId").isEmpty == false && !isNotePatch(action, data))) {
@@ -671,7 +707,7 @@ public actor CouncilStore {
         throw StoreError.futureEntry
       }
     }
-    if action == "delete", ["domain", "category", "wallet", "asset", "activity", "checklist"].contains(type) {
+    if action == "delete", ["domain", "category", "wallet", "asset", "activity", "checklist", "sprint", "sprintLine", "sprintStage"].contains(type) {
       let target = PurgeTrashTarget(entityType: type, entityId: id)
       let references = try trashReferences(db, targets: [TrashRules.key(target)], shadows: [], operations: [])
       if references.contains(where: { !$0.deleted }) { throw StoreError.stillReferenced }
@@ -754,6 +790,33 @@ public actor CouncilStore {
     try database.read { db in try Self.operations(db) }
   }
 
+  /// The peer and our unsent change may both be version N + 1 with different
+  /// values. A rejected write voids only later reviews of its own period.
+  private static func holdSprintReview(_ db: Database, type: String, id: String, operation: String) throws {
+    guard type.hasPrefix("sprint"), type != "sprint" else { return }
+    let reviews = try Row.fetchAll(db, sql: """
+      SELECT id,entity_id,batch_id,payload FROM operations
+      WHERE entity_type='sprint' AND state='queued'
+        AND sequence > (SELECT sequence FROM operations WHERE id=?)
+      """, arguments: [operation])
+    guard !reviews.isEmpty else { return }
+    // A removed row is absent from the live proof but still belongs to its
+    // original period. SQLite retains its parent links until trash is purged.
+    let item = try fetchOne(db, type: type, id: id)
+    let stage = type == "sprintNode" ? try fetchOne(db, type: "sprintStage", id: item?.text("stageId") ?? "") : nil
+    let line = type == "sprintLine" ? item :
+      try fetchOne(db, type: "sprintLine", id: (stage ?? item)?.text("lineId") ?? "")
+    for review in reviews {
+      let command = try decoder.decode(Command.self, from: review["payload"])
+      guard let proof = command.data?["closeBasis"]?.stringValue,
+        line?.text("sprintId") == command.entityId || proof.contains("|\(id.lowercased())@")
+      else { continue }
+      try db.execute(sql: """
+        UPDATE operations SET state='error', error=? WHERE state='queued' AND (id=? OR batch_id=?)
+        """, arguments: [sprintReviewMessage, command.operationId, review["batch_id"] as String?])
+    }
+  }
+
   /// Claiming an operation for sending fails if it was undone in the meantime.
   @discardableResult public func mark(_ op: PendingOperation, state: String, error: String? = nil)
     throws -> Bool
@@ -763,7 +826,11 @@ public actor CouncilStore {
         sql: "UPDATE operations SET state=?,error=? WHERE id=?"
           + (state == "sending" ? " AND state IN ('queued','sending')" : ""),
         arguments: [state, error, op.id])
-      return db.changesCount == 1
+      let changed = db.changesCount == 1
+      if changed && state == "error" {
+        try Self.holdSprintReview(db, type: op.entityType, id: op.entityId, operation: op.id)
+      }
+      return changed
     }
   }
 
@@ -794,6 +861,12 @@ public actor CouncilStore {
     try database.write { db in
       try db.execute(sql: "UPDATE operations SET state='error',error=? WHERE batch_id=?",
         arguments: [message, id])
+      let children = try Row.fetchAll(db, sql: """
+        SELECT id,entity_id,entity_type FROM operations WHERE batch_id=? AND entity_type LIKE 'sprint%'
+        """, arguments: [id])
+      for child in children {
+        try Self.holdSprintReview(db, type: child["entity_type"], id: child["entity_id"], operation: child["id"])
+      }
       if let conflictId {
         try db.execute(sql: """
           UPDATE operations SET state='conflict',server=? WHERE batch_id=? AND entity_id=?
@@ -814,6 +887,7 @@ public actor CouncilStore {
     try database.write { db in
       try db.execute(
         sql: "UPDATE operations SET state='conflict',server=? WHERE id=?", arguments: [data, op.id])
+      try Self.holdSprintReview(db, type: op.entityType, id: op.entityId, operation: op.id)
     }
   }
 
@@ -915,6 +989,7 @@ public actor CouncilStore {
         guard later == 0 else { throw StoreError.laterEdits }
       }
       for member in group {
+        try Self.holdSprintReview(db, type: member["entity_type"], id: member["entity_id"], operation: member["id"])
         try db.execute(sql: "DELETE FROM operations WHERE id=?", arguments: [member["id"] as String])
         try Self.rebuild(db, type: member["entity_type"], id: member["entity_id"])
       }
@@ -945,6 +1020,11 @@ public actor CouncilStore {
             "SELECT * FROM operations WHERE entity_id=? AND state IN ('conflict','error') ORDER BY sequence LIMIT 1",
           arguments: [entityId])
       else { return }
+      if keepLocal, row["entity_type"] as String == "sprint",
+         try Data.fetchAll(db, sql: "SELECT payload FROM operations WHERE entity_id=?", arguments: [entityId])
+           .contains(where: PendingOperation.isSprintClose) {
+        throw SprintRules.InputError(message: Self.sprintReviewMessage)
+      }
       if keepLocal, row["error"] as String? == Self.schemaReviewMessage {
         throw StoreError.schemaReview
       }
@@ -993,6 +1073,11 @@ public actor CouncilStore {
   private static func settleBatch(_ db: Database, id: String, keepLocal: Bool) throws {
     let members = try Row.fetchAll(db, sql: "SELECT * FROM operations WHERE batch_id=? ORDER BY sequence",
       arguments: [id])
+    if keepLocal && members.contains(where: {
+      $0["entity_type"] as String == "sprint" && PendingOperation.isSprintClose($0["payload"])
+    }) {
+      throw SprintRules.InputError(message: sprintReviewMessage)
+    }
     if keepLocal && members.count == 2 &&
       Set(members.map { $0["entity_type"] as String }) == ["idea", "journal"] {
       throw StoreError.editChanged

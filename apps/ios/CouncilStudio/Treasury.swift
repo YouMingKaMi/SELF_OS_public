@@ -57,9 +57,75 @@ enum Yuan {
     guard let value else { return "数量未知" }
     let n = NSDecimalNumber(decimal: value)
     let f = NumberFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
     f.numberStyle = .decimal
     f.maximumFractionDigits = 12
     return f.string(from: n) ?? n.stringValue
+  }
+
+  /// Compact display quantity for overview lists and flow rows:
+  /// - Stablecoins / fiat / stocks: max 2 decimal places (trimmed trailing zeros; tiny non-zero uses 4 sig figs)
+  /// - Crypto (BTC/ETH/etc.): >=100 -> 2 dec, >=1 -> 4 dec, <1 -> 4 significant fractional digits (e.g. 0.01461 BTC, 0.1019 ETH)
+  /// Asset detail "总数量" and editors retain full 12-decimal `Yuan.quantity`.
+  static func compactQuantity(_ value: Decimal?, asset: Record? = nil) -> String {
+    guard let value else { return "数量未知" }
+    if value == 0 { return "0" }
+    let mag = value < 0 ? -value : value
+    let kind = asset?.text("kind") ?? ""
+    let isTwoDec = kind == "stock" || kind == "fiat" || (asset.map(TreasuryCostRules.isStablecoin) ?? false)
+
+    func leadingFracZeros(_ d: Decimal) -> Int {
+      guard d > 0 && d < 1 else { return 0 }
+      let tenth = Decimal(sign: .plus, exponent: -1, significand: 1)
+      var scaled = d
+      var zeros = 0
+      while scaled < tenth && zeros < 11 {
+        scaled *= 10
+        zeros += 1
+      }
+      return zeros
+    }
+
+    let scale: Int
+    if isTwoDec {
+      let two = rounded(mag, scale: 2)
+      scale = two > 0 ? 2 : min(12, leadingFracZeros(mag) + 4)
+    } else if mag >= 100 {
+      scale = 2
+    } else if mag >= 1 {
+      scale = 4
+    } else {
+      scale = min(12, leadingFracZeros(mag) + 4)
+    }
+
+    let r = rounded(value, scale: scale)
+    let f = NumberFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.numberStyle = .decimal
+    f.usesGroupingSeparator = true
+    f.minimumFractionDigits = 0
+    f.maximumFractionDigits = scale
+    return f.string(from: NSDecimalNumber(decimal: r)) ?? quantity(r)
+  }
+
+  /// Display unit after asset quantity: numeric stock codes (e.g. 01810) show "股" so numbers never mash together.
+  static func quantityUnit(for asset: Record?) -> String {
+    guard let asset else { return "" }
+    let sym = asset.text("symbol").trimmingCharacters(in: .whitespacesAndNewlines)
+    if asset.text("kind") == "stock" && !sym.isEmpty && sym.allSatisfy(\.isNumber) {
+      return "股"
+    }
+    return sym
+  }
+
+  /// Subtle stock ticker next to name when symbol is numeric (e.g. 小米 01810).
+  static func titleCode(for asset: Record?) -> String? {
+    guard let asset else { return nil }
+    let sym = asset.text("symbol").trimmingCharacters(in: .whitespacesAndNewlines)
+    if asset.text("kind") == "stock" && !sym.isEmpty && sym.allSatisfy(\.isNumber) {
+      return sym
+    }
+    return nil
   }
 }
 
@@ -479,16 +545,38 @@ struct AssetRow: View {
   var body: some View {
     HStack(spacing: 10) {
       // Letters read well as a badge (BTC, NVDA); numeric codes (01810) do not, so use the name.
-      let symbol = asset.text("symbol")
-      Text(symbol.contains { $0.isLetter } ? String(symbol.prefix(4)) : String(asset.title.prefix(2)))
-        .font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(Ink.text)
+      let symbol = asset.text("symbol").trimmingCharacters(in: .whitespacesAndNewlines)
+      let isLatin = symbol.contains { $0.isLetter }
+      let badgeText = isLatin ? String(symbol.prefix(4)).uppercased() : String(asset.title.prefix(2))
+      let badgeFontSize: CGFloat = isLatin ? (badgeText.count >= 4 ? 9.5 : 10.5) : 12
+      let qtyUnit = Yuan.quantityUnit(for: asset)
+      let titleCode = Yuan.titleCode(for: asset)
+      Text(badgeText)
+        .font(.system(size: badgeFontSize, weight: .bold, design: .rounded)).foregroundStyle(Ink.text)
         .lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.horizontal, 4)
         .frame(width: 38, height: 38).background(Ink.raised, in: Circle())
-      VStack(alignment: .leading, spacing: 2) {
-        Text(asset.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
-        Text(Yuan.quantity(total?.quantity) + (symbol.isEmpty ? "" : " " + symbol) + (wallets > 1 ? " · \(wallets) 个钱包" : ""))
+      VStack(alignment: .leading, spacing: 2.5) {
+        HStack(alignment: .center, spacing: 5) {
+          Text(asset.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
+          if let titleCode {
+            Text(titleCode)
+              .font(.system(size: 11, weight: .medium)).monospacedDigit()
+              .foregroundStyle(Ink.text3)
+              .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+          }
+          if wallets > 1 {
+            Text("\(wallets) 钱包")
+              .font(.system(size: 10, weight: .medium)).monospacedDigit()
+              .foregroundStyle(Ink.text3)
+              .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+              .background(Ink.raised, in: Capsule())
+          }
+        }
+        Text(Yuan.compactQuantity(total?.quantity, asset: asset) + (qtyUnit.isEmpty ? "" : " " + qtyUnit))
           .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-          .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+          .lineLimit(1).minimumScaleFactor(0.85)
         if let cost, cost.hasCost {
           HStack(spacing: 6) {
             if let avg = cost.averageCost {
@@ -628,9 +716,10 @@ struct AssetScreen: View {
                   .monospacedDigit().foregroundStyle(Ink.text).layoutPriority(1)
               }
               if let part { Meter(value: part, height: 3) }
-              Text(Yuan.quantity(quantity) + (symbol.isEmpty ? "" : " " + symbol) + (part.map { String(format: " · %.1f%%", $0 * 100) } ?? ""))
+              let holderUnit = Yuan.quantityUnit(for: asset)
+              Text(Yuan.compactQuantity(quantity, asset: asset) + (holderUnit.isEmpty ? "" : " " + holderUnit) + (part.map { String(format: " · %.1f%%", $0 * 100) } ?? ""))
                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
-            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading).contentShape(Rectangle())
           }.buttonStyle(.plain).cardRow()
         }
         if !others.isEmpty || holders.isEmpty {
@@ -703,9 +792,12 @@ struct AccountScreen: View {
       Section {
         ForEach(assets) { asset in
           let quantity = scoped.assets[asset.id]?.byWallet[walletId] ?? 0
+          let u = Yuan.quantityUnit(for: asset)
+          let code = Yuan.titleCode(for: asset)
           Button { sheet = .holding(walletId: walletId, assetId: asset.id) } label: {
             TreasuryRow(
-              title: asset.title, detail: Yuan.quantity(quantity) + " " + asset.text("symbol"),
+              title: code.map { "\(asset.title) \($0)" } ?? asset.title,
+              detail: Yuan.compactQuantity(quantity, asset: asset) + (u.isEmpty ? "" : " " + u),
               value: scoped.assets[asset.id]?.price.map { quantity * $0 }, unit: studio.unit(of: asset))
           }.buttonStyle(.plain).cardRow()
         }
@@ -816,23 +908,24 @@ struct FlowSection: View {
           }
           return ""
         }()
+        let entryAsset = studio.record(entry.text("assetId"), in: "asset")
         let amountDisplay: (text: String, color: Color, sub: String) = {
           if set, let change, let delta = change.delta {
-            let afterText = Yuan.quantity(change.after)
+            let afterText = Yuan.compactQuantity(change.after, asset: entryAsset)
             if delta > 0 {
-              return ("+" + Yuan.quantity(delta), Ink.live, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
+              return ("+" + Yuan.compactQuantity(delta, asset: entryAsset), Ink.live, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
             } else if delta < 0 {
-              return ("−" + Yuan.quantity(-delta), Ink.danger, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
+              return ("−" + Yuan.compactQuantity(-delta, asset: entryAsset), Ink.danger, "\(timeText) · 余额 \(afterText)\(unitSuffix)")
             } else {
               return ("0", Ink.text3, "\(timeText) · 余额未变（\(afterText)\(unitSuffix)）")
             }
           }
           if set {
-            let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.quantity($0) } ?? entry.text("quantity")
+            let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.compactQuantity($0, asset: entryAsset) } ?? entry.text("quantity")
             return ("= " + formatted, Ink.text, "\(timeText) · 初始设定")
           }
           let absQty = CostMoney.parseDecimal(entry.text("quantity")).map { abs($0) }
-          let qtyText = absQty.map { Yuan.quantity($0) } ?? (negative ? String(entry.text("quantity").dropFirst()) : entry.text("quantity"))
+          let qtyText = absQty.map { Yuan.compactQuantity($0, asset: entryAsset) } ?? (negative ? String(entry.text("quantity").dropFirst()) : entry.text("quantity"))
           return ((negative ? "−" : "+") + qtyText, negative ? Ink.danger : Ink.live, timeText + costSuffix)
         }()
         VStack(alignment: .leading, spacing: 4) {
@@ -1264,7 +1357,7 @@ struct ValueHero: View {
       guard let firstQty = rawQuantityPoints.first?.quantity else { return nil }
       return lastQty - firstQty
     }()
-    let rangeLabel = range == 0 ? "全部时间" : "近 \(range) 天"
+    let rangeLabel = range == 0 ? "全部时间" : "近\u{00A0}\(range)\u{00A0}天"
 
     Card {
       if let chartMode, let modeLabel = quantityModeLabel {
@@ -1352,7 +1445,7 @@ struct ValueHero: View {
                   + Text("  " + (unit.isYuan ? rangeLabel : "\(rangeLabel)（按历史人民币）")).foregroundStyle(Ink.text3)
               }
               if report.unknownWallets > 0 {
-                out = out + Text((change == nil ? "" : " · ") + "\(report.unknownWallets) 项估值未知").foregroundStyle(Ink.text3)
+                out = out + Text((change == nil ? "" : " · ") + "\(report.unknownWallets)\u{00A0}项估值未知").foregroundStyle(Ink.text3)
               }
               return out
             }()
@@ -1965,7 +2058,8 @@ private struct AssetFlowAndEarnSection: View {
 
   private func buildAutoTradeRows() -> [AutoTradeRow] {
     guard !TreasuryCostRules.isStablecoin(asset) else { return [] }
-    let symbol = asset.text("symbol").isEmpty ? asset.title : asset.text("symbol")
+    let qtyUnit = Yuan.quantityUnit(for: asset)
+    let unitSuffix = qtyUnit.isEmpty ? "" : " " + qtyUnit
     let acceptedIds = Set(cost.points.filter { $0.kind == .buy || $0.kind == .sell }.map(\.id))
     guard !acceptedIds.isEmpty else { return [] }
 
@@ -1996,7 +2090,7 @@ private struct AssetFlowAndEarnSection: View {
             title: customReason ?? (isSpot ? "现货买入" : "自动定投买入"),
             badge: isSpot ? "自动现货" : "自动定投",
             isDca: !isSpot,
-            qtyLine: "\(formatFlowStamp(entry.text("at"))) · \(walletName(entry.text("walletId"))) · +\(Yuan.quantity(q)) \(symbol)",
+            qtyLine: "\(formatFlowStamp(entry.text("at"))) · \(walletName(entry.text("walletId"))) · +\(Yuan.compactQuantity(q, asset: asset))\(unitSuffix)",
             priceLine: "成交单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true))",
             amountText: CostMoney.format(amt, currency: cost.currency),
             amountColor: Ink.live
@@ -2017,7 +2111,7 @@ private struct AssetFlowAndEarnSection: View {
             title: customReason ?? (isSpot ? "现货卖出" : "自动卖出"),
             badge: isSpot ? "自动现货" : "自动",
             isDca: false,
-            qtyLine: "\(formatFlowStamp(entry.text("at"))) · \(walletName(entry.text("walletId"))) · −\(Yuan.quantity(q)) \(symbol)",
+            qtyLine: "\(formatFlowStamp(entry.text("at"))) · \(walletName(entry.text("walletId"))) · −\(Yuan.compactQuantity(q, asset: asset))\(unitSuffix)",
             priceLine: priceLine,
             amountText: proceeds.map { CostMoney.format($0, currency: cost.currency) } ?? "缺实收",
             amountColor: Ink.danger
@@ -2217,7 +2311,7 @@ private struct AssetFlowAndEarnSection: View {
           switch item {
           case .auto(let row):
             VStack(alignment: .leading, spacing: 3) {
-              HStack(alignment: .firstTextBaseline, spacing: 6) {
+              HStack(alignment: .center, spacing: 6) {
                 Text(row.title).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
                 Text(row.badge)
                   .font(.system(size: 10, weight: .medium))
@@ -2383,7 +2477,8 @@ private struct AssetFlowAndEarnSection: View {
     let timeText = formatFlowStamp(entry.text("at"))
     let wName = walletName(entry.text("walletId"))
     let reason = entry.text("reason").trimmingCharacters(in: .whitespacesAndNewlines)
-    let unitSuffix = symbol.isEmpty ? "" : " " + symbol
+    let qtyUnit = Yuan.quantityUnit(for: asset)
+    let unitSuffix = qtyUnit.isEmpty ? (symbol.isEmpty ? "" : " " + symbol) : " " + qtyUnit
 
     let tagLabel: String = {
       if pureCost {
@@ -2407,7 +2502,7 @@ private struct AssetFlowAndEarnSection: View {
         if kind == "buy", let amt, q > 0 {
           let unitAvg = CostMoney.fixed(amt / q, scale: 12)
           return (
-            "\(timeText) · +\(Yuan.quantity(q))\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)"),
+            "\(timeText) · +\(Yuan.compactQuantity(q, asset: asset))\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)"),
             "单价 \(CostMoney.format(unitAvg, currency: cost.currency, unitPrice: true)) · 仅补成本",
             CostMoney.format(amt, currency: cost.currency),
             Ink.live
@@ -2421,7 +2516,7 @@ private struct AssetFlowAndEarnSection: View {
           return "按原均价扣减成本 · 仅补成本"
         }()
         return (
-          "\(timeText) · −\(Yuan.quantity(q))\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)"),
+          "\(timeText) · −\(Yuan.compactQuantity(q, asset: asset))\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)"),
           priceDesc,
           amt.map { CostMoney.format($0, currency: cost.currency) } ?? "卖出",
           Ink.danger
@@ -2429,21 +2524,21 @@ private struct AssetFlowAndEarnSection: View {
       }
 
       if set, let change = changes[entry.id], let delta = change.delta {
-        let afterText = Yuan.quantity(change.after)
+        let afterText = Yuan.compactQuantity(change.after, asset: asset)
         let sub = "\(timeText) · 余额 \(afterText)\(unitSuffix)" + (reason.isEmpty ? "" : " · \(reason)")
-        if delta > 0 { return (sub, nil, "+" + Yuan.quantity(delta), Ink.live) }
-        if delta < 0 { return (sub, nil, "−" + Yuan.quantity(-delta), Ink.danger) }
+        if delta > 0 { return (sub, nil, "+" + Yuan.compactQuantity(delta, asset: asset), Ink.live) }
+        if delta < 0 { return (sub, nil, "−" + Yuan.compactQuantity(-delta, asset: asset), Ink.danger) }
         return ("\(timeText) · 余额未变（\(afterText)\(unitSuffix)）" + (reason.isEmpty ? "" : " · \(reason)"), nil, "0", Ink.text3)
       }
       if set {
-        let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.quantity($0) } ?? entry.text("quantity")
+        let formatted = CostMoney.parseDecimal(entry.text("quantity")).map { Yuan.compactQuantity($0, asset: asset) } ?? entry.text("quantity")
         return ("\(timeText) · 初始设定" + (reason.isEmpty ? "" : " · \(reason)"), nil, "= " + formatted, Ink.text)
       }
 
       let rawQty = entry.text("quantity")
       let negative = rawQty.hasPrefix("-")
       let absQty = CostMoney.parseDecimal(rawQty).map { abs($0) }
-      let figText = (negative ? "−" : "+") + (absQty.map { Yuan.quantity($0) } ?? (negative ? String(rawQty.dropFirst()) : rawQty))
+      let figText = (negative ? "−" : "+") + (absQty.map { Yuan.compactQuantity($0, asset: asset) } ?? (negative ? String(rawQty.dropFirst()) : rawQty))
       let costLine: String? = {
         guard !stablecoin else { return nil }
         let kind = entry.text("costKind")
@@ -2474,7 +2569,7 @@ private struct AssetFlowAndEarnSection: View {
     }()
 
     VStack(alignment: .leading, spacing: 4) {
-      HStack(alignment: .firstTextBaseline, spacing: 6) {
+      HStack(alignment: .center, spacing: 6) {
         Text(wName).font(Ink.row).foregroundStyle(Ink.text).lineLimit(1)
         Text(tagLabel)
           .font(.system(size: 10, weight: .medium))

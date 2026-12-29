@@ -750,16 +750,20 @@ public struct SprintFields: EntityFields {
   public var startDay: String
   public var endDay: String
   public var status: String
+  public var closedDay: String?
+  public var closeBasis: String?
   public var domains: [String]?
   public var result: String?
   public var order: Double?
-  public init(name: String, goal: String, why: String? = nil, startDay: String, endDay: String, status: String, domains: [String]? = nil, result: String? = nil, order: Double? = nil) {
+  public init(name: String, goal: String, why: String? = nil, startDay: String, endDay: String, status: String, closedDay: String? = nil, closeBasis: String? = nil, domains: [String]? = nil, result: String? = nil, order: Double? = nil) {
     self.name = name
     self.goal = goal
     self.why = why
     self.startDay = startDay
     self.endDay = endDay
     self.status = status
+    self.closedDay = closedDay
+    self.closeBasis = closeBasis
     self.domains = domains
     self.result = result
     self.order = order
@@ -778,6 +782,8 @@ public struct SprintFields: EntityFields {
     self.startDay = startDay
     self.endDay = endDay
     self.status = status
+    self.closedDay = record.data["closedDay"]?.stringValue
+    self.closeBasis = record.data["closeBasis"]?.stringValue
     self.domains = record.data["domains"]?.stringsValue
     self.result = record.data["result"]?.stringValue
     self.order = record.data["order"]?.numberValue
@@ -790,6 +796,8 @@ public struct SprintFields: EntityFields {
     data["startDay"] = .string(startDay)
     data["endDay"] = .string(endDay)
     data["status"] = .string(status)
+    if let closedDay { data["closedDay"] = .string(closedDay) }
+    if let closeBasis { data["closeBasis"] = .string(closeBasis) }
     if let domains { data["domains"] = .array(domains.map(JSONValue.string)) }
     if let result { data["result"] = .string(result) }
     if let order { data["order"] = .number(order) }
@@ -901,13 +909,15 @@ public struct SprintNodeFields: EntityFields {
   public var meta: String?
   public var planDay: Int?
   public var completedDay: Int?
+  public var completedOn: String?
   public var order: Int?
-  public init(stageId: String, title: String, meta: String? = nil, planDay: Int? = nil, completedDay: Int? = nil, order: Int? = nil) {
+  public init(stageId: String, title: String, meta: String? = nil, planDay: Int? = nil, completedDay: Int? = nil, completedOn: String? = nil, order: Int? = nil) {
     self.stageId = stageId
     self.title = title
     self.meta = meta
     self.planDay = planDay
     self.completedDay = completedDay
+    self.completedOn = completedOn
     self.order = order
   }
   public init?(_ record: Record) {
@@ -920,6 +930,7 @@ public struct SprintNodeFields: EntityFields {
     self.meta = record.data["meta"]?.stringValue
     self.planDay = record.data["planDay"]?.numberValue.map { Int($0) }
     self.completedDay = record.data["completedDay"]?.numberValue.map { Int($0) }
+    self.completedOn = record.data["completedOn"]?.stringValue
     self.order = record.data["order"]?.numberValue.map { Int($0) }
   }
   public var data: [String: JSONValue] {
@@ -929,6 +940,7 @@ public struct SprintNodeFields: EntityFields {
     if let meta { data["meta"] = .string(meta) }
     if let planDay { data["planDay"] = .number(Double(planDay)) }
     if let completedDay { data["completedDay"] = .number(Double(completedDay)) }
+    if let completedOn { data["completedOn"] = .string(completedOn) }
     if let order { data["order"] = .number(Double(order)) }
     return data
   }
@@ -939,11 +951,13 @@ public struct SprintEntryFields: EntityFields {
   public var lineId: String
   public var day: String
   public var amount: Double?
+  public var recordedUnit: String?
   public var note: String?
-  public init(lineId: String, day: String, amount: Double? = nil, note: String? = nil) {
+  public init(lineId: String, day: String, amount: Double? = nil, recordedUnit: String? = nil, note: String? = nil) {
     self.lineId = lineId
     self.day = day
     self.amount = amount
+    self.recordedUnit = recordedUnit
     self.note = note
   }
   public init?(_ record: Record) {
@@ -954,6 +968,7 @@ public struct SprintEntryFields: EntityFields {
     self.lineId = lineId
     self.day = day
     self.amount = record.data["amount"]?.numberValue
+    self.recordedUnit = record.data["recordedUnit"]?.stringValue
     self.note = record.data["note"]?.stringValue
   }
   public var data: [String: JSONValue] {
@@ -961,6 +976,7 @@ public struct SprintEntryFields: EntityFields {
     data["lineId"] = .string(lineId)
     data["day"] = .string(day)
     if let amount { data["amount"] = .number(amount) }
+    if let recordedUnit { data["recordedUnit"] = .string(recordedUnit) }
     if let note { data["note"] = .string(note) }
     return data
   }

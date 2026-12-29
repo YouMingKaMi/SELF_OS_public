@@ -175,12 +175,11 @@ struct ExcerptsScreen: View {
         Section {
           VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 4) {
-              Text("RANDOM REVISIT · 随机重温")
+              Text("随机重温")
                 .font(Ink.micro)
-                .tracking(1.0)
+                .tracking(0.8)
                 .foregroundStyle(Ink.text3)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
               Spacer(minLength: 4)
               Button("换一句") { pickRandom() }
                 .font(Ink.meta)

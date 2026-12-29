@@ -58,6 +58,7 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import kotlin.math.roundToInt
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -286,6 +287,7 @@ class MainActivity : ComponentActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(true)
+            textZoom = (resources.configuration.fontScale * 100f).roundToInt().coerceIn(90, 110)
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, false)
@@ -812,10 +814,10 @@ class MainActivity : ComponentActivity() {
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.connection_settings)
             .setView(field)
-            .setPositiveButton(R.string.connect_action, null)
+            .setPositiveButton(R.string.dialog_connect_action, null)
             .setNegativeButton(android.R.string.cancel, null)
             .apply {
-                if (shellMode != ShellMode.LOCAL) setNeutralButton(R.string.switch_to_local) { _, _ -> openLocalMode() }
+                if (shellMode != ShellMode.LOCAL) setNeutralButton(R.string.dialog_switch_to_local) { _, _ -> openLocalMode() }
             }
             .create()
         settingsDialog = dialog

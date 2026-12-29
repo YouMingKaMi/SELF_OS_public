@@ -148,11 +148,13 @@
 }
 .ma-row-desc {
   font-size: 12.5px;
-  line-height: 1.35;
+  line-height: 1.38;
   color: var(--text-3);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
 .ma-row-meta {
   display: flex;
@@ -367,7 +369,7 @@
   background: var(--surface-3);
   padding: 2px 8px;
   border-radius: 999px;
-  max-width: 140px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -471,10 +473,13 @@
   flex: 1;
   min-width: 0;
   font-size: 13.5px;
+  line-height: 1.32;
   color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 .ma-ladder-title.current {
   font-weight: 700;
@@ -554,6 +559,10 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+}
+.ma-cat-add-row .mk-field-input {
+  flex: 1;
+  width: auto;
 }
 
 /* ───────────── Auto-Synced Source Badge & Ready-to-Claim Glow ───────────── */

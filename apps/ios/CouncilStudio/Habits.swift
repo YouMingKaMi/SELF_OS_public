@@ -27,7 +27,7 @@ struct HabitLine: View {
       : kind == "checklist" ? Double(checked.filter(items.contains).count) / Double(max(items.count, 1))
       : done ? 1 : 0
     VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
+      HStack(alignment: .center, spacing: 8) {
         Button {
           if kind == "binary" { save(done ? 0 : 1, log: log, rule: rule) }
           if kind == "quantity" && !done { save(target, log: log, rule: rule) }
@@ -39,9 +39,10 @@ struct HabitLine: View {
           .accessibilityLabel(habit.title)
         VStack(alignment: .leading, spacing: 2) {
           Text(habit.title).font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.text)
-            .lineLimit(2)
+            .lineLimit(2).multilineTextAlignment(.leading)
           Text(caption(kind: kind, value: value, target: target, rule: rule, done: done))
             .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.text3)
+            .lineLimit(1).minimumScaleFactor(0.85)
         }.frame(maxWidth: .infinity, alignment: .leading)
         if kind == "quantity" {
           HStack(spacing: 0) {
@@ -112,8 +113,8 @@ struct HabitLine: View {
   func caption(kind: String, value: Double?, target: Double, rule: Record?, done: Bool) -> String {
     let unit = HabitRules.unit(habit: habit, rule: rule)
     if kind == "quantity" {
-      let unitSuffix = unit.isEmpty ? "" : " \(unit)"
-      return "\(number(value ?? 0)) / \(number(target))\(unitSuffix)" + (done ? " · 已达成" : "")
+      let unitSuffix = unit.isEmpty ? "" : "\u{00A0}\(unit)"
+      return "\(number(value ?? 0))/\(number(target))\(unitSuffix)"
     }
     if habit.text("status") == "paused" { return "计划暂停 · 可随手记录" }
     return done ? "已完成" : "待记录"
@@ -233,14 +234,16 @@ struct MonthCard: View {
       let completed = dates.filter { HabitRules.isComplete(habit: habit, day: $0, records: records) }.count
       return "\(Int((Double(completed) / Double(dates.count) * 100).rounded()))%"
     }
-    Card(icon: "calendar", title: habit.title, meta: "本月") {
+    let currentMonth = String(businessDay.prefix(7))
+    Card(icon: "calendar", title: habit.title, meta: month == currentMonth ? "本月" : month) {
       MonthBar(month: $month)
       // Totals only mean something for quantities; check-ins and checklists are about how often.
       StatRow(items: kind == "quantity"
         ? [
           ("记录", "\(summary.recordedDays)/\(days.count)"),
           ("完成", "\(summary.completedDays)"),
-          ("合计", mixedUnits ? "单位有变更" : number(quantity?.value ?? 0) + (quantity?.key.isEmpty == false ? " " + (quantity?.key ?? "") : "")),
+          (!mixedUnits && quantity?.key.isEmpty == false ? "合计(\(quantity!.key))" : "合计",
+           mixedUnits ? "多单位" : number(quantity?.value ?? 0)),
           ("日均", mixedUnits || summary.quantityDays == 0 ? "—" : number((quantity?.value ?? 0) / Double(summary.quantityDays))),
         ]
         : [

@@ -206,7 +206,8 @@ private struct ReadingRowContent: View {
   private var headline: some View {
     VStack(alignment: .leading, spacing: 3) {
       Text(title).font(Ink.body.weight(.semibold)).foregroundStyle(Ink.text)
-      if !source.isEmpty { Text(source).font(Ink.meta).foregroundStyle(Ink.text3) }
+        .lineLimit(expanded ? nil : 3).multilineTextAlignment(.leading)
+      if !source.isEmpty { Text(source).font(Ink.meta).foregroundStyle(Ink.text3).lineLimit(1) }
     }
   }
 }

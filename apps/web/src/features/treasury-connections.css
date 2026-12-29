@@ -486,6 +486,17 @@
 .tc-mobile .tc-bar {
   padding: 10px 12px;
 }
+.tc-mobile .tc-toggle {
+  height: auto;
+  min-height: 28px;
+  flex-wrap: wrap;
+  text-align: left;
+  white-space: normal;
+}
+.tc-mobile .tc-card-head {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
 .tc-mobile .tc-card-actions button,
 .tc-mobile .tc-confirm-actions button,
 .tc-mobile .tc-bar-actions button {

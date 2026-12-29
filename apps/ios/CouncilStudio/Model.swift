@@ -360,7 +360,7 @@ import WidgetKit
   ) async -> String? {
     error = nil
     do {
-      let daily = ["habitLog": "habitId", "metricLog": "metricId", "checklistRun": "checklistId"]
+      let daily = ["habitLog": "habitId", "metricLog": "metricId", "checklistRun": "checklistId", "sprintEntry": "lineId"]
       let stable = daily[type].flatMap { data[$0]?.text }.map {
         StableID.forKey(type + ":" + $0 + ":" + (data["day"]?.text ?? ""))
       }
@@ -736,24 +736,31 @@ import WidgetKit
     let deleting = command?.action == "delete" || command?.action == "batch-delete" || op.recoveryDraft?.deleted == true
     let action = deleting ? "删除" : command?.baseVersion == 0 ? "新建" : "修改"
     let metadata = command.map { "\(action) · \(Self.pendingTime($0.occurredAt))" } ?? action
-    let data = op.recoveryDraft?.data ?? command?.data ?? [:]
-    let keys = deleting ? [] : Self.pendingKeys(in: data, session: op.entityType == "session")
-    let local = deleting ? ["删除此记录"] : Self.pendingLines(data, keys: keys)
+    var data = op.recoveryDraft?.data ?? command?.data ?? [:]
+    if op.entityType == "sprintEntry" {
+      for key in ["day", "amount", "recordedUnit"] where data[key] == nil {
+        data[key] = localData?[key] ?? .null
+      }
+    }
+    let keys = deleting ? [] : Self.pendingKeys(in: data, type: op.entityType)
+    let local = deleting ? ["删除此记录"] : Self.pendingLines(data, type: op.entityType, keys: keys)
 
     let server = op.server.map { current in
       var serverKeys = keys
       if keys.isEmpty {
-        serverKeys = Self.pendingKeys(in: current.data, session: op.entityType == "session")
+        serverKeys = Self.pendingKeys(in: current.data, type: op.entityType)
       } else if op.entityType == "session", current.data["elapsedSeconds"] != nil, !keys.contains("elapsedSeconds") {
         serverKeys.insert("elapsedSeconds", at: min(3, serverKeys.count))
       }
-      let lines = current.deleted ? ["已移入回收站"] : Self.pendingLines(current.data, keys: serverKeys)
+      let lines = current.deleted ? ["已移入回收站"] : Self.pendingLines(current.data, type: op.entityType, keys: serverKeys)
       return (metadata: "v\(current.version) · \(Self.pendingTime(current.updatedAt))", lines: lines)
     }
     return (name.map { "\(kind) · \($0)" } ?? kind, metadata, local, server)
   }
 
   static let recordKindLabels: [String: String] = [
+    "sprint": "Sprint 计划", "sprintLine": "Sprint 线路", "sprintStage": "Sprint 阶段",
+    "sprintEntry": "Sprint 打卡", "sprintNode": "Sprint 节点",
     "department": "文件夹", "workspaceConfig": "工作区配置", "domain": "领域", "activity": "子领域",
     "problem": "问题", "solution": "方案", "practiceEvent": "推进事件", "session": "计时",
     "progress": "进展", "taskList": "清单", "task": "任务", "checklist": "准备清单",
@@ -767,6 +774,9 @@ import WidgetKit
   ]
   private static let pendingTitleKeys = ["title", "name", "text", "body"]
   private static let pendingFieldLabels = [
+    "amount": "当日数量", "recordedUnit": "记录单位", "completedOn": "实际完成日", "completedDay": "完成日偏移",
+    "closedDay": "实际结束日", "result": "复盘", "planDay": "计划日偏移", "total": "总目标", "weight": "权重",
+    "daily": "每日目标", "unit": "单位", "goal": "阶段目标", "why": "初衷", "order": "顺序", "meta": "说明",
     "title": "标题", "name": "名称", "body": "内容", "text": "内容", "note": "备注", "status": "状态",
     "day": "日期", "startDay": "日期", "scheduleDate": "日期", "endDay": "结束日期", "scheduleTime": "时间",
     "startedAt": "开始时间", "endedAt": "结束时间", "elapsedSeconds": "时长", "timerMode": "计时模式",
@@ -789,9 +799,20 @@ import WidgetKit
     return nil
   }
 
-  private static func pendingKeys(in data: [String: JSONValue], session: Bool) -> [String] {
-    let priority = (session ? ["status", "endedAt", "elapsedSeconds"] : []) + pendingTitleKeys
-    return priority.filter { data[$0] != nil } + data.keys.filter { !priority.contains($0) }.sorted()
+  private static func pendingKeys(in data: [String: JSONValue], type: String) -> [String] {
+    let priority: [String]
+    switch type {
+    case "session": priority = ["status", "endedAt", "elapsedSeconds"] + pendingTitleKeys
+    case "sprintEntry": priority = ["day", "amount", "recordedUnit", "note"]
+    case "sprint": priority = ["name", "status", "closedDay", "result", "goal"]
+    case "sprintNode": priority = ["title", "completedOn", "planDay", "meta"]
+    default: priority = pendingTitleKeys
+    }
+    let keys = priority.filter { data[$0] != nil } + data.keys.filter { !priority.contains($0) }.sorted()
+    guard type.hasPrefix("sprint") else { return keys }
+    return keys.filter {
+      $0 != "closeBasis" && !$0.hasSuffix("Id") && !($0 == "completedDay" && data["completedOn"] != nil)
+    }
   }
 
   private static func pendingTime(_ text: String) -> String {
@@ -802,10 +823,11 @@ import WidgetKit
     return format.string(from: date)
   }
 
-  private static func pendingLines(_ data: [String: JSONValue], keys: [String]) -> [String] {
+  private static func pendingLines(_ data: [String: JSONValue], type: String, keys: [String]) -> [String] {
     var lines = keys.prefix(4).map { key in
       let value = pendingValue(data[key], key: key)
-      let preview = value.count > 160 ? String(value.prefix(160)) + "…" : value
+      let draft = (type == "sprint" && key == "result") || (type == "sprintEntry" && key == "note")
+      let preview = !draft && value.count > 160 ? String(value.prefix(160)) + "…" : value
       return "\(pendingFieldLabels[key] ?? key)：\(preview)"
     }
     if keys.count > 4 { lines.append("等 \(keys.count) 项") }

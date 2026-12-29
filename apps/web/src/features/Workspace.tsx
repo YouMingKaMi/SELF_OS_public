@@ -1,3 +1,5 @@
+import { isSprintClose, reviewAgain } from "../data/sprint-validation.ts";
+import { sprintErrorMessage } from "./sprint-errors.ts";
 import { timeSummary } from "../../../../modules/practice/index.ts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./workspace.css";
@@ -977,7 +979,7 @@ export function Settings({
                   void importWorkspaceBackup(review.backup, "merge", review, () => setBackupMsg("已入队，正在核对同步结果…")).then(res => {
                     setReview(null);
                     setBackupMsg(importSummary(res));
-                  }).catch(err => setBackupMsg(err instanceof Error ? err.message : "导入失败"))
+                  }).catch(err => setBackupMsg(err instanceof Error ? (err.message.includes("SPRINT") ? sprintErrorMessage(err) : err.message) : "导入失败"))
                     .finally(() => setBackupImporting(false));
                 }}>确认导入</button>
               </div>
@@ -1066,6 +1068,7 @@ export function Settings({
               const batchMembers = p.batchId
                 ? pending.filter((op) => op.batchId === p.batchId)
                 : [];
+              const failedClose = isSprintClose(p) || batchMembers.some(isSprintClose);
               const isTransferBatch =
                 Boolean(p.batchId) &&
                 batchMembers.some((op) => op.entityType === "idea") &&
@@ -1076,31 +1079,33 @@ export function Settings({
                   <h3>{summary.title}</h3>
                   <p>{summary.metadata}</p>
                   <p>
-                    {isTransferBatch
+                    {failedClose ? reviewAgain : isTransferBatch
                       ? "另一端已修改原文，此次「想法 ↔ 原料」迁移未生效。请先采用服务器版本，再打开最新原文重新选段。"
                       : p.recoveryDraft
                         ? p.error
                         : p.state === "error"
-                          ? "无法提交：" + translateTreasuryError(p.error, String(p.error ?? "同步未通过校验"))
+                          ? "无法提交：" + (p.entityType.startsWith("sprint")
+                            ? sprintErrorMessage(p.error)
+                            : translateTreasuryError(p.error, String(p.error ?? "同步未通过校验")))
                           : "另一端已经修改这条记录，本机版本仍被保留。"}
                   </p>
-                  <blockquote>
+                  <blockquote className="selectable-text">
                     <strong>本机改动</strong>
                     {summary.local.map((line, index) => <div key={index}>{line}</div>)}
                   </blockquote>
                   {summary.server && (
-                    <blockquote>
+                    <blockquote className="selectable-text">
                       <strong>服务器当前 · {summary.server.metadata}</strong>
                       {summary.server.lines.map((line, index) => <div key={index}>{line}</div>)}
                     </blockquote>
                   )}
-                  {!isTransferBatch && (
+                  {!isTransferBatch && !failedClose && (
                     <button onClick={() => perform(settle(p.entityId, true))}>
                       重新提交本机版本
                     </button>
                   )}
                   <button onClick={() => perform(settle(p.entityId, false))}>
-                    {isTransferBatch
+                    {failedClose ? "取消这次结束或换期" : isTransferBatch
                       ? "采用服务器版本（之后重新选段）"
                       : "采用服务器版本 / 放弃本机修改"}
                   </button>

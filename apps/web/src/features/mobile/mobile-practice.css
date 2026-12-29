@@ -12,6 +12,10 @@
   color: var(--text-2);
   min-width: 0;
 }
+.mp-live-status > span:nth-child(2) {
+  flex: none;
+  white-space: nowrap;
+}
 .mp-live-dot {
   width: 7px;
   height: 7px;
@@ -36,6 +40,7 @@
   }
 }
 .mp-live-domain {
+  flex: 1;
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
@@ -76,15 +81,15 @@
 .mp-live-clock {
   flex: 1;
   min-width: 0;
-  font-size: 36px;
+  font-size: clamp(26px, 7.8vw, 34px);
   font-weight: 600;
   line-height: 1.05;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
 }
 .mp-live-clock.paused {
   color: var(--text-2);
@@ -93,6 +98,7 @@
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
+  padding: 0;
 }
 .mp-live-btns {
   display: flex;
@@ -252,6 +258,17 @@
   font-size: 12px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.mp-activity-meta > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mp-activity-meta > span:last-child {
+  flex: none;
+  white-space: nowrap;
 }
 .mp-activity-actions {
   display: flex;
@@ -548,8 +565,14 @@
   background: transparent;
   color: var(--text);
   text-align: left;
+  white-space: normal;
   height: auto;
   min-width: 0;
+}
+.mp-session-row .mk-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mp-session-row:hover:not(:disabled) {
   background: transparent;
@@ -630,6 +653,7 @@
 
 /* ───────────── Beta Pomodoro Rhythm & Streak ───────────── */
 .mp-pomo-live-pill {
+  flex: none;
   margin-left: auto;
   padding: 2px 8px;
   border-radius: 999px;
@@ -845,28 +869,38 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 9px 6px;
+  padding: 8px 5px;
   background: var(--surface);
   min-width: 0;
 }
 .mp-pomo-metric-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-3);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mp-pomo-metric-val {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 3px;
-  line-height: 1.2;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 .mp-pomo-metric-val strong {
-  font-size: 16px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text);
+}
+.mp-pomo-metric-sub {
+  font-size: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mp-pomo-dots {
   display: inline-flex;
@@ -903,12 +937,4 @@
 .mp-pomo-dots i[data-level="4"] {
   background: var(--text);
   box-shadow: 0 0 4px color-mix(in srgb, var(--text) 35%, transparent);
-}
-.mp-pomo-metric-sub {
-  font-size: 10.5px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

@@ -45,6 +45,9 @@ import {
   formatCostScaled,
   formatReturnPct,
   formatQuantity as showQty,
+  formatCompactQuantity as showCompactQty,
+  assetQuantityUnit,
+  assetTitleCode,
   formatSignedQty,
   isValidLocalDateTime,
   isValidSignedDecimal,
@@ -191,19 +194,27 @@ function formatDeltaEntry(
   change: EntryChange | undefined,
   unitName: string,
   plainWallet: boolean,
+  asset?: Entity,
 ): { title: string; sub: string; figure: string; tone: "up" | "down" | "muted" | "normal" } {
   const set = entry.data.mode === "set";
   const raw = str(entry, "quantity");
   const negative = raw.startsWith("-");
   const absRaw = negative ? raw.slice(1) : raw;
+  const parsedRaw = parseDecimal(raw);
+  const compactAbsRaw =
+    parsedRaw !== null
+      ? showCompactQty(parsedRaw < 0n ? -parsedRaw : parsedRaw, asset)
+      : absRaw;
+  const compactRaw =
+    parsedRaw !== null ? showCompactQty(parsedRaw, asset) : raw;
   const reason = str(entry, "reason");
   const timeText = formatDateTime(str(entry, "at"));
   const suffix = unitName ? " " + unitName : "";
 
   if (set && change && change.delta !== null) {
     const delta = change.delta;
-    const afterText = formatDecimal(change.after, 12);
-    const deltaAbs = formatDecimal(delta < 0n ? -delta : delta, 12);
+    const afterText = showCompactQty(change.after, asset);
+    const deltaAbs = showCompactQty(delta < 0n ? -delta : delta, asset);
     if (delta > 0n) {
       return {
         title: reason || (plainWallet ? `增加 ${deltaAbs} 元` : ""),
@@ -230,17 +241,17 @@ function formatDeltaEntry(
 
   if (set) {
     return {
-      title: reason || (plainWallet ? `初始设为 ${raw} 元` : ""),
+      title: reason || (plainWallet ? `初始设为 ${compactRaw} 元` : ""),
       sub: plainWallet ? timeText : `${timeText} · 初始设定`,
-      figure: `= ${raw}`,
+      figure: `= ${compactRaw}`,
       tone: "normal",
     };
   }
 
   return {
-    title: reason || (plainWallet ? (negative ? `减少 ${absRaw} 元` : `增加 ${absRaw} 元`) : ""),
+    title: reason || (plainWallet ? (negative ? `减少 ${compactAbsRaw} 元` : `增加 ${compactAbsRaw} 元`) : ""),
     sub: timeText,
-    figure: (negative ? "" : "+") + raw,
+    figure: (negative ? "-" : "+") + compactAbsRaw,
     tone: negative ? "down" : "up",
   };
 }
@@ -672,7 +683,8 @@ export function MobileTreasury({
                         const aUnit = unitOf(asset);
                         const cost = costs[asset.id];
                         const wCount = Object.values(aTotal?.byWallet ?? {}).filter((q) => q !== 0n).length;
-                        const symbol = str(asset, "symbol");
+                        const qtyUnit = assetQuantityUnit(asset);
+                        const titleCode = assetTitleCode(asset);
                         return (
                           <React.Fragment key={asset.id}>
                             {idx > 0 && <InkHairline inset={44} />}
@@ -687,14 +699,21 @@ export function MobileTreasury({
                                 {assetBadgeText(asset)}
                               </span>
                               <span className="mk-row-main">
-                                <span className="mk-row-title clamp-1">
-                                  {str(asset, "name")}
+                                <span className="mt-title-row">
+                                  <span className="mk-row-title clamp-1">
+                                    {str(asset, "name")}
+                                  </span>
+                                  {titleCode && (
+                                    <span className="mt-code-tag">{titleCode}</span>
+                                  )}
+                                  {wCount > 1 && (
+                                    <span className="mt-wallet-tag">{wCount} 钱包</span>
+                                  )}
                                 </span>
                                 <span className="mt-sub-inline">
                                   <span>
-                                    {showQty(aTotal?.quantity)}
-                                    {symbol ? ` ${symbol}` : ""}
-                                    {wCount > 1 ? ` · ${wCount} 个钱包` : ""}
+                                    {showCompactQty(aTotal?.quantity, asset)}
+                                    {qtyUnit ? ` ${qtyUnit}` : ""}
                                   </span>
                                   {q?.changePercent !== undefined && (
                                     <span
@@ -1106,10 +1125,11 @@ function ValueHeroCard({
     <InkCard>
       <div className="mt-hero-eyebrow">
         {title} · {unit.currency === "CNY" ? "折合人民币" : `以${unit.currency}计价`}
+        {report.unknown && report.known ? " · 已估" : ""}
         {note ? ` · ${note}` : ""}
       </div>
 
-      <InkFigure value={report.unknown && !report.known ? "估值未知" : (report.unknown ? "已估 " : "") + showMoney(report.total, unit)} size="lg" />
+      <InkFigure value={report.unknown && !report.known ? "估值未知" : showMoney(report.total, unit)} size="lg" />
 
       {report.known > 0 && unit.currency !== "CNY" && (
         <div className="mt-hero-subval">≈ {money(report.total)}</div>
@@ -1309,9 +1329,15 @@ function AssetDetailView({
       />
 
       <InkCard>
+        <div className="mk-stat-cell">
+          <small>总数量</small>
+          <strong style={{ fontSize: "clamp(16px, 5vw, 20px)", overflow: "visible", textOverflow: "clip" }}>
+            {showQty(total?.quantity)}{assetQuantityUnit(asset) ? ` ${assetQuantityUnit(asset)}` : ""}
+          </strong>
+        </div>
+        <InkHairline />
         <InkStatRow
           items={[
-            { label: "总数量", value: showQty(total?.quantity) },
             { label: "现价", value: priceDisplay },
             { label: "涨跌", value: changeDisplay, tone: changeTone },
           ]}
@@ -1360,8 +1386,8 @@ function AssetDetailView({
                     </span>
                     {part !== null && <InkMeter progress={part} />}
                     <span className="mt-holding-meta">
-                      {showQty(q)}
-                      {symbol ? ` ${symbol}` : ""}{part !== null ? ` · ${(part * 100).toFixed(1)}%` : ""}
+                      {showCompactQty(q, asset)}
+                      {assetQuantityUnit(asset) ? ` ${assetQuantityUnit(asset)}` : ""}{part !== null ? ` · ${(part * 100).toFixed(1)}%` : ""}
                     </span>
                   </button>
                 </React.Fragment>
@@ -1401,8 +1427,9 @@ function AssetDetailView({
               const info = formatDeltaEntry(
                 entry,
                 scoped.entryChanges[entry.id],
-                symbol,
+                assetQuantityUnit(asset),
                 false,
+                asset,
               );
               const wName = walletName(entry.data.walletId);
               const titleText = info.title ? `${wName} · ${info.title}` : wName;
@@ -1763,13 +1790,18 @@ function AccountDetailView({
                       {assetBadgeText(asset)}
                     </span>
                     <span className="mk-row-main">
-                      <span className="mk-row-title clamp-1">
-                        {str(asset, "name")}
+                      <span className="mt-title-row">
+                        <span className="mk-row-title clamp-1">
+                          {str(asset, "name")}
+                        </span>
+                        {assetTitleCode(asset) && (
+                          <span className="mt-code-tag">{assetTitleCode(asset)}</span>
+                        )}
                       </span>
                       <span className="mt-sub-inline">
                         <span>
-                          {showQty(qty)}
-                          {symbol ? ` ${symbol}` : ""}
+                          {showCompactQty(qty, asset)}
+                          {assetQuantityUnit(asset) ? ` ${assetQuantityUnit(asset)}` : ""}
                         </span>
                         {q?.changePercent !== undefined && (
                           <span
@@ -1815,13 +1847,14 @@ function AccountDetailView({
           <div className="mt-list">
             {orderedEntries.slice(0, flowLimit).map((entry, idx) => {
               const asset = assets.find((a) => a.id === entry.data.assetId);
-              const symbol = asset ? str(asset, "symbol") : "";
+              const unitName = asset ? assetQuantityUnit(asset) : "";
               const aName = asset ? str(asset, "name") : "标的";
               const info = formatDeltaEntry(
                 entry,
                 scoped.entryChanges[entry.id],
-                symbol,
+                unitName,
                 false,
+                asset,
               );
               const titleText = info.title ? `${aName} · ${info.title}` : aName;
               return (
@@ -3229,16 +3262,16 @@ function AssetCostCard({
               <InkStatRow
                 items={[
                   {
-                    label: "剩余持仓成本",
+                    label: "持仓成本",
                     value: formatCostScaled(cost.totalCost, cost.currency),
                   },
                   {
-                    label: showCoveredPnl ? "已覆盖浮盈亏" : "浮盈亏",
+                    label: showCoveredPnl ? "覆盖浮盈亏" : "浮盈亏",
                     value: formatCostScaled(displayedPnl, cost.currency, { signed: true }),
                     tone: pnlTone,
                   },
                   {
-                    label: showCoveredPnl ? "已覆盖收益率" : "收益率",
+                    label: showCoveredPnl ? "覆盖收益" : "收益率",
                     value: formatReturnPct(displayedReturnPct),
                     tone: retTone,
                   },
@@ -3470,25 +3503,27 @@ function CostBasisSheet({
           </div>
 
           <div className="mk-form-group">
-            <div className="mk-form-row">
-              <span className="mk-form-label">持仓数量 ({draft.symbol})</span>
+            <div className="mk-form-row col">
+              <div className="mt-form-row-head">
+                <span className="mk-form-label">持仓数量 ({draft.symbol})</span>
+                {actualQuantity > 0n && (
+                  <button
+                    type="button"
+                    className="mt-cost-fill-btn"
+                    onClick={draft.fillCurrentHolding}
+                  >
+                    当前持仓
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 inputMode="decimal"
-                className="mk-form-input right"
+                className="mk-form-input"
                 placeholder="当时持有数量"
                 value={draft.quantity}
                 onChange={(e) => draft.setQuantity(e.target.value)}
               />
-              {actualQuantity > 0n && (
-                <button
-                  type="button"
-                  className="mt-cost-fill-btn"
-                  onClick={draft.fillCurrentHolding}
-                >
-                  当前持仓
-                </button>
-              )}
             </div>
             <div className="mk-form-row">
               <span className="mk-form-label">基准时间</span>

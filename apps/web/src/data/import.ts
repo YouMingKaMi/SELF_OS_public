@@ -1,3 +1,4 @@
+import { localDay, sprintBasis, sprintGraph, sprintUnit, validateSprintChanges } from "../../../../modules/sprint/index.ts";
 import { parseDecimal, validSettlement } from "../../../../modules/treasury/index.ts";
 import { entityTypes, spec, type EntityType } from "../../../../packages/contracts/schema.ts";
 import type { FieldSpec } from "../../../../packages/contracts/fields.ts";
@@ -123,10 +124,18 @@ export function parseWorkspaceImport(rawText: string): ParsedWorkspaceBackup {
   for (const value of backup.entities) {
     const entity = parseEntity(value);
     if (!entity) {
+      if (String(object(value)?.type ?? "").startsWith("sprint"))
+        throw Error("备份含不完整的 Sprint 记录，无法安全恢复，请核对原备份。");
       skippedInvalid++;
       continue;
     }
     const prior = records.get(entity.id);
+    // A backup is a snapshot. Picking a winner here would conceal a conflicting
+    // day total or even change the type of a record before the graph check.
+    if (prior && (entity.type.startsWith("sprint") || prior.type.startsWith("sprint")) &&
+        !identical(prior, entity)) {
+      throw new Error("备份中同一条 Sprint 记录有不同内容，请核对原备份后再恢复。");
+    }
     if (!prior || newer(entity, prior)) records.set(entity.id, entity);
   }
   if (!records.size && backup.entities.length) throw new Error("备份中没有可导入的有效记录");
@@ -147,12 +156,48 @@ export function parseWorkspaceImport(rawText: string): ParsedWorkspaceBackup {
   };
 }
 
+// Missing context in old backups may be interpreted only against the
+// original parent, never against a different plan or unit on this device.
+function checkSprintImport(
+  current: Map<string, AnyEntity>,
+  incoming: AnyEntity[],
+  backup: ParsedWorkspaceBackup,
+) {
+  if (!incoming.some((r) => r.type.startsWith("sprint"))) return;
+  const prior = [...current.values()];
+  const graph = validateSprintChanges(prior, incoming, localDay(new Date().toISOString()), true);
+  const source = sprintGraph(backup.entities);
+  for (const row of incoming) {
+    if (row.deleted) continue;
+    const p = graph.owner.get(row.id);
+    if (!p) continue;
+    if (
+      row.type === "sprintNode" &&
+      row.data.completedDay != null &&
+      !row.data.completedOn &&
+      source.owner.get(row.id)?.root.data.startDay !== p.root.data.startDay
+    )
+      throw Error("SPRINT_DATE_REVIEW_REQUIRED");
+    if (row.type === "sprintEntry" && !row.data.recordedUnit) {
+      const from = source.owner.get(row.id)?.lines.find((l) => l.id === row.data.lineId);
+      const target = p.lines.find((l) => l.id === row.data.lineId);
+      if (!from || !target || sprintUnit(from.data.unit) !== sprintUnit(target.data.unit))
+        throw Error("SPRINT_UNIT_REVIEW_REQUIRED");
+    }
+  }
+}
+
 async function importLocal(backup: ParsedWorkspaceBackup, strategy: ImportStrategy): Promise<ImportResult> {
   const db = await database;
   const tx = db.transaction(["confirmed", "pending", "meta"], "readwrite");
   const confirmed = tx.objectStore("confirmed");
   const result: ImportResult = { imported: 0, updated: 0, skipped: 0, mode: "local" };
   try {
+    if (backup.entities.some(r=>r.type.startsWith("sprint"))) {
+      const current = new Map<string,AnyEntity>(strategy==="replace"?[]:(await confirmed.getAll()).map(r=>[r.id,r]));
+      const incoming=strategy==="replace"?backup.entities:backup.entities.filter(r=>!r.deleted && !current.has(r.id));
+      checkSprintImport(current,incoming,backup);
+    }
     if (strategy === "replace") {
       if (backup.skippedInvalid) throw new Error("备份含无效记录，不能覆盖本机数据。请先检查备份。");
       await confirmed.clear();
@@ -425,6 +470,7 @@ export async function importWorkspaceBackup(
     if (entity.deleted) deletions.push({ ...entity, data: existing!.data });
     else writes.push(entity);
   }
+  checkSprintImport(current,[...writes,...deletions],backup);
   const unwrittenAchievements = new Set(writes.filter(({ type, id }) =>
     type === "achievement" && (!current.has(id) || current.get(id)?.deleted)
   ).map(({ id }) => id));
@@ -495,7 +541,7 @@ export async function importWorkspaceBackup(
         throw new Error("划转必须同时恢复或删除对应的两条流水，请重新核对。");
       op.importBatchId = other.importBatchId = crypto.randomUUID();
     }
-    const entries = await queueImport(commands);
+    const entries = await queueImport(orderSprintRestore(commands, current));
     if (onQueued) {
       onQueued();
       try {
@@ -507,4 +553,61 @@ export async function importWorkspaceBackup(
     } else void synchronize();
   }
   return result;
+}
+
+// A closed period is immutable. Replay new histories one at a time, after
+// their domains and before opening the current period. Never reopen live data.
+function orderSprintRestore(commands: LocalWrite[], current: Map<string, AnyEntity>) {
+  const periods = commands.filter((c) => c.type === "sprint" && c.action === "put" && !current.has(c.id));
+  if (!periods.length) return commands;
+  if (
+    periods.filter((c) => c.data?.status === "active").length > 1 ||
+    [...current.values()].some((r) => !r.deleted && r.type === "sprint" && r.data.status === "active")
+  )
+    throw Error("恢复新一期或历史 Sprint 前，请先结束当前 Sprint，确保备份里只有一期处于进行中。");
+  const groups = new Map<string, LocalWrite[]>();
+  const owners = new Map<string, string>();
+  const other: LocalWrite[] = [];
+  for (const c of commands) {
+    if (c.type === "sprint" && c.action === "put" && !current.has(c.id)) {
+      groups.set(c.id, [c]);
+      owners.set(c.id, c.id);
+      continue;
+    }
+    const parent =
+      c.type === "sprintLine"
+        ? c.data?.sprintId
+        : c.type === "sprintNode"
+          ? c.data?.stageId
+          : c.type === "sprintEntry" || c.type === "sprintStage"
+            ? c.data?.lineId
+            : undefined;
+    const owner = typeof parent === "string" ? owners.get(parent) : undefined;
+    if (!owner) {
+      other.push(c);
+      continue;
+    }
+    owners.set(c.id, owner);
+    groups.get(owner)!.push(c);
+  }
+  for (const [id, group] of groups) {
+    const [root, ...children] = group;
+    if (root.data?.status === "active") continue;
+    // Versions belong to the destination account. Validate the source proof
+    // before import, then seal against the versions actually being restored.
+    const { closedDay, status, closeBasis: _proof, ...rest } = root.data!;
+    const closeBasis = sprintBasis(
+      children.map((c) => ({ id: c.id, version: (c.baseVersion ?? 0) + 1 })),
+      !closedDay,
+    );
+    other.push({ ...root, data: { ...rest, status: "active" } }, ...children, {
+      type: "sprint",
+      id,
+      action: "patch",
+      baseVersion: 1,
+      data: { status, closedDay, closeBasis },
+    });
+  }
+  for (const group of groups.values()) if (group[0].data?.status === "active") other.push(...group);
+  return other;
 }

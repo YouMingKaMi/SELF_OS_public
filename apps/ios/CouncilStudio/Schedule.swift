@@ -287,11 +287,13 @@ struct TodayScheduleCard: View {
             case .task(let task, _, _):
               let done = task.text("status") == "completed"
               let dur = Int(task.number("scheduleDuration"))
-              HStack(spacing: 8) {
+              HStack(alignment: .top, spacing: 8) {
                 Text(task.text("scheduleTime"))
                   .font(.system(size: 12, weight: .medium, design: .monospaced))
                   .foregroundStyle(done ? Ink.text3 : Ink.text2)
-                  .frame(width: 42, alignment: .leading)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                  .frame(width: 44, alignment: .leading)
+                  .padding(.top, 8)
                 Button {
                   Task { await studio.task(task, done ? "reopen" : "complete") }
                 } label: {
@@ -301,7 +303,7 @@ struct TodayScheduleCard: View {
                 Button {
                   editingTask = task
                 } label: {
-                  HStack {
+                  HStack(alignment: .top) {
                     Text(task.title)
                       .font(Ink.row)
                       .foregroundStyle(done ? Ink.text3 : Ink.text)
@@ -313,8 +315,9 @@ struct TodayScheduleCard: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Ink.text3)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                        .padding(.top, 2)
                     }
-                  }.contentShape(Rectangle())
+                  }.padding(.top, 6).contentShape(Rectangle())
                 }.buttonStyle(.plain)
               }.padding(.vertical, 4)
             }
@@ -507,8 +510,9 @@ struct ScheduleScreen: View {
             } label: {
               HStack(spacing: 4) {
                 Circle().fill(showTrace ? Ink.live : Ink.text3).frame(width: 6, height: 6)
-                Text("轨迹").font(.system(size: 12, weight: .medium))
+                Text("轨迹").font(.system(size: 12, weight: .medium)).lineLimit(1)
               }
+              .fixedSize(horizontal: true, vertical: false)
               .foregroundStyle(showTrace ? Ink.text : Ink.text3)
               .padding(.horizontal, 10).frame(height: 30)
               .background(showTrace ? Ink.raised : Color.clear, in: Capsule())
@@ -643,12 +647,14 @@ struct ScheduleScreen: View {
                     Text(occ.startTime ?? "")
                       .font(.system(size: 13, weight: .semibold, design: .monospaced))
                       .foregroundStyle(past ? Ink.text3 : Ink.text)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     if let end = occ.endTime {
                       Text(end)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Ink.text3)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
-                  }.frame(width: 44, alignment: .trailing)
+                  }.frame(width: 48, alignment: .trailing)
 
                   VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
@@ -704,12 +710,14 @@ struct ScheduleScreen: View {
                   Text(ScheduleClock.label(s))
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .foregroundStyle(done ? Ink.text3 : Ink.text2)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                   if dur > 0 {
                     Text(ScheduleClock.label(e))
                       .font(.system(size: 11, design: .monospaced))
                       .foregroundStyle(Ink.text3)
+                      .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                   }
-                }.frame(width: 44, alignment: .trailing)
+                }.frame(width: 48, alignment: .trailing)
 
                 HStack(spacing: 8) {
                   Button {
@@ -755,9 +763,11 @@ struct ScheduleScreen: View {
                 VStack(alignment: .trailing, spacing: 2) {
                   Text(ScheduleClock.label(iv.startMinutes))
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.live)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                   Text(ScheduleClock.label(iv.endMinutes))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text3)
-                }.frame(width: 44, alignment: .trailing)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }.frame(width: 48, alignment: .trailing)
 
                 HStack(spacing: 8) {
                   Circle().fill(Ink.live).frame(width: 7, height: 7)
@@ -806,7 +816,8 @@ struct ScheduleScreen: View {
                 Text(String(format: "%02d:00", hour))
                   .font(.system(size: 11, design: .monospaced))
                   .foregroundStyle(Ink.text3)
-                  .frame(width: 38, alignment: .trailing)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                  .frame(width: 42, alignment: .trailing)
                   .offset(y: -6)
                 VStack(spacing: 0) {
                   Hairline()
@@ -843,8 +854,8 @@ struct ScheduleScreen: View {
         ForEach(timedEvents, id: \.sourceId) { occ in
           let s = ScheduleClock.minutes(occ.startTime)
           let e = min(1440, max(s + 25, occ.endTime.map(ScheduleClock.minutes) ?? min(1440, s + 60)))
-          let top = max(0, min(gridHeight - 24, CGFloat(s) / 60 * hourHeight))
-          let height = max(24, min(max(28, CGFloat(e - s) / 60 * hourHeight - 2), gridHeight - top))
+          let top = max(0, min(gridHeight - 30, CGFloat(s) / 60 * hourHeight))
+          let height = max(30, min(max(30, CGFloat(e - s) / 60 * hourHeight - 2), gridHeight - top))
           let tone = ScheduleTone.of(occ.data["tone"]?.stringValue ?? "")
           let past = ScheduleClock.isPast(day: selectedDay, endMinutes: e, today: today, nowMins: nowMins)
 
@@ -879,8 +890,8 @@ struct ScheduleScreen: View {
         ForEach(timedTasks) { task in
           let s = ScheduleClock.minutes(task.text("scheduleTime"))
           let dur = max(25, Int(task.number("scheduleDuration")) > 0 ? Int(task.number("scheduleDuration")) : 30)
-          let top = max(0, min(gridHeight - 24, CGFloat(s) / 60 * hourHeight))
-          let height = max(24, min(max(28, CGFloat(dur) / 60 * hourHeight - 2), gridHeight - top))
+          let top = max(0, min(gridHeight - 30, CGFloat(s) / 60 * hourHeight))
+          let height = max(30, min(max(30, CGFloat(dur) / 60 * hourHeight - 2), gridHeight - top))
           let done = task.text("status") == "completed"
 
           HStack(spacing: 8) {

@@ -612,13 +612,6 @@ export function MobileStorage() {
           right={
             <>
               <InkNavIcon
-                icon={viewMode === "grid" ? "list" : "grid"}
-                label={viewMode === "grid" ? "切换列表视图" : "切换网格视图"}
-                onClick={() =>
-                  setViewMode(viewMode === "grid" ? "list" : "grid")
-                }
-              />
-              <InkNavIcon
                 icon="ellipsis"
                 label="箱子选项"
                 onClick={() => setBoxMenuOpen(true)}
@@ -1293,6 +1286,12 @@ export function MobileStorage() {
           title={str(currentBox, "name")}
           onClose={() => setBoxMenuOpen(false)}
           items={[
+            {
+              label: viewMode === "grid" ? "切换为列表视图" : "切换为网格视图",
+              icon: viewMode === "grid" ? "list" : "grid",
+              onClick: () =>
+                setViewMode(viewMode === "grid" ? "list" : "grid"),
+            },
             {
               label: "编辑箱子",
               icon: "edit",

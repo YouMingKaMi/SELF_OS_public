@@ -1,0 +1,35 @@
+{
+  "rows": [
+    {"type": "sprint", "id": "period", "data": {"name": "闰月训练", "goal": "坚持", "status": "active", "startDay": "2024-02-20", "endDay": "2024-03-11"}},
+    {"type": "sprintLine", "id": "main", "data": {"kind": "main", "sprintId": "period", "weight": 60, "title": "基础"}},
+    {"type": "sprintStage", "id": "stage", "data": {"lineId": "main", "title": "练习"}},
+    {"type": "sprintNode", "id": "missed", "data": {"stageId": "stage", "title": "未完成", "planDay": 0}},
+    {"type": "sprintNode", "id": "absolute", "data": {"stageId": "stage", "title": "按实际日", "planDay": 9, "completedOn": "2024-02-29", "completedDay": 11}},
+    {"type": "sprintNode", "id": "early", "data": {"stageId": "stage", "title": "提前完成", "planDay": 12, "completedDay": 1}},
+    {"type": "sprintNode", "id": "future", "data": {"stageId": "stage", "title": "下个目标", "planDay": 13}},
+    {"type": "sprintLine", "id": "q1", "data": {"kind": "quantity", "sprintId": "period", "weight": 30, "title": "跑步", "unit": "公里", "daily": 0.1, "total": 1}},
+    {"type": "sprintLine", "id": "q2", "data": {"kind": "quantity", "sprintId": "period", "weight": 10, "title": "读书", "unit": "页", "daily": 1, "total": 100}},
+    {"type": "sprintEntry", "id": "first", "data": {"lineId": "q2", "day": "2024-02-20", "recordedUnit": "页", "amount": 2.125}},
+    {"type": "sprintEntry", "id": "last", "data": {"lineId": "q2", "day": "2024-02-29", "amount": 1.875}},
+    {"type": "sprintEntry", "id": "run20", "data": {"lineId": "q1", "day": "2024-02-20", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run21", "data": {"lineId": "q1", "day": "2024-02-21", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run22", "data": {"lineId": "q1", "day": "2024-02-22", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run23", "data": {"lineId": "q1", "day": "2024-02-23", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run24", "data": {"lineId": "q1", "day": "2024-02-24", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run25", "data": {"lineId": "q1", "day": "2024-02-25", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run26", "data": {"lineId": "q1", "day": "2024-02-26", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run27", "data": {"lineId": "q1", "day": "2024-02-27", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run28", "data": {"lineId": "q1", "day": "2024-02-28", "amount": 0.1, "recordedUnit": "公里"}},
+    {"type": "sprintEntry", "id": "run29", "data": {"lineId": "q1", "day": "2024-02-29", "amount": 0.1, "recordedUnit": "公里"}}
+  ],
+  "checks": [
+    {"day": "2024-02-19", "actual": 0, "expected": 0, "tasks": [], "done": 0},
+    {"day": "2024-02-20", "actual": 0.032125, "expected": 0.181, "tasks": ["missed", "q1", "q2"], "done": 2},
+    {"day": "2024-02-21", "actual": 0.212125, "expected": 0.212, "tasks": ["missed", "early", "q1", "q2"], "done": 2},
+    {"day": "2024-02-29", "actual": 0.604, "expected": 0.61, "tasks": ["missed", "absolute", "q1", "q2"], "done": 3},
+    {"day": "2024-03-01", "actual": 0.604, "expected": 0.611, "tasks": ["missed", "q2"], "done": 0},
+    {"day": "2024-03-11", "actual": 0.604, "expected": 0.921, "tasks": ["missed", "future", "q2"], "done": 0},
+    {"day": "2024-03-12", "actual": 0.604, "expected": 0.921, "tasks": [], "done": 0}
+  ],
+  "basis": "v1|absolute@1|early@1|first@1|future@1|last@1|main@1|missed@1|q1@1|q2@1|run20@1|run21@1|run22@1|run23@1|run24@1|run25@1|run26@1|run27@1|run28@1|run29@1|stage@1"
+}

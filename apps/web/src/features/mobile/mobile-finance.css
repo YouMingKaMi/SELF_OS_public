@@ -109,6 +109,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
+  flex: none;
 }
 .mf-amount.refund {
   color: var(--live);
@@ -145,12 +146,19 @@
   font-size: 15px;
   font-weight: 500;
   color: var(--text);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mf-spread-top strong {
   font-size: 15px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text);
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Long-term Row */
@@ -183,6 +191,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   min-width: 0;
 }
 .mf-long-name strong {
@@ -212,7 +221,8 @@
 .mf-long-rates {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text-3);

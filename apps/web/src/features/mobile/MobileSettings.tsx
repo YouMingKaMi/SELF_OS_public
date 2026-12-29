@@ -1,3 +1,5 @@
+import { isSprintClose, reviewAgain } from "../../data/sprint-validation.ts";
+import { sprintErrorMessage } from "../sprint-errors.ts";
 import { restoreRecord, missingParents, purgeTargets, lastSyncLabel } from "../../data/entities.ts";
 import { BackupReview, importSummary } from "../BackupReview.tsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -645,17 +647,18 @@ function ConflictsSubPage({
               const batchMembers = op.batchId
                 ? pending.filter((m) => m.batchId === op.batchId)
                 : [];
+              const failedClose = isSprintClose(op) || batchMembers.some(isSprintClose);
               const isTransferBatch =
                 Boolean(op.batchId) &&
                 batchMembers.some((m) => m.entityType === "idea") &&
                 batchMembers.some((m) => m.entityType === "journal");
 
-              const reason = isTransferBatch
+              const reason = failedClose ? reviewAgain : isTransferBatch
                 ? "另一端已修改原文，此次「想法 ↔ 原料」迁移未生效。请采用服务器版本后打开最新原文重新选段。"
                 : op.recoveryDraft
                   ? op.error ?? "本机草稿与服务器状态不一致"
                   : op.state === "error"
-                    ? `无法提交：${op.error ?? "内容需要检查"}`
+                    ? `无法提交：${op.entityType.startsWith("sprint") ? sprintErrorMessage(op.error) : op.error ?? "内容需要检查"}`
                     : "另一端已经修改这条记录，本机版本仍被保留。";
 
               const summary = pendingSummary(op, pendingRecords.find((row) => row.id === op.entityId)?.data);
@@ -681,7 +684,7 @@ function ConflictsSubPage({
                   )}
 
                   <div className="mfx-action-strip">
-                    {!isTransferBatch && (
+                    {!isTransferBatch && !failedClose && (
                       <button
                         type="button"
                         className="mk-pill solid sm"
@@ -695,7 +698,7 @@ function ConflictsSubPage({
                       className="mk-pill sm"
                       onClick={() => perform(settle(op.entityId, false))}
                     >
-                      {isTransferBatch
+                      {failedClose ? "取消这次结束或换期" : isTransferBatch
                         ? "采用服务器（之后重选）"
                         : "采用服务器"}
                     </button>
@@ -867,42 +870,58 @@ function RecycleBinSubPage({ onBack }: { onBack: () => void }) {
         {notice && <p className="mfx-footnote">{notice}</p>}
 
         <InkCard variant="compact">
-          {tombstones.map((e, index) => (
-            <React.Fragment key={e.id}>
-              {index > 0 && <InkHairline />}
-              <div className="mk-row">
-                <div className="mk-row-main">
-                  <div className="mk-row-title clamp-1">{entityTitle(e)}</div>
-                  <div className="mk-row-sub">
-                    {KIND_LABELS[e.type] ?? e.type} · {e.updatedAt.slice(0, 10)}
-                    {missingParents(e, all).map(parent =>
-                      <button className="mk-pill sm" key={parent.id} disabled={busyId !== null} onClick={() => void restoreOne(parent)}>
-                        先恢复 · {entityTitle(parent)}
-                      </button>)}
+          {tombstones.map((e, index) => {
+            const parents = missingParents(e, all);
+            return (
+              <React.Fragment key={e.id}>
+                {index > 0 && <InkHairline />}
+                <div className="mk-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <div className="mk-row-main">
+                      <div className="mk-row-title clamp-2">{entityTitle(e)}</div>
+                      <div className="mk-row-sub">
+                        {KIND_LABELS[e.type] ?? e.type} · {e.updatedAt.slice(0, 10)}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flex: "none" }}>
+                      <button
+                        type="button"
+                        className="mk-pill sm"
+                        disabled={busyId !== null}
+                        onClick={() => void restoreOne(e)}
+                      >
+                        恢复
+                      </button>
+                      <button
+                        type="button"
+                        className="mk-pill sm"
+                        style={{ color: "var(--danger, #ff6b6b)" }}
+                        disabled={busyId !== null}
+                        onClick={() => void purgeOne(e)}
+                      >
+                        {busyId === e.id ? "删除中" : "彻底删"}
+                      </button>
+                    </div>
                   </div>
+                  {parents.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {parents.map((parent) => (
+                        <button
+                          type="button"
+                          className="mk-pill sm"
+                          key={parent.id}
+                          disabled={busyId !== null}
+                          onClick={() => void restoreOne(parent)}
+                        >
+                          先恢复 · {entityTitle(parent)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div style={{ display: "flex", gap: 6, flex: "none" }}>
-                  <button
-                    type="button"
-                    className="mk-pill sm"
-                    disabled={busyId !== null}
-                    onClick={() => void restoreOne(e)}
-                  >
-                    恢复
-                  </button>
-                  <button
-                    type="button"
-                    className="mk-pill sm"
-                    style={{ color: "var(--danger, #ff6b6b)" }}
-                    disabled={busyId !== null}
-                    onClick={() => void purgeOne(e)}
-                  >
-                    {busyId === e.id ? "删除中" : "彻底删"}
-                  </button>
-                </div>
-              </div>
-            </React.Fragment>
-          ))}
+              </React.Fragment>
+            );
+          })}
 
           {tombstones.length === 0 && (
             <InkEmpty

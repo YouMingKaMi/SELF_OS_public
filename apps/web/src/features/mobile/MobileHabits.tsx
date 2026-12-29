@@ -586,13 +586,11 @@ function MonthCard({
           { label: "记录", value: `${recordedDays}/${days.length}` },
           { label: "完成", value: `${completedDays}` },
           {
-            label: "合计",
-            value: mixedUnits
-              ? "单位变更"
-              : `${fmtNum(firstQty?.[1] ?? 0)}${firstQty?.[0] ? " " + firstQty[0] : ""}`,
+            label: !mixedUnits && firstQty?.[0] ? `合计(${firstQty[0]})` : "合计",
+            value: mixedUnits ? "多单位" : fmtNum(firstQty?.[1] ?? 0),
           },
           {
-            label: "有记录日均",
+            label: "日均",
             value:
               mixedUnits || quantityDays === 0
                 ? "—"

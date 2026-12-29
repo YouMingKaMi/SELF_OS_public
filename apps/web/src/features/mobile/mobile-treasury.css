@@ -107,14 +107,50 @@
   justify-content: center;
   width: 36px;
   height: 36px;
+  padding: 0 3px;
   border-radius: 50%;
   background: var(--surface-2);
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   flex: none;
   overflow: hidden;
+  white-space: nowrap;
+}
+
+.mt-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mt-code-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.mt-wallet-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--surface-2);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.mt-form-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
 }
 
 .mt-sub-inline {
@@ -399,7 +435,7 @@
   text-align: right;
   font-size: 13.5px;
   font-variant-numeric: tabular-nums;
-  max-width: 184px;
+  max-width: 100%;
 }
 
 .mt-danger-zone {
@@ -510,12 +546,12 @@
 }
 
 .mt-cost-stats .mk-stat-row:has(> :nth-child(3)) {
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 0.8fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 6px;
 }
 
 .mt-cost-stats .mk-stat-cell strong {
-  font-size: 14px;
+  font-size: clamp(12px, 3.3vw, 13.5px);
 }
 
 .mt-cost-aside {

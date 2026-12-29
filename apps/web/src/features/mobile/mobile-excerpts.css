@@ -127,6 +127,21 @@
   gap: 8px;
   font-size: 12px;
   color: var(--ink-muted, var(--text-3));
+  min-width: 0;
+}
+
+.m-excerpts-source {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-excerpts-day {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .m-excerpts-meta button,
@@ -139,6 +154,8 @@
   height: auto;
   font-size: 12px;
   color: var(--text);
+  flex: none;
+  white-space: nowrap;
 }
 
 .m-excerpts-tags {

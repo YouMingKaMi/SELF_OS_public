@@ -12,7 +12,8 @@ import type { BatchReceipt } from "../../../../packages/contracts/command-batch.
 import type { PurgeTrashRequest, PurgeTrashResponse, PurgeTrashTarget } from "../../../../packages/contracts/trash.ts";
 import { trashSelection } from "../../../../packages/contracts/trash-order.ts";
 import type { SyncScope } from "../../../../packages/contracts/snapshot.ts";
-import { adoptConflict, validateEntryTime, claimWrite, commitLocalWrites, makeBatch, queueBatch, saveBatchResult, settleBatch, type LocalWrite } from "./command-batch.ts";
+import { invalidateSprintReviews, isSprintClose, reviewAgain } from "./sprint-validation.ts";
+import { adoptConflict, validateEntryTime, claimWrite, queueSprintWrite, commitLocalWrites, makeBatch, queueBatch, saveBatchResult, settleBatch, type LocalWrite } from "./command-batch.ts";
 import { database, project, purgeConfirmedTrash, type Pending } from "./db.ts";
 import { checkSyncScope, prepareSync, recoveryReview, requireKnownType, ScopeChanged, UpgradeRequired } from "./recovery.ts";
 import { apply, emit, readAll, ready, type Change } from "./store.ts";
@@ -67,6 +68,11 @@ export async function enqueue(
   data?: Data,
   editBase?: Data,
 ) {
+  if (type.startsWith("sprint")) {
+    await queueSprintWrite({ type, id, action, data, editBase });
+    void synchronize();
+    return id;
+  }
   validateEntryTime(type, data);
   if (type === "walletEntry" && data && ["at", "mode", "assetId", "walletId"].some(key => key in data)) {
     const next = { ...editBase, ...data };
@@ -147,13 +153,16 @@ export async function undoPending(id: string) {
         throw new Error("这批修改之后还有其他编辑，暂时无法撤销");
       }
     }
+    await invalidateSprintReviews(tx.store, group);
     for (const member of group) {
       await tx.store.delete(member.operationId);
       removed.push(member.operationId);
     }
   }
+  // Undo may have invalidated other, later reviews in this same transaction.
+  const pending = removed.length && last?.entityType.startsWith("sprint") ? await tx.store.getAll() : undefined;
   await tx.done;
-  if (removed.length) apply({ pendingDelta: { removed } });
+  if (removed.length) apply(pending ? { pending } : { pendingDelta: { removed } });
 }
 
 /** Resolve a conflict or rejected write: adopt the server copy, optionally re-apply the local one on top. */
@@ -167,6 +176,10 @@ export async function settle(id: string, keepLocal: boolean) {
   if (!failure) {
     await tx.done;
     return;
+  }
+  if (keepLocal && operations.some(isSprintClose)) {
+    await tx.done;
+    throw Error(reviewAgain);
   }
   if (failure.batchId) {
     await tx.done;
@@ -187,6 +200,7 @@ export async function settle(id: string, keepLocal: boolean) {
   const local = draft ?? project(await confirmed.get(id), standalone);
   const change: Change = {};
   try {
+    await invalidateSprintReviews(pending, standalone);
     await adoptConflict(tx, failure, change);
     const base = await confirmed.get(id);
     for (const op of standalone) await pending.delete(op.operationId);
@@ -320,6 +334,7 @@ async function push(device: string, scope?: SyncScope) {
       error: _error,
       recoveryDraft: _draft,
       batchId: _batch,
+      sprintWaitFor: _sprintWaitFor,
       ...command
     } = next;
     const response = await request("/v1/commands", device, { ...command, scope });

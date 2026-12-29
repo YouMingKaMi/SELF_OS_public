@@ -200,6 +200,9 @@ export const schema = {
     startDay: day(true),
     endDay: day(true),
     status: choice(["active", "completed", "archived"]),
+    closedDay: day(),
+    // Exact set of child versions the user reviewed at close. Cleared on reopen.
+    closeBasis: text(false, 250000),
     domains: strings,
     result: text(false, 4000),
     order: number(),
@@ -229,13 +232,15 @@ export const schema = {
     title: text(true, 300),
     meta: text(false, 1000),
     planDay: integer(0, 10000),
-    completedDay: integer(0, 10000),
+    completedDay: integer(0, 10000), // compatibility offset for earlier clients
+    completedOn: day(),
     order: integer(0, 10000),
   }),
   sprintEntry: entity("sprint", "sprint_entries", {
     lineId: ref("sprintLine", true),
     day: day(true),
     amount: number(),
+    recordedUnit: text(false, 40),
     note: text(false, 2000),
   }),
 

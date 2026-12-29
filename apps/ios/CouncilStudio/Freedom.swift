@@ -112,7 +112,7 @@ struct FreedomScreen: View {
         if let birth, remaining > 0 {
           FreedomGrid(birth: birth, today: businessDay, age: age, days: startAssets == nil ? 0 : free ?? 0, blue: blue,
                       extra: showVolatile ? extra : 0, preview: free == nil ? nil : preview, showPast: showPast)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), alignment: .leading)], alignment: .leading, spacing: 6) {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), alignment: .leading)], alignment: .leading, spacing: 6) {
             legend("起点后积累", Ink.amber)
             legend("起点资产", .blue)
             if showVolatile && extra > 0 { legend("波动资产", .purple) }
@@ -271,7 +271,10 @@ struct FreedomScreen: View {
     transferStatus = "已更新本机的计算设置。"
   }
   func legend(_ text: String, _ color: Color) -> some View {
-    HStack(spacing: 4) { Circle().fill(color).frame(width: 6, height: 6); Text(text).font(.system(size: 10)).foregroundStyle(Ink.text2) }
+    HStack(spacing: 4) {
+      Circle().fill(color).frame(width: 6, height: 6)
+      Text(text).font(.system(size: 10.5)).foregroundStyle(Ink.text2).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+    }
   }
 }
 
@@ -344,13 +347,13 @@ private struct FreedomTrends: View {
     let to = months == 0 ? customTo ?? end : end
     let request = Request(from: BusinessDate.day(from), to: BusinessDate.day(to), projection: projection?.request)
     Card(title: "历史趋势") {
-      Picker("趋势范围", selection: $months) {
-        Text("1月").tag(1)
-        Text("3月").tag(3)
-        Text("6月").tag(6)
-        Text("1年").tag(12)
-        Text("自定义").tag(0)
-      }.pickerStyle(.segmented)
+      ChipBar(
+        options: [("1", "近1月"), ("3", "近3月"), ("6", "近6月"), ("12", "近1年"), ("0", "自定义")],
+        selection: Binding(
+          get: { String(months) },
+          set: { months = Int($0) ?? 1 }
+        )
+      )
       if months == 0 {
         DatePicker("起始日", selection: Binding(get: { from }, set: { customFrom = $0 }),
                    in: ...min(end, to), displayedComponents: .date)

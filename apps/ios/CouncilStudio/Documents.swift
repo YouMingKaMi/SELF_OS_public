@@ -264,12 +264,12 @@ struct ReaderScreen: View {
               .font(.system(size: isEditorial ? 26 : 28, weight: .bold))
               .foregroundStyle(Ink.text)
               .lineSpacing(4)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
               let dateText = doc.text("kind") == "monthly" ? doc.text("month") : doc.text("day")
               let metaText = isEditorial
-                ? "\(dateText) · \(charCount) 字 · 约 \(readMinutes) 分钟阅读"
-                : "\(dateText) · \(charCount) 字"
-              Text(metaText)
+                ? "\(dateText) · \(charCount.formatted())\u{00A0}字 · 约\u{00A0}\(readMinutes)\u{00A0}分钟阅读"
+                : "\(dateText) · \(charCount.formatted())\u{00A0}字"
+              Text(metaText).lineLimit(2)
               if doc.text("kind") == "note", !doc.text("source").isEmpty, doc.text("source") != "unknown" {
                 Text(Words.of(doc.text("source")))
                   .lineLimit(1)

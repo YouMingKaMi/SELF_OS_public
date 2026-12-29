@@ -12,6 +12,7 @@ import {
 import {
   InkCard,
   InkEmpty,
+  InkNavIcon,
   InkNavText,
   InkScreen,
   InkSearch,
@@ -229,7 +230,7 @@ export function MobileExcerpts() {
             onClick={pickRandom}
           />
         )}
-        <InkNavText label="＋ 记一句" solid onClick={openNew} />
+        <InkNavIcon icon="plus" label="记一句" onClick={openNew} />
       </MobileToolbar>
 
       <div className="m-excerpts-controls">

@@ -23,6 +23,7 @@ const sprintProjection = {
 const sprintList = object({
   active: { type: "array", items: sprintProjection },
   history: { type: "array", items: sprintProjection },
+  issues: { type: "array", items: object({ id: text, code: text }) },
 });
 
 export const supportingPaths = {
